@@ -25,6 +25,8 @@ add_library(komapaint_app STATIC
     DocumentRecovery.h
     FileAssociation.cpp
     FileAssociation.h
+    ImageImportService.cpp
+    ImageImportService.h
     KomaPaintApp.cpp
     LevelsController.cpp
     LevelsController.h

@@ -1,0 +1,227 @@
+// Image import through the real WorkspaceState: decoded pixels and alpha,
+// centred placement, new-layer insertion, undo/redo, save/reopen, open as a
+// separate document, and rejection of files the build cannot decode.
+#include <QtTest/QtTest>
+
+#include "app/WorkspaceState.h"
+#include "canvas/CanvasDocument.h"
+#include "history/UndoStack.h"
+#include "layers/Layer.h"
+#include "layers/LayerModel.h"
+
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUrl>
+
+using namespace komapaint;
+
+class TestImageImport : public QObject
+{
+    Q_OBJECT
+private slots:
+    void importedPixelsAlphaAndPlacement();
+    void undoRedoAndSaveReopen();
+    void openImageAsSeparateDocument();
+    void multipleImagesBecomePredictableLayers();
+    void oversizedImageIsScaledToFit();
+    void unsupportedAndCorruptFilesAreRejected();
+};
+
+namespace {
+
+QString writePng(const QTemporaryDir& dir, const QString& name, int width, int height,
+                 const QColor& colour, QImage* out = nullptr)
+{
+    QImage image(width, height, QImage::Format_RGBA8888);
+    image.fill(colour);
+    if (out) *out = image;
+    const QString path = dir.filePath(name);
+    if (!image.save(path, "PNG")) return {};
+    return path;
+}
+
+QString writeMixedAlphaPng(const QTemporaryDir& dir, const QString& name)
+{
+    QImage image(8, 6, QImage::Format_RGBA8888);
+    image.fill(Qt::transparent);
+    image.setPixelColor(0, 0, QColor(255, 0, 0, 255));
+    image.setPixelColor(1, 0, QColor(0, 255, 0, 128));
+    image.setPixelColor(2, 0, QColor(0, 0, 255, 0));
+    const QString path = dir.filePath(name);
+    return image.save(path, "PNG") ? path : QString();
+}
+
+Layer* activeLayer(WorkspaceState& workspace)
+{
+    return workspace.layers()->layerAt(workspace.layers()->activeLayerIndex());
+}
+
+}  // namespace
+
+void TestImageImport::importedPixelsAlphaAndPlacement()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writeMixedAlphaPng(dir, QStringLiteral("sample.png"));
+    QVERIFY(!path.isEmpty());
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 48, true, Qt::white));
+    auto* original = activeLayer(workspace);
+    QVERIFY(original);
+    QCOMPARE(original->tiles().setPixel({28, 21}, 0xff0000ffU), SparseTileStore::WriteResult::Changed);
+
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QSignalSpy failures(&workspace, &WorkspaceState::fileErrorOccurred);
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(QUrl::fromLocalFile(path).toString())}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+    QCOMPARE(failures.count(), 0);
+    QCOMPARE(workspace.layers()->rowCount(), 2);
+
+    auto* imported = workspace.layers()->layerAt(0);
+    QVERIFY(imported);
+    QCOMPARE(imported->name(), QStringLiteral("Imported sample"));
+    // 8x6 image centred in a 64x48 canvas: top-left (28,21). The image is
+    // placed 1:1; no resampling is allowed for an image that already fits.
+    QCOMPARE(imported->tiles().pixel({28, 21}).value(), 0xffff0000U);
+    QCOMPARE(imported->tiles().pixel({29, 21}).value(), 0x80008000U); // green, alpha 128, premultiplied
+    QCOMPARE(imported->tiles().pixel({30, 21}).value(), 0u);           // fully transparent source pixel
+    QVERIFY(!imported->tiles().pixel({0, 0}).has_value());
+    QCOMPARE(original->tiles().pixel({28, 21}).value(), 0xff0000ffU);
+}
+
+void TestImageImport::undoRedoAndSaveReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writeMixedAlphaPng(dir, QStringLiteral("undo.png"));
+    QVERIFY(!path.isEmpty());
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 48, true, Qt::white));
+    QCOMPARE(workspace.layers()->rowCount(), 1);
+
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+    QCOMPARE(workspace.layers()->rowCount(), 2);
+    QVERIFY(workspace.history()->canUndo());
+    QCOMPARE(workspace.history()->undoText(), QStringLiteral("Import image"));
+
+    workspace.history()->undo();
+    QCOMPARE(workspace.layers()->rowCount(), 1);
+    QVERIFY(workspace.history()->canRedo());
+    QCOMPARE(workspace.history()->redoText(), QStringLiteral("Import image"));
+
+    workspace.history()->redo();
+    QCOMPARE(workspace.layers()->rowCount(), 2);
+    auto* imported = workspace.layers()->layerAt(0);
+    QVERIFY(imported);
+    QCOMPARE(imported->tiles().pixel({28, 21}).value(), 0xffff0000U);
+    QCOMPARE(imported->tiles().pixel({29, 21}).value(), 0x80008000U);
+
+    const QString projectPath = dir.filePath(QStringLiteral("imported.koma"));
+    QVERIFY2(workspace.saveToPath(projectPath), "save failed");
+    WorkspaceState reopened;
+    QVERIFY2(reopened.openFromPath(projectPath), "reopen failed");
+    QCOMPARE(reopened.layers()->rowCount(), 2);
+    auto* reopenedImported = reopened.layers()->layerAt(0);
+    QVERIFY(reopenedImported);
+    QCOMPARE(reopenedImported->name(), QStringLiteral("Imported undo"));
+    QCOMPARE(reopenedImported->tiles().pixel({28, 21}).value(), 0xffff0000U);
+    QCOMPARE(reopenedImported->tiles().pixel({29, 21}).value(), 0x80008000U);
+}
+
+void TestImageImport::openImageAsSeparateDocument()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writePng(dir, QStringLiteral("standalone.png"), 20, 10, QColor(10, 20, 30, 255));
+    QVERIFY(!path.isEmpty());
+
+    WorkspaceState workspace;
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QVERIFY(workspace.openImageFilesAsDocuments(QVariantList{QVariant(path)}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+    QVERIFY(workspace.document());
+    QCOMPARE(workspace.document()->width(), 20);
+    QCOMPARE(workspace.document()->height(), 10);
+    QCOMPARE(workspace.layers()->rowCount(), 1);
+    QVERIFY(workspace.currentFile().isEmpty());
+    auto* layer = workspace.layers()->layerAt(0);
+    QVERIFY(layer);
+    QCOMPARE(layer->name(), QStringLiteral("Imported standalone"));
+    QCOMPARE(layer->tiles().pixel({0, 0}).value(), 0xff0a141eU);
+}
+
+void TestImageImport::multipleImagesBecomePredictableLayers()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString red = writePng(dir, QStringLiteral("first.png"), 4, 4, QColor(255, 0, 0, 255));
+    const QString green = writePng(dir, QStringLiteral("second.png"), 4, 4, QColor(0, 255, 0, 255));
+    QVERIFY(!red.isEmpty() && !green.isEmpty());
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(32, 32, true, Qt::white));
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(red), QVariant(green)}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+    QCOMPARE(workspace.layers()->rowCount(), 3);
+    // Imports finish in the order they were dropped. Each one is inserted
+    // above the active layer, so the second file ends up above the first.
+    QCOMPARE(workspace.layers()->layerAt(0)->name(), QStringLiteral("Imported second"));
+    QCOMPARE(workspace.layers()->layerAt(1)->name(), QStringLiteral("Imported first"));
+    QCOMPARE(workspace.layers()->layerAt(0)->tiles().pixel({14, 14}).value(), 0xff00ff00U);
+    QCOMPARE(workspace.layers()->layerAt(1)->tiles().pixel({14, 14}).value(), 0xffff0000U);
+    QCOMPARE(workspace.layers()->layerAt(2)->tiles().pixel({14, 14}).value(), 0u);
+}
+
+void TestImageImport::oversizedImageIsScaledToFit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writePng(dir, QStringLiteral("large.png"), 128, 96, QColor(255, 128, 0, 255));
+    QVERIFY(!path.isEmpty());
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 48, true, Qt::white));
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+    QCOMPARE(workspace.layers()->rowCount(), 2);
+    auto* imported = workspace.layers()->layerAt(0);
+    QVERIFY(imported);
+    // The whole image is retained, fitted to the canvas rather than cropped.
+    QCOMPARE(imported->tiles().pixel({0, 0}).value(), 0xffff8000U);
+    QCOMPARE(imported->tiles().pixel({63, 47}).value(), 0xffff8000U);
+    const auto summary = finished.takeFirst().at(0).toString();
+    QVERIFY2(summary.contains(QStringLiteral("scaled down")), qPrintable(summary));
+}
+
+void TestImageImport::unsupportedAndCorruptFilesAreRejected()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString corrupt = dir.filePath(QStringLiteral("not-an-image.png"));
+    QFile file(corrupt);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("this is not a PNG");
+    file.close();
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(32, 32, true, Qt::white));
+    QSignalSpy failures(&workspace, &WorkspaceState::fileErrorOccurred);
+    QVERIFY(!workspace.importImageFiles(QVariantList{QVariant(corrupt)}));
+    QCOMPARE(failures.count(), 1);
+    QCOMPARE(workspace.layers()->rowCount(), 1);
+    QVERIFY(!workspace.history()->canUndo());
+    QVERIFY(failures.takeFirst().at(0).toString().contains(QStringLiteral("not an image")));
+}
+
+QTEST_MAIN(TestImageImport)
+#include "TestImageImport.moc"

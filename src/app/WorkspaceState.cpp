@@ -24,13 +24,17 @@
 
 #include "BrushTipExtraction.h"
 #include "FileAssociation.h"
+#include "ImageImportService.h"
 #include "ToolCycle.h"
+#include "../canvas/TileGeometry.h"
+#include "../layers/Layer.h"
 #include "../core/Settings.h"
 #include "../files/DocumentFile.h"
 
 #include <QBuffer>
 #include <QFileInfo>
 #include <QImage>
+#include <QImageReader>
 #include <QUrl>
 
 #include <QHash>
@@ -144,6 +148,125 @@ QString readableBytes(quint64 bytes)
 
 }  // namespace
 
+namespace {
+
+// Layer names are persisted in the .koma file. Keep them well under the
+// format's 1024-byte name limit without cutting a UTF-8 code point.
+QString imageLayerName(const QString& path)
+{
+    QString base = QFileInfo(path).completeBaseName().trimmed();
+    if (base.isEmpty()) base = QStringLiteral("image");
+    QString name = QStringLiteral("Imported %1").arg(base);
+    while (name.toUtf8().size() > 900 && !name.isEmpty()) name.chop(1);
+    return name;
+}
+
+QString placementFailure(SparseTileStore::WriteResult result)
+{
+    switch (result) {
+        case SparseTileStore::WriteResult::MemoryLimit:
+        case SparseTileStore::WriteResult::DocumentMemoryLimit:
+        case SparseTileStore::WriteResult::AllocationFailed:
+            return QStringLiteral("There is not enough available memory to place this image. No artwork was changed.");
+        case SparseTileStore::WriteResult::TrackingLimit:
+            return QStringLiteral("This image touches too many separate tiles for the current drawing session. No artwork was changed.");
+        case SparseTileStore::WriteResult::HistoryLimit:
+        case SparseTileStore::WriteResult::HistoryAllocationFailed:
+            return QStringLiteral("The image could not be recorded in undo history. No artwork was changed.");
+        case SparseTileStore::WriteResult::OutOfBounds:
+        case SparseTileStore::WriteResult::InvalidPixel:
+            return QStringLiteral("The image has invalid bounds for this document. No artwork was changed.");
+        case SparseTileStore::WriteResult::Changed:
+        case SparseTileStore::WriteResult::Unchanged:
+            break;
+    }
+    return {};
+}
+
+// Copies a straight-RGBA image into a detached layer at topLeft. The layer is
+// not in a model yet: a failure here can simply destroy it, leaving the
+// existing document and its undo history untouched.
+bool writeImageIntoLayer(Layer* layer, const QImage& source, QPoint topLeft, QString* error)
+{
+    if (!layer || source.isNull()) {
+        if (error) *error = QStringLiteral("The image could not be prepared for import.");
+        return false;
+    }
+    const QImage image = (source.format() == QImage::Format_RGBA8888)
+                             ? source : source.convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull()) {
+        if (error) *error = QStringLiteral("The image could not be converted for import.");
+        return false;
+    }
+    const auto& geometry = layer->tiles().geometry();
+    if (!geometry.isValid()) {
+        if (error) *error = QStringLiteral("The layer has no valid canvas to receive the image.");
+        return false;
+    }
+    const QRect documentRect(0, 0, int(geometry.width()), int(geometry.height()));
+    const QRect imageRect(topLeft, image.size());
+    const QRect clipped = documentRect.intersected(imageRect);
+    if (clipped.isEmpty()) {
+        if (error) *error = QStringLiteral("The image would fall entirely outside the document.");
+        return false;
+    }
+    const TileRect clipRect{clipped.left(), clipped.top(), clipped.left() + clipped.width(),
+                            clipped.top() + clipped.height()};
+    const auto range = geometry.tilesForRect(clipRect);
+    if (!range) {
+        if (error) *error = QStringLiteral("The image has invalid bounds for this document.");
+        return false;
+    }
+    const int tileSize = geometry.tileSize();
+    for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
+        for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
+            const TilePoint tile{tx, ty};
+            const auto local = geometry.localIntersection(tile, clipRect);
+            if (!local) continue;
+            const std::int64_t tileOriginX = tx * tileSize;
+            const std::int64_t tileOriginY = ty * tileSize;
+            const TileRect dirtyDoc{tileOriginX + local->left, tileOriginY + local->top,
+                                    tileOriginX + local->right, tileOriginY + local->bottom};
+            std::uint32_t* pixels = nullptr;
+            std::size_t* nonzero = nullptr;
+            bool created = false;
+            const auto begin = layer->tiles().beginTileEdit(tile, dirtyDoc, pixels, nonzero, created);
+            if (begin != SparseTileStore::WriteResult::Changed
+                && begin != SparseTileStore::WriteResult::Unchanged) {
+                if (error) *error = placementFailure(begin);
+                return false;
+            }
+            if (!pixels) continue;
+            std::size_t addedNonzero = 0;
+            for (std::int64_t y = local->top; y < local->bottom; ++y) {
+                const int sourceY = int(tileOriginY + y - topLeft.y());
+                if (sourceY < 0 || sourceY >= image.height()) continue;
+                const uchar* sourceLine = image.constScanLine(sourceY);
+                for (std::int64_t x = local->left; x < local->right; ++x) {
+                    const int sourceX = int(tileOriginX + x - topLeft.x());
+                    if (sourceX < 0 || sourceX >= image.width()) continue;
+                    const uchar* rgba = sourceLine + sourceX * 4;
+                    const std::uint32_t alpha = rgba[3];
+                    std::uint32_t pixel = 0;
+                    if (alpha != 0) {
+                        const std::uint32_t red = (std::uint32_t(rgba[0]) * alpha + 127u) / 255u;
+                        const std::uint32_t green = (std::uint32_t(rgba[1]) * alpha + 127u) / 255u;
+                        const std::uint32_t blue = (std::uint32_t(rgba[2]) * alpha + 127u) / 255u;
+                        pixel = (alpha << 24) | (red << 16) | (green << 8) | blue;
+                        ++addedNonzero;
+                    }
+                    pixels[y * tileSize + x] = pixel;
+                }
+            }
+            if (nonzero) *nonzero += addedNonzero;
+            layer->tiles().endTileEdit(tile, addedNonzero != 0);
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
 
 WorkspaceState::WorkspaceState(QObject* parent) : QObject(parent)
 {
@@ -185,6 +308,8 @@ WorkspaceState::WorkspaceState(QObject* parent) : QObject(parent)
     m_document = nullptr;
     m_history = nullptr;
     m_levels = new LevelsController(this);
+    m_imageImports = new ImageImportService(this);
+    connect(m_imageImports, &ImageImportService::loaded, this, &WorkspaceState::handleImageLoaded);
 }
 
 void WorkspaceState::bindInputSettings(Settings* settings)
@@ -201,7 +326,12 @@ void WorkspaceState::bindAppSettings(Settings* settings)
 
 void WorkspaceState::connectLayerDeletion(const CanvasDocument* document, UndoStack* history)
 {
-    connect(document->layers(), &QAbstractItemModel::rowsAboutToBeRemoved, history, [history] {
+    connect(document->layers(), &QAbstractItemModel::rowsAboutToBeRemoved, history, [this, history] {
+        // Undoing an imported layer deliberately removes it from the model so
+        // that its command can re-adopt it. That is history replay, not the
+        // user deleting a layer; the rest of the stack must survive. The same
+        // applies when an import rolls back its own layer after a failure.
+        if (history->isReplaying() || m_expectedLayerRemoval) return;
         if (history->strokeActive()) history->cancelStroke();
         if (history->canUndo() || history->canRedo()) { history->clear(); emit history->errorOccurred(QStringLiteral("Artwork history was cleared because a layer was deleted.")); }
     });
@@ -509,6 +639,415 @@ bool WorkspaceState::openFromPath(const QString& pathOrUrl)
     if (!next) { emit fileErrorOccurred(error); return false; }
     addDocument(next, path);
     return true;
+}
+
+bool WorkspaceState::openPath(const QString& pathOrUrl)
+{
+    const QString requested = localPathFromQml(pathOrUrl);
+    if (requested.isEmpty()) {
+        emit fileErrorOccurred(QStringLiteral("No readable filename was given."));
+        return false;
+    }
+    const QString path = QFileInfo(requested).absoluteFilePath();
+    if (QFileInfo(path).suffix().compare(QStringLiteral("koma"), Qt::CaseInsensitive) == 0)
+        return openFromPath(path);
+    if (isSupportedImageFile(path))
+        return openImageFilesAsDocuments(QVariantList{QVariant(path)});
+    emit fileErrorOccurred(QStringLiteral("\"%1\" is neither a KomaPaint project nor an image this build can read. Supported image formats: %2.")
+                               .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
+    return false;
+}
+
+bool WorkspaceState::isSupportedImageFile(const QString& pathOrUrl) const
+{
+    const QString requested = localPathFromQml(pathOrUrl);
+    if (requested.isEmpty()) return false;
+    const QFileInfo info(requested);
+    if (!info.exists() || !info.isFile() || !info.isReadable()) return false;
+    QImageReader reader(requested);
+    reader.setDecideFormatFromContent(true);
+    return reader.canRead();
+}
+
+QString WorkspaceState::supportedImageFormatsText() const
+{
+    return ImageImportService::supportedFormatsText();
+}
+
+QString WorkspaceState::supportedImageFileFilter() const
+{
+    QStringList patterns;
+    for (const QString& extension : ImageImportService::supportedImageExtensions())
+        patterns.append(QStringLiteral("*.%1").arg(extension));
+    if (patterns.isEmpty()) patterns << QStringLiteral("*.png") << QStringLiteral("*.jpg")
+                                    << QStringLiteral("*.jpeg") << QStringLiteral("*.bmp");
+    return QStringLiteral("Images (%1)").arg(patterns.join(QLatin1Char(' ')));
+}
+
+void WorkspaceState::enqueueImageImport(const QString& path, bool openAsDocument,
+                                        CanvasDocument* document, UndoStack* history,
+                                        bool hasCenter, qreal centerX, qreal centerY)
+{
+    if (!m_imageImports) return;
+    PendingImageImport pending;
+    pending.path = QFileInfo(path).absoluteFilePath();
+    pending.document = document;
+    pending.history = history;
+    pending.openAsDocument = openAsDocument;
+    pending.hasCenter = hasCenter;
+    pending.centerX = centerX;
+    pending.centerY = centerY;
+    pending.requestId = m_imageImports->enqueue(pending.path);
+    m_pendingImageImports.insert(pending.requestId, pending);
+}
+
+bool WorkspaceState::importImageFiles(const QVariantList& urls, qreal centerX, qreal centerY)
+{
+    if (!m_document || !m_history) {
+        emit fileErrorOccurred(QStringLiteral("There is no illustration open to import into. Open or create one first."));
+        return false;
+    }
+    if (strokeActive()) {
+        emit fileErrorOccurred(QStringLiteral("Finish or cancel the current stroke before importing an image."));
+        return false;
+    }
+    if (urls.isEmpty()) {
+        emit fileErrorOccurred(QStringLiteral("No image files were given."));
+        return false;
+    }
+    if (m_pendingImageImports.isEmpty()) {
+        m_imageImportErrors.clear();
+        m_imageImportsSucceeded = 0;
+        m_imageImportsFailed = 0;
+        m_imageImportsScaled = 0;
+        m_imageImportsOpening = false;
+        m_imageImportErrors.clear();
+    }
+    const bool hasCenter = centerX >= 0.0 && centerY >= 0.0;
+    int accepted = 0;
+    for (const QVariant& value : urls) {
+        const QString path = localPathFromQml(value.toString());
+        if (path.isEmpty()) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is not a local image file.").arg(value.toString()));
+            continue;
+        }
+        if (!isSupportedImageFile(path)) {
+            // The reader's own error is more specific when the file exists but
+            // its plugin is missing; isSupportedImageFile keeps the drop path
+            // responsive, so report the supported list here.
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is not an image this KomaPaint build can read. Supported formats: %2.")
+                                           .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
+            continue;
+        }
+        enqueueImageImport(path, false, m_document, m_history, hasCenter, centerX, centerY);
+        ++accepted;
+    }
+    if (!accepted) {
+        finishImageImportIfIdle();
+        return false;
+    }
+    m_imageImportStatus = accepted == 1
+        ? QStringLiteral("Importing image...")
+        : QStringLiteral("Importing %1 images...").arg(accepted);
+    emit imageImportStateChanged();
+    return true;
+}
+
+bool WorkspaceState::openImageFilesAsDocuments(const QVariantList& urls)
+{
+    if (urls.isEmpty()) {
+        emit fileErrorOccurred(QStringLiteral("No image files were given."));
+        return false;
+    }
+    if (strokeActive()) {
+        emit fileErrorOccurred(QStringLiteral("Finish or cancel the current stroke before opening an image as a new illustration."));
+        return false;
+    }
+    if (m_pendingImageImports.isEmpty()) {
+        m_imageImportErrors.clear();
+        m_imageImportsSucceeded = 0;
+        m_imageImportsFailed = 0;
+        m_imageImportsScaled = 0;
+        m_imageImportsOpening = true;
+    } else {
+        // Mixed operations are possible only if a second drop arrives while
+        // the first is decoding. Summarise generically below.
+        m_imageImportsOpening = false;
+    }
+    int accepted = 0;
+    for (const QVariant& value : urls) {
+        const QString path = localPathFromQml(value.toString());
+        if (path.isEmpty()) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is not a local image file.").arg(value.toString()));
+            continue;
+        }
+        if (!isSupportedImageFile(path)) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is not an image this KomaPaint build can read. Supported formats: %2.")
+                                           .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
+            continue;
+        }
+        enqueueImageImport(path, true, nullptr, nullptr, false, 0.0, 0.0);
+        ++accepted;
+    }
+    if (!accepted) {
+        finishImageImportIfIdle();
+        return false;
+    }
+    m_imageImportStatus = accepted == 1
+        ? QStringLiteral("Opening image...")
+        : QStringLiteral("Opening %1 images...").arg(accepted);
+    emit imageImportStateChanged();
+    return true;
+}
+
+bool WorkspaceState::openDroppedFiles(const QVariantList& urls)
+{
+    if (urls.isEmpty()) return false;
+    if (strokeActive()) {
+        emit fileErrorOccurred(QStringLiteral("Finish or cancel the current stroke before opening dropped files."));
+        return false;
+    }
+    QStringList projects;
+    QStringList images;
+    QStringList unsupported;
+    for (const QVariant& value : urls) {
+        const QString path = localPathFromQml(value.toString());
+        if (path.isEmpty()) {
+            unsupported.append(value.toString());
+            continue;
+        }
+        if (QFileInfo(path).suffix().compare(QStringLiteral("koma"), Qt::CaseInsensitive) == 0) {
+            projects.append(path);
+        } else if (isSupportedImageFile(path)) {
+            images.append(path);
+        } else {
+            unsupported.append(QFileInfo(path).fileName());
+        }
+    }
+    bool opened = false;
+    for (const QString& project : projects) opened = openFromPath(project) || opened;
+    if (!images.isEmpty()) {
+        QVariantList imageValues;
+        imageValues.reserve(images.size());
+        for (const QString& image : images) imageValues.append(image);
+        opened = openImageFilesAsDocuments(imageValues) || opened;
+    }
+    if (!unsupported.isEmpty()) {
+        emit fileErrorOccurred(QStringLiteral("These dropped files are not KomaPaint projects or supported images: %1. Supported image formats: %2.")
+                                   .arg(unsupported.join(QStringLiteral(", ")), supportedImageFormatsText()));
+    }
+    return opened;
+}
+
+void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
+                                       const QImage& image, const QString& error)
+{
+    const auto found = m_pendingImageImports.find(requestId);
+    if (found == m_pendingImageImports.end()) return;
+    PendingImageImport pending = found.value();
+    m_pendingImageImports.erase(found);
+
+    QString failure = error;
+    if (failure.isEmpty() && image.isNull())
+        failure = QStringLiteral("\"%1\" could not be decoded.").arg(QFileInfo(path).fileName());
+
+    if (!failure.isEmpty()) {
+        ++m_imageImportsFailed;
+        m_imageImportErrors.append(failure);
+    } else {
+        QString operationError;
+        const bool ok = pending.openAsDocument
+            ? openLoadedImageAsDocument(pending, image, &operationError)
+            : importLoadedImage(pending, image, &operationError);
+        if (!ok) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(operationError.isEmpty()
+                ? QStringLiteral("\"%1\" could not be imported.").arg(QFileInfo(path).fileName())
+                : operationError);
+        } else {
+            ++m_imageImportsSucceeded;
+        }
+    }
+
+    if (m_pendingImageImports.isEmpty()) {
+        finishImageImportIfIdle();
+        return;
+    }
+    m_imageImportStatus = m_imageImportsOpening
+        ? QStringLiteral("Opening %1 image(s) still...").arg(m_pendingImageImports.size())
+        : QStringLiteral("Importing %1 image(s) still...").arg(m_pendingImageImports.size());
+    emit imageImportStateChanged();
+}
+
+bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const QImage& source, QString* error)
+{
+    CanvasDocument* document = pending.document.data();
+    UndoStack* history = pending.history.data();
+    if (!document || !history) {
+        if (error) *error = QStringLiteral("The illustration was closed before \"%1\" finished loading. The file on disk was not changed.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    const bool tabAlive = std::any_of(m_tabs.begin(), m_tabs.end(), [document](const Tab& tab) {
+        return tab.document == document;
+    });
+    if (!tabAlive) {
+        if (error) *error = QStringLiteral("The illustration was closed before \"%1\" finished loading. The file on disk was not changed.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    if (history->strokeActive()) {
+        if (error) *error = QStringLiteral("Finish or cancel the current stroke before importing \"%1\".")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    if (!document->layers()) {
+        if (error) *error = QStringLiteral("The illustration has no layer list to receive \"%1\".").arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    const QSize documentSize = document->size();
+    if (!CanvasDocument::validSize(documentSize)) {
+        if (error) *error = QStringLiteral("The illustration has an invalid canvas size.");
+        return false;
+    }
+
+    QImage image = source;
+    bool scaled = false;
+    if (source.width() > documentSize.width() || source.height() > documentSize.height()) {
+        image = source.scaled(documentSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (image.isNull()) {
+            if (error) *error = QStringLiteral("\"%1\" is larger than the canvas and could not be scaled to fit. No artwork was changed.")
+                                    .arg(QFileInfo(pending.path).fileName());
+            return false;
+        }
+        scaled = true;
+    }
+
+    QPoint topLeft;
+    if (scaled || !pending.hasCenter) {
+        topLeft = QPoint((documentSize.width() - image.width()) / 2,
+                         (documentSize.height() - image.height()) / 2);
+    } else {
+        const int maxX = std::max(0, documentSize.width() - image.width());
+        const int maxY = std::max(0, documentSize.height() - image.height());
+        const int wantedX = int(std::lround(pending.centerX - image.width() / 2.0));
+        const int wantedY = int(std::lround(pending.centerY - image.height() / 2.0));
+        topLeft = QPoint(std::clamp(wantedX, 0, maxX), std::clamp(wantedY, 0, maxY));
+    }
+
+    auto* layer = new Layer(imageLayerName(pending.path));
+    layer->tiles().setDocumentBudget(document->layers()->documentBudget());
+    layer->materialTiles().setDocumentBudget(document->layers()->documentBudget());
+    if (!layer->tiles().resizeEmpty(documentSize.width(), documentSize.height())
+        || !layer->materialTiles().resizeEmpty(documentSize.width(), documentSize.height())) {
+        delete layer;
+        if (error) *error = QStringLiteral("\"%1\" needs more memory than this document can provide. No artwork was changed.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    QString writeError;
+    if (!writeImageIntoLayer(layer, image, topLeft, &writeError)) {
+        delete layer;
+        if (error) *error = writeError;
+        return false;
+    }
+
+    auto* model = document->layers();
+    const int active = model->activeLayerIndex();
+    const int row = active >= 0 ? std::min(active, model->rowCount()) : 0;
+    if (!model->insertLayer(row, layer)) {
+        delete layer;
+        if (error) *error = QStringLiteral("\"%1\" could not be added to the layer list. No artwork was changed.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    if (!history->recordLayerInsertion(model, layer, row, QStringLiteral("Import image"))) {
+        // Roll back our own insertion without letting the normal layer-deletion
+        // guard clear the rest of the artist's history. The image was never
+        // made visible, so the document is unchanged.
+        m_expectedLayerRemoval = true;
+        Layer* detached = model->takeLayer(model->rowOf(layer));
+        m_expectedLayerRemoval = false;
+        delete detached;
+        if (error) *error = QStringLiteral("\"%1\" could not be recorded in undo history, so it was not imported. No artwork was changed.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    if (scaled) ++m_imageImportsScaled;
+    return true;
+}
+
+bool WorkspaceState::openLoadedImageAsDocument(const PendingImageImport& pending, const QImage& image, QString* error)
+{
+    if (strokeActive()) {
+        if (error) *error = QStringLiteral("Finish or cancel the current stroke before opening \"%1\" as a new illustration.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    if (!CanvasDocument::validSize(image.size())) {
+        if (error) *error = QStringLiteral("\"%1\" is %2 x %3 pixels, which is larger than KomaPaint's maximum canvas.")
+                                .arg(QFileInfo(pending.path).fileName())
+                                .arg(image.width())
+                                .arg(image.height());
+        return false;
+    }
+    auto* document = new CanvasDocument(this);
+    document->setSize(image.size());
+    document->setTransparentBackground(true);
+    document->setTitle(QFileInfo(pending.path).completeBaseName());
+    auto* layer = document->layers()->layerAt(0);
+    if (!layer) {
+        delete document;
+        if (error) *error = QStringLiteral("\"%1\" could not be opened because the new illustration has no layer.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
+    layer->setName(imageLayerName(pending.path));
+    QString writeError;
+    if (!writeImageIntoLayer(layer, image, QPoint(0, 0), &writeError)) {
+        delete document;
+        if (error) *error = writeError;
+        return false;
+    }
+    document->setModified(true);
+    addDocument(document, {});
+    return true;
+}
+
+void WorkspaceState::finishImageImportIfIdle()
+{
+    if (!m_pendingImageImports.isEmpty()) return;
+    QString summary;
+    if (m_imageImportsSucceeded > 0) {
+        if (m_imageImportsOpening) {
+            summary = m_imageImportsSucceeded == 1
+                ? QStringLiteral("Opened the image as a new illustration.")
+                : QStringLiteral("Opened %1 images as new illustrations.").arg(m_imageImportsSucceeded);
+        } else {
+            summary = m_imageImportsSucceeded == 1
+                ? QStringLiteral("Imported the image as a new layer.")
+                : QStringLiteral("Imported %1 images as new layers.").arg(m_imageImportsSucceeded);
+        }
+        if (m_imageImportsScaled > 0) {
+            summary += m_imageImportsScaled == 1
+                ? QStringLiteral(" It was scaled down to fit the canvas.")
+                : QStringLiteral(" %1 were scaled down to fit the canvas.").arg(m_imageImportsScaled);
+        }
+    }
+    if (!m_imageImportErrors.isEmpty())
+        emit fileErrorOccurred(m_imageImportErrors.join(QStringLiteral("\n\n")));
+    if (!summary.isEmpty()) emit imageImportFinished(summary);
+    m_imageImportStatus.clear();
+    m_imageImportErrors.clear();
+    m_imageImportsSucceeded = 0;
+    m_imageImportsFailed = 0;
+    m_imageImportsScaled = 0;
+    m_imageImportsOpening = false;
+    emit imageImportStateChanged();
 }
 
 // ------------------------------------------------------------ view state

@@ -18,6 +18,20 @@ Rectangle {
     property rect paperRect: Qt.rect(0, 0, 0, 0)
     readonly property bool paperVisible: paperRect.width > 2 && paperRect.height > 2
 
+    // Image import drop state. The overlay names what will happen before the
+    // artist releases the mouse: import into this illustration, or open a
+    // separate illustration when no document is open.
+    property bool imageDropSupported: false
+    function dropFileSupported(url) {
+        if (Workspace.isSupportedImageFile(url)) return true
+        return /\.koma$/i.test(url)
+    }
+    function dropHasSupportedFile(urls) {
+        for (let i = 0; i < urls.length; ++i)
+            if (dropFileSupported(urls[i].toString())) return true
+        return false
+    }
+
     Component.onCompleted: refreshPaper()
     onWidthChanged: refreshPaper()
     onHeightChanged: refreshPaper()
@@ -98,6 +112,70 @@ Rectangle {
             target: canvas
             function onDocumentChanged() { ws.applyStoredView(); ws.refreshPaper() }
             function onZoomChanged() { ws.refreshPaper() }
+        }
+    }
+    // A drop on the canvas means "put this in the artwork". Opening a separate
+    // document is deliberately the window background's job, so the two
+    // gestures cannot be confused.
+    DropArea {
+        id: imageDropArea
+        objectName: "canvasImageDropArea"
+        anchors.fill: parent
+        z: 500
+        onEntered: function(drag) {
+            ws.imageDropSupported = drag.hasUrls && ws.dropHasSupportedFile(drag.urls)
+            drag.accepted = drag.hasUrls
+        }
+        onExited: ws.imageDropSupported = false
+        onDropped: function(drop) {
+            const urls = []
+            for (let i = 0; i < drop.urls.length; ++i) urls.push(drop.urls[i].toString())
+            const supported = ws.dropHasSupportedFile(drop.urls)
+            ws.imageDropSupported = false
+            if (urls.length === 0) return
+            if (!Workspace.document) {
+                Workspace.openDroppedFiles(urls)
+                return
+            }
+            if (!supported) {
+                // Let C++ produce the same readable unsupported-file message
+                // used by File > Import and by the window drop.
+                Workspace.importImageFiles(urls, -1, -1)
+                return
+            }
+            const at = canvas.viewportToDocument(drop.x, drop.y)
+            Workspace.importImageFiles(urls, at.x, at.y)
+        }
+    }
+    Rectangle {
+        id: imageDropOverlay
+        objectName: "canvasImageDropOverlay"
+        anchors.fill: parent
+        z: 400
+        visible: imageDropArea.containsDrag
+        color: Qt.rgba(0, 0, 0, KP.isDark ? 0.48 : 0.30)
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 2 * KP.gapXL, 640)
+            height: dropText.implicitHeight + 2 * KP.gapL
+            radius: KP.radiusM
+            color: KP.floatingBg
+            border.width: 2
+            border.color: ws.imageDropSupported ? KP.accent : KP.ember
+            Text {
+                id: dropText
+                anchors.centerIn: parent
+                width: parent.width - 2 * KP.gapM
+                text: !Workspace.document
+                      ? qsTr("Drop to open as a new illustration\n%1").arg(Workspace.supportedImageFormatsText())
+                      : ws.imageDropSupported
+                        ? qsTr("Drop to import as a new layer")
+                        : qsTr("Unsupported file\n%1").arg(Workspace.supportedImageFormatsText())
+                color: KP.text
+                font.pixelSize: KP.fontM
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+            }
         }
     }
     MouseArea {

@@ -206,7 +206,7 @@ int KomaPaintApp::run()
         // On failure the workspace emits fileErrorOccurred, which the QML
         // layer shows in the usual error dialog; the default untitled
         // document remains untouched.
-        if (!m_workspace.openFromPath(m_fileToOpen)) {
+        if (!m_workspace.openPath(m_fileToOpen)) {
             qWarning("[KomaPaint] run(): could not open command-line file %s", qUtf8Printable(m_fileToOpen));
         }
     }

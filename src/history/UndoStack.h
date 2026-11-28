@@ -1,6 +1,7 @@
 #pragma once
 #include "../canvas/SparseTileStore.h"
 #include "../material/MaterialTileStore.h"
+#include "../layers/LayerModel.h"
 #include "HistoryTileCodec.h"
 #include <QObject>
 #include <QPointer>
@@ -31,9 +32,16 @@ public:
     // tile-snapshot transaction as a stroke.
     bool beginStroke(Layer* layer, const QString& label = {});
     bool beginMaterialStroke(Layer* layer);
+    // Records the insertion of a whole layer as one undo step. Importing an
+    // image uses this: undo detaches the layer (pixels and metadata kept for
+    // redo), redo re-adopts it. The layer must already be in model at row.
+    bool recordLayerInsertion(LayerModel* model, Layer* layer, int row, const QString& label);
     bool commitStroke();
     bool cancelStroke();
     bool strokeActive() const { return bool(m_current); }
+    // Layer removal during history replay is expected; the workspace must not
+    // clear the rest of the stack when undo removes an imported layer.
+    bool isReplaying() const { return m_replaying; }
     void setMaxCommands(int count);
     int maxCommands() const { return static_cast<int>(m_maxCommands); }
     Q_INVOKABLE void undo();
@@ -57,6 +65,12 @@ private:
         std::vector<material::MaterialTileSnapshot> materialBefore, materialAfter;
         std::vector<std::size_t> materialBeforeCharges;
         bool materialStroke = false;
+        // A whole-layer insertion (import) instead of a tile transaction.
+        bool layerInsertion = false;
+        QPointer<LayerModel> layerModel;
+        int layerRow = 0;
+        // True while undo has detached the layer and this command owns it.
+        bool ownsLayer = false;
         QString label;
         std::vector<CompactTile> compact;
         std::size_t bytes = 0;

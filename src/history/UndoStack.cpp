@@ -8,6 +8,10 @@
 namespace komapaint {
 UndoStack::StrokeCommand::~StrokeCommand()
 {
+    // A layer insertion command owns its layer only while undo has detached
+    // it. Deleting it here is what makes dropping the command (history trim or
+    // document close) release the imported pixels safely.
+    if (layerInsertion && ownsLayer && layer) delete layer;
     if (layer && materialStroke && (!materialBefore.empty() || !materialAfter.empty())) {
         auto& store = layer->materialTiles();
         store.unpinSnapshots(materialBefore);
@@ -91,6 +95,53 @@ bool UndoStack::beginStroke(Layer* layer, const QString& label)
         fail(QStringLiteral("Undo history is full.")); return false;
     }
 }
+bool UndoStack::recordLayerInsertion(LayerModel* model, Layer* layer, int row, const QString& label)
+{
+    if (!model || !layer || m_current || m_replaying) return false;
+    const int actualRow = model->rowOf(layer);
+    if (actualRow < 0) return false;
+    // row is a hint from the caller; the model is authoritative if a layer
+    // move happened between insertion and recording.
+    (void)row;
+    try {
+        if (m_commands.size() == m_commands.capacity()) {
+            const auto max = m_commands.max_size();
+            if (m_commands.size() == max) throw std::length_error("history full");
+            const auto growth = std::max<std::size_t>(m_commands.size(), 1);
+            const auto capacity = m_commands.size() + std::min(growth, max - m_commands.size());
+            m_commands.reserve(capacity);
+        }
+        auto command = std::make_unique<StrokeCommand>();
+        command->layerInsertion = true;
+        command->layerModel = model;
+        command->layer = layer;
+        command->layerRow = actualRow;
+        command->label = label;
+        command->bytes = sizeof(StrokeCommand) + 512;
+        // A new edit always discards the redo branch.
+        while (m_commands.size() > m_cursor) {
+            m_bytes -= m_commands.back()->bytes;
+            m_commands.pop_back();
+        }
+        m_bytes += command->bytes;
+        m_commands.push_back(std::move(command));
+        ++m_cursor;
+        while (m_maxCommands > 0 && m_commands.size() > m_maxCommands && m_cursor > 0) {
+            m_bytes -= m_commands.front()->bytes;
+            m_commands.erase(m_commands.begin());
+            --m_cursor;
+        }
+        emit stackChanged();
+        return true;
+    } catch (const std::bad_alloc&) {
+        fail(QStringLiteral("Not enough memory to record the imported layer in undo history."));
+        return false;
+    } catch (const std::length_error&) {
+        fail(QStringLiteral("Undo history is full; the imported layer was not kept."));
+        return false;
+    }
+}
+
 bool UndoStack::beginMaterialStroke(Layer* layer)
 {
     if (!layer || m_current || m_replaying) return false;
@@ -456,6 +507,56 @@ void UndoStack::replay(bool forward)
 {
     if (forward ? !canRedo() : !canUndo()) return;
     auto& command = m_commands[forward ? m_cursor : m_cursor - 1];
+    if (command->layerInsertion) {
+        QPointer<LayerModel> model = command->layerModel;
+        QPointer<Layer> layer = command->layer;
+        if (!model || !layer) {
+            fail(QStringLiteral("Cannot replay history because its layer or layer list was removed. History has been retained."));
+            return;
+        }
+        QPointer<UndoStack> alive(this);
+        m_replaying = true;
+        if (forward) {
+            if (!command->ownsLayer) {
+                m_replaying = false;
+                fail(QStringLiteral("The imported layer is already present; history was not changed."));
+                return;
+            }
+            const int row = std::clamp(command->layerRow, 0, model->rowCount());
+            if (!model->insertLayer(row, layer)) {
+                m_replaying = false;
+                fail(QStringLiteral("Cannot restore the imported layer because the layer list changed. History has been retained."));
+                return;
+            }
+            command->ownsLayer = false;
+            ++m_cursor;
+        } else {
+            if (command->ownsLayer) {
+                m_replaying = false;
+                fail(QStringLiteral("The imported layer is already detached; history was not changed."));
+                return;
+            }
+            const int row = model->rowOf(layer);
+            if (row < 0) {
+                m_replaying = false;
+                fail(QStringLiteral("Cannot undo the imported layer because it is no longer in the layer list. History has been retained."));
+                return;
+            }
+            Layer* detached = model->takeLayer(row);
+            if (detached != layer) {
+                if (detached) model->insertLayer(row, detached);
+                m_replaying = false;
+                fail(QStringLiteral("The imported layer could not be detached because the layer list changed. History has been retained."));
+                return;
+            }
+            command->ownsLayer = true;
+            --m_cursor;
+        }
+        m_replaying = false;
+        if (!alive) return;
+        emit stackChanged();
+        return;
+    }
     if (!command->layer) { fail(QStringLiteral("Cannot replay history because its layer was removed. History has been retained.")); return; }
     // Keep the budget alive even if a synchronous notification destroys history.
     struct Staging {

@@ -219,6 +219,10 @@ ApplicationWindow {
     function requestOpenImage() {
         openImageDialog.open()
     }
+    function requestImportImage() {
+        if (!Workspace.document) return
+        importImageDialog.open()
+    }
     function saveImage() {
         if (Workspace.currentFile.length > 0) Workspace.saveToPath(Workspace.currentFile)
         else saveImageDialog.open()
@@ -462,10 +466,21 @@ ApplicationWindow {
     }
     FileDialog {
         id: openImageDialog
-        title: qsTr("Open illustration")
+        objectName: "openImageDialog"
+        title: qsTr("Open illustration or image")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTr("KomaPaint illustrations (*.koma)"), qsTr("All files (*)")]
-        onAccepted: Workspace.openFromPath(selectedFile)
+        nameFilters: [qsTr("KomaPaint illustrations (*.koma)"),
+                      Workspace.supportedImageFileFilter(),
+                      qsTr("All files (*)")]
+        onAccepted: Workspace.openPath(selectedFile.toString())
+    }
+    FileDialog {
+        id: importImageDialog
+        objectName: "importImageDialog"
+        title: qsTr("Import image into the current illustration")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [Workspace.supportedImageFileFilter(), qsTr("All files (*)")]
+        onAccepted: Workspace.importImageFiles([selectedFile.toString()])
     }
     FileDialog {
         id: saveImageDialog
@@ -669,9 +684,17 @@ ApplicationWindow {
                     text: qsTr("Export...")
                     enabled: false
                 }
-                KpMenuItem {
-                    text: qsTr("Import...")
-                    enabled: false
+                KpMenu {
+                    objectName: "importMenu"
+                    title: qsTr("&Import")
+                    enabled: Workspace.document !== null
+                    KpMenuItem {
+                        objectName: "importImageMenuItem"
+                        text: qsTr("&Image...")
+                        explanation: qsTr("Add an image file to this illustration as a new raster layer. Undo removes the imported layer. Use File > Open to open an image as a separate illustration instead.")
+                        enabled: Workspace.document !== null
+                        onTriggered: root.requestImportImage()
+                    }
                 }
                 KpMenuSeparator {
                 }
@@ -1587,6 +1610,51 @@ ApplicationWindow {
         function onHistoryTrimmed(discarded) {
             historyTrimToast.show(qsTr("%1 older undo step(s) were dropped to free memory. Your artwork is safe; save the file if you still need those steps.")
                                   .arg(discarded))
+        }
+    }
+    Connections {
+        target: Workspace
+        function onImageImportFinished(summary) { historyTrimToast.show(summary) }
+    }
+
+    // ------------------------------------------- Drops outside the canvas
+    // A canvas drop imports into the active illustration. Everything else in
+    // the window is an "open" target: when no project is open, dropping an
+    // image (or .koma project) here creates a new document instead of silently
+    // touching artwork. The canvas has its own DropArea and wins over this
+    // background one.
+    DropArea {
+        id: windowDropArea
+        objectName: "windowDropArea"
+        anchors.fill: parent
+        // This background target is active only when there is no artwork to
+        // import into. The canvas DropArea owns drops while a document is open.
+        enabled: Workspace.document === null
+        z: 0
+        onEntered: function(drag) {
+            drag.accepted = Workspace.document === null && drag.hasUrls
+        }
+        onDropped: function(drop) {
+            const urls = []
+            for (let i = 0; i < drop.urls.length; ++i) urls.push(drop.urls[i].toString())
+            if (urls.length > 0) Workspace.openDroppedFiles(urls)
+        }
+    }
+    Rectangle {
+        id: windowDropHint
+        objectName: "windowDropHint"
+        anchors.fill: parent
+        z: 3000
+        visible: windowDropArea.containsDrag && Workspace.document === null
+        color: Qt.rgba(0, 0, 0, KP.isDark ? 0.55 : 0.35)
+        Text {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 2 * KP.gapXL, 620)
+            text: qsTr("Drop to open as a new illustration\n%1").arg(Workspace.supportedImageFormatsText())
+            color: "#ffffff"
+            font.pixelSize: KP.fontL
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
         }
     }
 

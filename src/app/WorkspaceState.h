@@ -18,10 +18,14 @@
 #include "ToolSettings.h"
 
 #include <QDateTime>
+#include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointF>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 #include <QVariantList>
 #include <QVariantMap>
@@ -48,6 +52,7 @@ namespace komapaint {
 //   * undo history     - UndoStack, RAM only, never written to disk
 
 class Settings;
+class ImageImportService;
 
 class WorkspaceState : public QObject
 {
@@ -78,6 +83,8 @@ class WorkspaceState : public QObject
     Q_PROPERTY(bool            realisticEngineEnabled READ isRealisticEngineEnabled WRITE setRealisticEngineEnabled NOTIFY realisticEngineEnabledChanged)
     Q_PROPERTY(qreal           zoom      READ zoom      WRITE setZoom      NOTIFY zoomChanged)
     Q_PROPERTY(bool            hasSelection READ hasSelection NOTIFY selectionChanged)
+    Q_PROPERTY(bool            importingImages READ importingImages NOTIFY imageImportStateChanged)
+    Q_PROPERTY(QString         imageImportStatus READ imageImportStatus NOTIFY imageImportStateChanged)
 
 public:
     explicit WorkspaceState(QObject* parent = nullptr);
@@ -226,6 +233,30 @@ public:
     // opens it in a new tab. On any failure the current
     // document is left completely unchanged and fileErrorOccurred fires.
     Q_INVOKABLE bool openFromPath(const QString& pathOrUrl);
+    // Opens either a native .koma project or a supported image. Images are
+    // opened as independent, untitled documents (Save As writes a .koma),
+    // never merged into the current artwork.
+    Q_INVOKABLE bool openPath(const QString& pathOrUrl);
+    // Imports one or more image files into the active illustration as new
+    // raster layers above the active layer. Decoding happens off the GUI
+    // thread and imports are applied one at a time in the given order.
+    // centerX/centerY are document coordinates for the image centre; pass a
+    // negative value to centre the image in the document.
+    Q_INVOKABLE bool importImageFiles(const QVariantList& urls,
+                                      qreal centerX = -1.0, qreal centerY = -1.0);
+    // Opens image files as separate documents. Used by an application-window
+    // drop when no canvas target exists; never touches the active document.
+    Q_INVOKABLE bool openImageFilesAsDocuments(const QVariantList& urls);
+    // Application-window drop target: opens projects and images as separate
+    // documents. Never imports into, or replaces, the current document.
+    Q_INVOKABLE bool openDroppedFiles(const QVariantList& urls);
+    // True when this build's Qt can actually decode the file, not merely when
+    // its extension is on a list.
+    Q_INVOKABLE bool isSupportedImageFile(const QString& pathOrUrl) const;
+    Q_INVOKABLE QString supportedImageFormatsText() const;
+    Q_INVOKABLE QString supportedImageFileFilter() const;
+    bool importingImages() const { return !m_pendingImageImports.isEmpty(); }
+    QString imageImportStatus() const { return m_imageImportStatus; }
     // Per-user Windows registration so double-clicking a .koma file opens it
     // in this build. Emits fileAssociationCompleted with a user-readable
     // message; never modifies system-wide settings. Not supported off Windows.
@@ -268,6 +299,10 @@ signals:
     void fileErrorOccurred(const QString& message);
     void fileAssociationCompleted(const QString& message, bool ok);
     void selectionChanged();
+    void imageImportStateChanged();
+    // A non-modal summary the window shows as a toast. Individual failures
+    // still go through fileErrorOccurred so they cannot be missed.
+    void imageImportFinished(const QString& summary);
 
 private:
     // Clears artwork history when a layer is deleted, because layer deletion
@@ -301,6 +336,16 @@ private:
         QString message;
         QDateTime snapshotTime;
     };
+    struct PendingImageImport {
+        quint64 requestId = 0;
+        QString path;
+        QPointer<CanvasDocument> document;  // null when opening a new document
+        QPointer<UndoStack> history;
+        bool openAsDocument = false;
+        bool hasCenter = false;
+        qreal centerX = 0.0;
+        qreal centerY = 0.0;
+    };
     Tab makeTab(CanvasDocument* document, UndoStack* history, const QString& path) const;
     int tabIndexForPath(const QString& path) const;
     int tabIndexForId(const QUuid& id) const;
@@ -315,6 +360,14 @@ private:
     bool commitRecoveryIndex(const QList<QJsonObject>& entries, const QString& activeId, QString* error);
     bool dropRecoveryEntriesForTabs(const QStringList& tabIds, QString* error);
     qint64 recoveryStorageAvailable() const;
+    void enqueueImageImport(const QString& path, bool openAsDocument,
+                            CanvasDocument* document, UndoStack* history,
+                            bool hasCenter, qreal centerX, qreal centerY);
+    void handleImageLoaded(quint64 requestId, const QString& path,
+                           const QImage& image, const QString& error);
+    bool importLoadedImage(const PendingImageImport& pending, const QImage& image, QString* error);
+    bool openLoadedImageAsDocument(const PendingImageImport& pending, const QImage& image, QString* error);
+    void finishImageImportIfIdle();
 
     std::vector<Tab> m_tabs;
     int m_activeTab = -1;
@@ -344,6 +397,17 @@ private:
     PaintMixerController* m_mixer = nullptr;
     UndoStack*      m_history = nullptr;
     LevelsController* m_levels = nullptr;
+    ImageImportService* m_imageImports = nullptr;
+    QHash<quint64, PendingImageImport> m_pendingImageImports;
+    QString m_imageImportStatus;
+    QStringList m_imageImportErrors;
+    int m_imageImportsSucceeded = 0;
+    int m_imageImportsFailed = 0;
+    int m_imageImportsScaled = 0;
+    bool m_imageImportsOpening = false;
+    // Set only while an import rolls back its own just-inserted layer so that
+    // the normal "a layer was deleted" history clearing does not run.
+    bool m_expectedLayerRemoval = false;
     ProjectCreationService* m_creationService;
     QString         m_activeTool = QStringLiteral("brush");
     QString         m_defaultTool = QStringLiteral("brush");

@@ -159,16 +159,51 @@ void LayerModel::addLayer()
     }
 }
 
-void LayerModel::removeLayer(int row)
+int LayerModel::rowOf(const Layer* layer) const
 {
-    if (row < 0 || row >= m_layers.size() || m_layers.size() <= 1) return;
+    return layer ? m_layers.indexOf(const_cast<Layer*>(layer)) : -1;
+}
+
+bool LayerModel::insertLayer(int row, Layer* layer)
+{
+    if (!layer || row < 0 || row > m_layers.size() || m_layers.contains(layer)) return false;
+    beginInsertRows({}, row, row);
+    layer->setParent(this);
+    layer->tiles().setDocumentBudget(m_documentBudget);
+    layer->materialTiles().setDocumentBudget(m_documentBudget);
+    m_layers.insert(row, layer);
+    for (int i = 0; i < m_layers.size(); ++i) m_layers[i]->setIndex(i);
+    // A layer may be re-adopted after an undo detached it. Drop any stale
+    // model-side connections before installing the current set.
+    disconnect(layer, nullptr, this, nullptr);
+    connect(layer, &Layer::nameChanged,       this, [this,layer]{ onLayerChanged(layer, {NameRole}); });
+    connect(layer, &Layer::visibilityChanged, this, [this,layer]{ onLayerChanged(layer, {VisibleRole}); });
+    connect(layer, &Layer::lockedChanged,     this, [this,layer]{ onLayerChanged(layer, {LockedRole}); });
+    connect(layer, &Layer::opacityChanged,    this, [this,layer]{ onLayerChanged(layer, {OpacityRole}); });
+    connect(layer, &Layer::blendModeChanged,  this, [this,layer]{ onLayerChanged(layer, {BlendModeRole}); });
+    connect(layer, &Layer::colorLabelChanged, this, [this,layer]{ onLayerChanged(layer, {ColorLabelRole}); });
+    endInsertRows();
+    // The imported/redone layer is the one the artist just acted on. Selecting
+    // it makes the result visible and puts it under the brush immediately.
+    m_active = row;
+    m_selectedRows = {row};
+    emit layerSelectionChanged();
+    emit activeLayerIndexChanged(m_active);
+    return true;
+}
+
+Layer* LayerModel::takeLayer(int row)
+{
+    if (row < 0 || row >= m_layers.size() || m_layers.size() <= 1) return nullptr;
     // A synchronous artwork callback runs inside the store or a brush dab.
-    // Deleting any layer there can invalidate an active operation's owner.
+    // Removing a layer there can invalidate an active operation's owner.
     for (const auto* layer : m_layers)
-        if (layer->tiles().notifyingChange() || layer->materialTiles().notifyingChange()) return;
+        if (layer->tiles().notifyingChange() || layer->materialTiles().notifyingChange()) return nullptr;
     const int previousActive = m_active;
     beginRemoveRows({}, row, row);
-    delete m_layers.takeAt(row);
+    Layer* layer = m_layers.takeAt(row);
+    disconnect(layer, nullptr, this, nullptr);
+    layer->setParent(nullptr);
     if (row < m_active) --m_active;
     else if (m_active >= m_layers.size()) m_active = m_layers.size() - 1;
     for (int i = 0; i < m_layers.size(); ++i) m_layers[i]->setIndex(i);
@@ -178,6 +213,13 @@ void LayerModel::removeLayer(int row)
     m_selectedRows = m_active >= 0 ? QList<int>{m_active} : QList<int>{};
     emit layerSelectionChanged();
     if (m_active != previousActive || row == previousActive) emit activeLayerIndexChanged(m_active);
+    return layer;
+}
+
+void LayerModel::removeLayer(int row)
+{
+    if (row < 0 || row >= m_layers.size() || m_layers.size() <= 1) return;
+    delete takeLayer(row);
 }
 
 void LayerModel::moveLayer(int from, int to)

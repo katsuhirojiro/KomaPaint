@@ -44,6 +44,14 @@ public:
     Q_INVOKABLE void removeLayer(int row);
     Q_INVOKABLE void moveLayer(int from, int to);
 
+    // History-facing layer lifetime. A layer insertion is a single undo step;
+    // undo detaches the layer without destroying it, and redo adopts it again.
+    // These are C++-only because QML must not be able to detach a layer that a
+    // history command still owns.
+    int rowOf(const Layer* layer) const;
+    bool insertLayer(int row, Layer* layer);
+    Layer* takeLayer(int row);
+
 signals:
     void activeLayerIndexChanged(int index);
     void layerSelectionChanged();
