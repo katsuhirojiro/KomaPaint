@@ -19,6 +19,7 @@ CanvasDocument::CanvasDocument(QObject* parent) : QObject(parent), m_layers(new 
     connect(m_layers, &QAbstractItemModel::rowsRemoved, this, markModified);
     connect(m_layers, &QAbstractItemModel::rowsMoved, this, markModified);
     connect(m_layers, &QAbstractItemModel::dataChanged, this, markModified);
+    connect(m_layers, &LayerModel::storageChanged, this, markModified);
 }
 void CanvasDocument::connectArtworkSignals()
 {

@@ -69,4 +69,13 @@ bool DirtyTileTracker::resetGeometry(TileGeometry geometry) noexcept
     ++m_version;
     return true;
 }
+bool DirtyTileTracker::expandGeometry(TileGeometry geometry) noexcept
+{
+    if (!geometry.isValid() || geometry.tileSize() != m_geometry.tileSize()
+        || geometry.width() < m_geometry.width() || geometry.height() < m_geometry.height()
+        || m_version == std::numeric_limits<std::uint64_t>::max()) return false;
+    m_geometry = geometry;
+    ++m_version;
+    return true;
+}
 } // namespace komapaint

@@ -10,14 +10,21 @@ class CanvasDocument;
 
 // Strict native .koma reader/writer. Versions 1 and 2 load with default
 // layer metadata. Version 3 adds blend and label bytes; v4 adds sparse
-// material composition, and v5 persists drying and settling state. Unknown versions are rejected rather than silently
+// material composition, v5 persists drying and settling state, and v6 adds
+// substrate settings. Version 7 stores each layer's storage extent so an
+// imported image can keep original-resolution pixels that extend beyond the
+// document canvas. Unknown versions are rejected rather than silently
 // discarded. Digital artwork remains document-space ARGB rectangles.
 // See docs/architecture/file-format.md for the binary layout and safety model.
 class DocumentFile {
 public:
-    // Latest supported version. v4 material cells remain readable with inferred
-    // drying state; v5 additionally stores lifecycle state explicitly.
-    static constexpr quint16 FormatVersion = 6;
+    // Latest supported version. v6 adds substrate settings; v7 adds layer
+    // extents larger than the document canvas (for un-resampled imports).
+    static constexpr quint16 FormatVersion = 7;
+    // v6 adds the substrate profile; v7 stores a per-layer storage
+    // width/height before the tile rectangles.
+    static constexpr quint16 SurfaceVersion = 6;
+    static constexpr quint16 LayerExtentVersion = 7;
     static constexpr quint16 MaterialLifecycleVersion = 5;
     static constexpr quint16 MaterialVersion = 4;
     static constexpr quint16 LayerMetadataVersion = 3;
@@ -49,7 +56,7 @@ public:
     // Returns a detached, unmodified document on success (caller takes
     // ownership), or nullptr on any failure. Never modifies the file and
     // never touches any other document, so a failed open cannot harm
-    // existing artwork. Versions 2 through 5 must describe exactly one
+    // existing artwork. Versions 2 through 7 must describe exactly one
     // illustration document.
     static CanvasDocument* open(const QString& path, QString* error = nullptr);
 

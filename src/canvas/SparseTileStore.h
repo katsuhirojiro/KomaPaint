@@ -71,6 +71,10 @@ public:
     void endTileEdit(TilePoint tile, bool anyChanged) noexcept;
     // Resizing is deliberately restricted until a real crop/resize operation exists.
     bool resizeEmpty(std::int64_t width, std::int64_t height);
+    // Grow the storage rectangle right/bottom without moving a pixel. Used by
+    // image import so a full-resolution image can be kept in a layer that is
+    // larger than the document canvas. Never shrinks and never resamples.
+    bool expandStorage(std::int64_t width, std::int64_t height);
 private:
     WriteResult setPixelImpl(TilePoint point, std::uint32_t value);
     bool m_recordedStroke = false;

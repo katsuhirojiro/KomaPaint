@@ -38,6 +38,8 @@ Design goals, in order:
 | 3 | read/write | Same envelope, with per-layer blend mode and colour label bytes. Required when either value is non-default. |
 | 4 | read/write | Adds a per-layer sparse material composition table and material-pixel records (six per-cell values). |
 | 5 | read/write | Adds persistent drying and settling state to material-pixel records (eight per-cell values). Written when material-painted content exists. |
+| 6 | read/write | Adds the document substrate profile at the end of the illustration payload. Written when custom surface settings or material content exists. |
+| 7 | read/write | Adds per-layer storage width/height before the tile-rectangle count. Written when any layer storage is larger than the document canvas, so a full-resolution import is not resampled or clipped. |
 
 **Extension rule.** Only `.koma` is ever used. The extension is purely a
 convention for the operating system and the file dialogs — serialization
@@ -83,6 +85,8 @@ offset  size    field
                 quint8  visible (0/1)
                 quint8  locked (0/1)
                 double  opacity, finite, 0.0..1.0
+                v3+:   quint8 blend mode, quint8 colour label
+                v7+:   quint32 storage width, quint32 storage height
                 quint32 tile-rectangle count (<= 262144)
                 per tile rectangle:
                     quint64 left, quint64 top   (document pixels)
@@ -92,9 +96,9 @@ offset  size    field
 ```
 
 A tile rectangle is one allocated (non-transparent) internal tile clipped to
-the document bounds. Rectangles are never all-zero, never out of bounds, and
-their pixels satisfy the premultiplied invariant (`r <= a`, `g <= a`,
-`b <= a`).
+the layer storage bounds (which are the document bounds in versions before 7).
+Rectangles are never all-zero, never out of bounds, and their pixels satisfy
+the premultiplied invariant (`r <= a`, `g <= a`, `b <= a`).
 
 ### Version 3 layer metadata
 
@@ -106,6 +110,20 @@ outside these ranges are invalid. Version 1 and 2 layers load as Normal with
 no label. A document using either non-default value is written as version 3;
 otherwise it is written as version 2. Older builds reject version 3 rather than
 silently discarding metadata.
+
+### Version 7 layer extents
+
+Version 7 adds two `quint32` fields per layer immediately before the
+tile-rectangle count: the layer's storage width and height. They are at least
+the document dimensions. Tile-rectangle bounds and material-pixel coordinates
+are validated against this layer extent, not only against the canvas.
+
+All layers in a document written by KomaPaint share one storage extent. The
+loader normalises a file with mixed extents to the largest one, because the
+compositor uses a single tile grid. The canvas dimensions in the document
+header remain the artist-visible canvas; storage may extend past it. On import,
+KomaPaint grows every layer's storage to hold an image at original resolution
+rather than resampling it.
 
 ### Version 4 material data
 
@@ -157,20 +175,21 @@ offset  size    field
 
 ## Compatibility and migration
 
-* **Opening.** This build reads version 1, 2, 3, 4 and 5 files
+* **Opening.** This build reads version 1 through 7 files
   transparently. Version 1 files were produced by earlier KomaPaint builds
   and use the same extension, the same magic and the same illustration
   payload; opening them is lossless and changes nothing on disk.
 * **Saving.** Default digital-only layer metadata is written as version 2;
   non-default blend or label metadata requires version 3; material-painted
-  content requires version 5. Saving an older file migrates it to the required
+  content requires version 5; a layer storage extent larger than the canvas
+  requires version 7. Saving an older file migrates it to the required
   version **in place** —
   the file is never renamed or left in a half-written state (see *Save
   safety* below), and the artwork round-trips exactly.
 * **No competing extensions.** There is no legacy/temporary extension to
   support: `.koma` has been the only native extension since the first
   persisted build. Older files are the version 1 files described here.
-* **Unknown versions.** A file with a version other than 1, 2, 3, 4 or 5 is
+* **Unknown versions.** A file with a version other than 1 through 7 is
   rejected with a clear error before any construction happens. A file that
   uses reserved document kinds (comic page / comic project) or declares a
   non-empty shared asset section is rejected as *"uses features this

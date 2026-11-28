@@ -268,6 +268,8 @@ struct LayerRecord {
     bool visible = true, locked = false;
     double opacity = 1.0;
     quint8 blendMode = 0, colorLabel = 0;
+    // Defaults to the document canvas for versions before v7.
+    quint32 width = 0, height = 0;
     std::vector<RectRecord> rects;
     std::vector<material::MaterialComposition> materialCompositions;
     std::vector<MaterialPixelRecord> materialPixels;
@@ -328,8 +330,6 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
 
     std::vector<LayerRecord> records;
     records.reserve(layerCount);
-    const auto docWidth = static_cast<quint64>(width);
-    const auto docHeight = static_cast<quint64>(height);
     for (quint32 li = 0; li < layerCount; ++li) {
         LayerRecord record;
         quint8 visible = 0, locked = 0;
@@ -346,6 +346,14 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
             (!reader.readU8(record.blendMode) || record.blendMode > 3 ||
              !reader.readU8(record.colorLabel) || record.colorLabel > 7))
             return fail(QStringLiteral("\"%1\" has invalid layer metadata.").arg(path));
+        if (version >= DocumentFile::LayerExtentVersion) {
+            if (!reader.readU32(record.width) || !reader.readU32(record.height)
+                || record.width < 1 || record.height < 1)
+                return fail(QStringLiteral("\"%1\" has an invalid layer extent.").arg(path));
+        } else {
+            record.width = width;
+            record.height = height;
+        }
         if (!reader.readU32(rectCount) || rectCount > DocumentFile::MaxTileRectsPerLayer)
             return fail(QStringLiteral("\"%1\" has an invalid tile count.").arg(path));
         record.rects.reserve(rectCount);
@@ -356,9 +364,9 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
                 return fail(QStringLiteral("\"%1\" is truncated.").arg(path));
             if (rect.width < 1 || rect.height < 1 || rect.width > 4096 || rect.height > 4096)
                 return fail(QStringLiteral("\"%1\" has an invalid tile rectangle.").arg(path));
-            if (rect.left >= docWidth || rect.top >= docHeight)
+            if (rect.left >= record.width || rect.top >= record.height)
                 return fail(QStringLiteral("\"%1\" has an out-of-bounds tile rectangle.").arg(path));
-            if (rect.left + rect.width > docWidth || rect.top + rect.height > docHeight)
+            if (rect.left + rect.width > record.width || rect.top + rect.height > record.height)
                 return fail(QStringLiteral("\"%1\" has an out-of-bounds tile rectangle.").arg(path));
             const quint64 pixelCount = static_cast<quint64>(rect.width) * rect.height;
             const quint64 byteCount = pixelCount * 4;
@@ -451,7 +459,7 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
                     pixel.cell.drying = 1.0F - pixel.cell.wetness;
                     pixel.cell.settling = 0.0F;
                 }
-                if (pixel.x >= docWidth || pixel.y >= docHeight
+                if (pixel.x >= record.width || pixel.y >= record.height
                     || !std::isfinite(pixel.cell.pigmentMass) || pixel.cell.pigmentMass < 0.0F
                     || !std::isfinite(pixel.cell.water) || pixel.cell.water < 0.0F
                     || !std::isfinite(pixel.cell.binder) || pixel.cell.binder < 0.0F
@@ -476,7 +484,7 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
         }
         records.push_back(std::move(record));
     }
-    if (version >= DocumentFile::FormatVersion) {
+    if (version >= DocumentFile::SurfaceVersion) {
         QString surfaceId, surfaceName;
         if (!reader.readUtf8(DocumentFile::MaxNameBytes, surfaceId)
             || surfaceId.trimmed().isEmpty()
@@ -551,7 +559,7 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
         const Layer* layer = layers->layerAt(row);
         const SparseTileStore& store = layer->tiles();
         const TileGeometry geometry = store.geometry();
-        if (!store.isValid() || geometry.width() != size.width() || geometry.height() != size.height() ||
+        if (!store.isValid() || geometry.width() < size.width() || geometry.height() < size.height() ||
             geometry.tileSize() > 4096 || !std::isfinite(layer->opacity()) ||
             layer->opacity() < 0.0 || layer->opacity() > 1.0)
             return fail(QStringLiteral("A layer has invalid geometry or opacity. The file was not changed."));
@@ -569,6 +577,10 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
         if (version >= DocumentFile::LayerMetadataVersion) {
             putU8(buffer, static_cast<quint8>(layer->blendMode()));
             putU8(buffer, static_cast<quint8>(layer->colorLabel()));
+        }
+        if (version >= DocumentFile::LayerExtentVersion) {
+            putU32(buffer, static_cast<quint32>(geometry.width()));
+            putU32(buffer, static_cast<quint32>(geometry.height()));
         }
         putU32(buffer, static_cast<quint32>(points.size()));
         const std::size_t tilePixels = static_cast<std::size_t>(geometry.tileSize()) * static_cast<std::size_t>(geometry.tileSize());
@@ -756,7 +768,7 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
             }
         }
     }
-    if (version >= DocumentFile::FormatVersion) {
+    if (version >= DocumentFile::SurfaceVersion) {
         const auto& surface = document.surfaceProfile();
         if (surface.id.empty() || !putUtf8String(buffer, surface.id) || !putUtf8String(buffer, surface.name))
             return fail(QStringLiteral("The document substrate settings could not be serialized. The file was not changed."));
@@ -799,10 +811,22 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
                                         static_cast<int>((payload.backgroundRgba >> 8) & 0xff),
                                         static_cast<int>(payload.backgroundRgba & 0xff)));
     const auto layerCount = static_cast<quint32>(payload.records.size());
+    // The renderer composites one tile grid for all layers. A v7 file stores
+    // the extent on every layer; normalise any hand-written or future mix to
+    // the largest extent so every store shares the same geometry.
+    quint32 storageWidth = payload.width;
+    quint32 storageHeight = payload.height;
+    for (const auto& record : payload.records) {
+        storageWidth = std::max(storageWidth, record.width);
+        storageHeight = std::max(storageHeight, record.height);
+    }
     for (quint32 li = 0; li < layerCount; ++li) {
         if (li > 0) document->layers()->addLayer();
         Layer* layer = document->layers()->layerAt(static_cast<int>(li));
         const LayerRecord& record = payload.records[li];
+        if (!layer->tiles().resizeEmpty(storageWidth, storageHeight)
+            || !layer->materialTiles().resizeEmpty(storageWidth, storageHeight))
+            return fail(QStringLiteral("\"%1\" needs more memory than this document can provide.").arg(path));
         layer->setName(record.name);
         layer->setVisible(record.visible);
         layer->setLocked(record.locked);
@@ -954,9 +978,15 @@ bool DocumentFile::save(const CanvasDocument& document, const QString& path, QSt
             writeVersion = std::max(writeVersion, LayerMetadataVersion);
         if (layer->materialTiles().allocatedTiles() != 0)
             writeVersion = FormatVersion;
+        if (layer->tiles().geometry().width() != size.width()
+            || layer->tiles().geometry().height() != size.height())
+            writeVersion = std::max(writeVersion, LayerExtentVersion);
+        if (layer->materialTiles().geometry().width() != size.width()
+            || layer->materialTiles().geometry().height() != size.height())
+            writeVersion = std::max(writeVersion, LayerExtentVersion);
     }
     if (document.hasCustomSurfaceSettings())
-        writeVersion = FormatVersion;
+        writeVersion = std::max(writeVersion, SurfaceVersion);
     QByteArray payload;
     payload.reserve(1024 * 1024);
     if (!buildIllustrationPayload(document, writeVersion, &payload, error)) return false;
@@ -1053,7 +1083,7 @@ CanvasDocument* DocumentFile::open(const QString& path, QString* error) try
             return nullptr;
     } else if (version == FlatEnvelopeVersion || version == LayerMetadataVersion
                || version == MaterialVersion || version == MaterialLifecycleVersion
-               || version == FormatVersion) {
+               || version == SurfaceVersion || version == FormatVersion) {
         // Versions 2-5: unified project envelope.
         quint32 documentCount = 0;
         if (!head.readU32(documentCount)) return fail(QStringLiteral("\"%1\" is truncated.").arg(path));

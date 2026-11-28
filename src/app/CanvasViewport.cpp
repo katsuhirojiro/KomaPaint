@@ -449,6 +449,9 @@ void CanvasViewport::setDocument(QObject* object)
         connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { reconnectLayers(); invalidateAll(); });
         connect(model, &QAbstractItemModel::rowsMoved, this, [this] { reconnectLayers(); invalidateAll(); });
         connect(model, &QAbstractItemModel::modelReset, this, [this] { reconnectLayers(); invalidateAll(); });
+        connect(model, &LayerModel::storageChanged, this, [this] {
+            m_invalidation.reset(); clearCache(); invalidateAll();
+        });
         reconnectLayers();
     }
     emit documentChanged();

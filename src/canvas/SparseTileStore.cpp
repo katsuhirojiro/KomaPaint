@@ -375,4 +375,14 @@ bool SparseTileStore::resizeEmpty(std::int64_t width, std::int64_t height)
     m_geometry = replacement;
     return true;
 }
+
+bool SparseTileStore::expandStorage(std::int64_t width, std::int64_t height)
+{
+    if (!m_tileSizeValid || m_recordedStroke || m_batchDepth || !isValid()) return false;
+    TileGeometry replacement(width, height, m_geometry.tileSize());
+    if (!replacement.isValid() || width < m_geometry.width() || height < m_geometry.height()) return false;
+    if (!m_dirty.expandGeometry(replacement)) return false;
+    m_geometry = replacement;
+    return true;
+}
 } // namespace komapaint

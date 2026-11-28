@@ -17,8 +17,9 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
    (`autoTransform` and content-based format detection enabled). Multiple files
    are processed in the order they were dropped, so the resulting layer order is
    predictable.
-3. The decoded image is converted to straight RGBA8. An oversized image is
-   decoded at the fitted size where the Qt image plugin supports it.
+3. The decoded image is converted to straight RGBA8 at its **original**
+   resolution. KomaPaint never resamples an import just because the image is
+   larger than the document canvas.
 4. On the GUI thread the prepared pixels are written through
    `SparseTileStore::beginTileEdit()` / `endTileEdit()` into a detached
    `Layer`. Premultiplied ARGB is stored, so alpha survives save/reopen and
@@ -28,18 +29,28 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
    pixels; redo re-adopts the same layer. That is why a single undo of an import
    removes the whole imported layer rather than clearing it pixel by pixel.
 
-## Placement
+## Placement and resolution
 
 * An image that fits inside the document is placed 1:1 and centred. A canvas
   drop uses the drop point as the image centre and clamps the image fully inside
   the canvas, so dropping near an edge does not crop it by accident.
-* An image larger than the document is scaled down with smooth filtering and
-  centred; the complete image is retained rather than cropped. The success toast
-  says that the image was scaled to fit. This is a deliberate trade-off: a
-  document-sized layer cannot store pixels outside the canvas.
+* An image larger than the document is **not** scaled. Every layer in the
+  document grows a common *storage rectangle* to include the full image, while
+  the document canvas (`CanvasDocument::size()`) and the view remain unchanged.
+  The import is placed at the canvas origin along the oversized axis (or
+  centred when that axis fits). The success toast states that the layer keeps
+  its original resolution and extends beyond the canvas.
+* The storage rectangle is what the tile stores, compositor and `.koma` v7 file
+  use. It is not the canvas: the viewport paints only the canvas rectangle, so
+  overflowing pixels are retained and saved but are not currently reachable by
+  painting or transform tools. The artist can later crop, resize or transform
+  the document deliberately; KomaPaint does not throw the source pixels away
+  on import.
 * Opening an image as a separate document preserves its dimensions exactly.
   Images larger than `CanvasDocument::MaxDimension` (32768 pixels per side)
-  cannot become a document and are rejected before decoding.
+  cannot become a standalone document and are rejected with an explanation;
+  importing into an existing illustration has no such canvas limit and keeps
+  the original resolution.
 
 ## Safety and formats
 
@@ -48,8 +59,8 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
   `QImageReader::supportedImageFormats()` list; a missing plugin is an honest
   error rather than a false success.
 * Corrupt files, missing files and unreadable files are rejected before any
-  document or history change. There is no decode-time file-size quota; genuine
-  allocation failure is caught and reported.
+  document or history change. There is no decode-time file-size quota and no
+  automatic downscaling; genuine allocation failure is caught and reported.
 * The source file is only read. Import never writes to it and never replaces a
   document.
 * Decoding runs off the GUI thread. Tile application still runs on the GUI
@@ -61,7 +72,8 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
 
 * `test_image_import` covers pixels, alpha, placement, layer insertion,
   undo/redo, save/reopen, multiple files, Levels, Brush Tip extraction, common
-  decoders, and corrupt files.
+  decoders, corrupt files, and that an oversized import keeps every source
+  pixel at original resolution without changing the canvas.
 * `test_image_import_ui` loads the real `MainWindow.qml` and sends synthetic
   drag-enter/drop events to the canvas and to the window background.
 * The Windows package verification (`KOMAPAINT_VERIFY_PACKAGED`) imports a real

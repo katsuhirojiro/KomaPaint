@@ -16,12 +16,10 @@ namespace {
 
 struct DecodeResult {
     QImage image;
-    QSize originalSize;
-    bool scaled = false;
     QString error;
 };
 
-DecodeResult decodeImage(const QString& path, const QSize& maxSize)
+DecodeResult decodeImage(const QString& path)
 {
     DecodeResult result;
     const QFileInfo info(path);
@@ -55,22 +53,10 @@ DecodeResult decodeImage(const QString& path, const QSize& maxSize)
                                     ImageImportService::supportedFormatsText());
             return result;
         }
-        // No arbitrary pixel or file-size quota. When the caller supplies a
-        // document size, ask the decoder to produce only the fitted image;
-        // that keeps a large import from allocating the full source bitmap.
-        const QSize sourceSize = reader.size();
-        result.originalSize = sourceSize;
-        if (sourceSize.isValid() && maxSize.isValid()
-            && (sourceSize.width() > maxSize.width() || sourceSize.height() > maxSize.height())) {
-            const QSize fitted = sourceSize.scaled(maxSize, Qt::KeepAspectRatio);
-            if (fitted.isValid()) {
-                reader.setScaledSize(fitted);
-                result.scaled = true;
-            }
-        }
+        // No arbitrary pixel or file-size quota and no automatic scaling.
+        // The imported layer keeps the artist's source pixels, including
+        // resolution and alpha, even when the image is larger than the canvas.
         result.image = reader.read();
-        if (!result.image.isNull() && !result.originalSize.isValid())
-            result.originalSize = result.image.size();
         if (result.image.isNull()) {
             const QString detail = reader.errorString();
             result.error = QStringLiteral("\"%1\" could not be decoded%2.")
@@ -98,28 +84,25 @@ DecodeResult decodeImage(const QString& path, const QSize& maxSize)
 
 class DecodeRunnable : public QRunnable {
 public:
-    DecodeRunnable(ImageImportService* service, quint64 id, QString path, QSize maxSize)
-        : m_service(service), m_id(id), m_path(std::move(path)), m_maxSize(maxSize) {}
+    DecodeRunnable(ImageImportService* service, quint64 id, QString path)
+        : m_service(service), m_id(id), m_path(std::move(path)) {}
     void run() override
     {
-        DecodeResult result = decodeImage(m_path, m_maxSize);
+        DecodeResult result = decodeImage(m_path);
         // The service lives on the GUI thread. If the application is closing,
         // the queued call is discarded with the service instead of touching a
         // destroyed object.
         QMetaObject::invokeMethod(m_service, [service = m_service, id = m_id,
                                               path = m_path,
                                               image = std::move(result.image),
-                                              originalSize = result.originalSize,
-                                              scaled = result.scaled,
                                               error = std::move(result.error)]() mutable {
-            emit service->loaded(id, path, image, originalSize, scaled, error);
+            emit service->loaded(id, path, image, error);
         }, Qt::QueuedConnection);
     }
 private:
     ImageImportService* m_service;
     quint64 m_id;
     QString m_path;
-    QSize m_maxSize;
 };
 
 }  // namespace
@@ -130,8 +113,9 @@ ImageImportService::ImageImportService(QObject* parent) : QObject(parent)
     m_pool.setExpiryTimeout(-1);
     // Qt's default image allocation ceiling is an arbitrary guard that can
     // reject a perfectly valid large illustration. Decode failures and
-    // std::bad_alloc are handled below instead; the canvas dimension limit
-    // still prevents an image that cannot fit a document.
+    // std::bad_alloc are handled below instead. A source image used as a
+    // standalone document still has to satisfy CanvasDocument's maximum
+    // canvas; importing into an existing illustration can keep its full size.
     QImageReader::setAllocationLimit(0);
 }
 
@@ -141,10 +125,10 @@ ImageImportService::~ImageImportService()
     m_pool.waitForDone();
 }
 
-quint64 ImageImportService::enqueue(const QString& path, const QSize& maxSize)
+quint64 ImageImportService::enqueue(const QString& path)
 {
     const quint64 id = m_nextId++;
-    m_pool.start(new DecodeRunnable(this, id, QFileInfo(path).absoluteFilePath(), maxSize));
+    m_pool.start(new DecodeRunnable(this, id, QFileInfo(path).absoluteFilePath()));
     return id;
 }
 

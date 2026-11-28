@@ -27,6 +27,10 @@ public:
     // pending regions, even if the newer change was on a different tile.
     bool acknowledge(TilePoint tile, std::uint64_t capturedVersion) noexcept;
     bool resetGeometry(TileGeometry geometry) noexcept;
+    // Grow the document extent without discarding pending dirty regions.
+    // Tile coordinates and tile-local rectangles stay valid when only the
+    // right/bottom edges move outward.
+    bool expandGeometry(TileGeometry geometry) noexcept;
 private:
     static void merge(Regions& regions, TilePoint tile, TileRect rect);
     TileGeometry m_geometry;

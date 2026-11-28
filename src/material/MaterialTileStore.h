@@ -82,6 +82,8 @@ public:
     std::shared_ptr<DocumentMemoryBudget> documentBudget() const noexcept { return m_budget; }
     bool setDocumentBudget(std::shared_ptr<DocumentMemoryBudget> budget) noexcept;
     bool resizeEmpty(std::int64_t width, std::int64_t height) noexcept;
+    // Grow the storage rectangle right/bottom, preserving every material tile.
+    bool expandStorage(std::int64_t width, std::int64_t height) noexcept;
 
     std::optional<MaterialCell> cellAt(TilePoint point) const noexcept;
     const MaterialCell* findCell(TilePoint point) const noexcept;

@@ -697,8 +697,7 @@ void WorkspaceState::enqueueImageImport(const QString& path, bool openAsDocument
     pending.hasCenter = hasCenter;
     pending.centerX = centerX;
     pending.centerY = centerY;
-    const QSize maxSize = document ? document->size() : QSize();
-    pending.requestId = m_imageImports->enqueue(pending.path, maxSize);
+    pending.requestId = m_imageImports->enqueue(pending.path);
     m_pendingImageImports.insert(pending.requestId, pending);
 }
 
@@ -720,7 +719,7 @@ bool WorkspaceState::importImageFiles(const QVariantList& urls, qreal centerX, q
         m_imageImportErrors.clear();
         m_imageImportsSucceeded = 0;
         m_imageImportsFailed = 0;
-        m_imageImportsScaled = 0;
+        m_imageImportsExtended = 0;
         m_imageImportsOpening = false;
         m_imageImportErrors.clear();
     }
@@ -770,7 +769,7 @@ bool WorkspaceState::openImageFilesAsDocuments(const QVariantList& urls)
         m_imageImportErrors.clear();
         m_imageImportsSucceeded = 0;
         m_imageImportsFailed = 0;
-        m_imageImportsScaled = 0;
+        m_imageImportsExtended = 0;
         m_imageImportsOpening = true;
     } else {
         // Mixed operations are possible only if a second drop arrives while
@@ -791,18 +790,10 @@ bool WorkspaceState::openImageFilesAsDocuments(const QVariantList& urls)
                                            .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
             continue;
         }
-        QImageReader sizeReader(path);
-        sizeReader.setDecideFormatFromContent(true);
-        const QSize sourceSize = sizeReader.size();
-        if (sourceSize.isValid()
-            && (sourceSize.width() > CanvasDocument::MaxDimension || sourceSize.height() > CanvasDocument::MaxDimension)) {
-            ++m_imageImportsFailed;
-            m_imageImportErrors.append(QStringLiteral("\"%1\" is %2 x %3 pixels, which is larger than KomaPaint's maximum canvas (%4 pixels per side). It was not opened. Use File > Import to place a scaled copy in an existing illustration.")
-                                           .arg(QFileInfo(path).fileName())
-                                           .arg(sourceSize.width()).arg(sourceSize.height())
-                                           .arg(CanvasDocument::MaxDimension));
-            continue;
-        }
+        // Opening an image as a new illustration still has to fit the
+        // document model's maximum canvas. Importing into an existing
+        // illustration does not: that path keeps the source resolution in a
+        // layer whose storage may extend beyond the canvas.
         enqueueImageImport(path, true, nullptr, nullptr, false, 0.0, 0.0);
         ++accepted;
     }
@@ -857,8 +848,7 @@ bool WorkspaceState::openDroppedFiles(const QVariantList& urls)
 }
 
 void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
-                                       const QImage& image, const QSize& originalSize,
-                                       bool decodedScaled, const QString& error)
+                                       const QImage& image, const QString& error)
 {
     const auto found = m_pendingImageImports.find(requestId);
     if (found == m_pendingImageImports.end()) return;
@@ -868,8 +858,6 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
     QString failure = error;
     if (failure.isEmpty() && image.isNull())
         failure = QStringLiteral("\"%1\" could not be decoded.").arg(QFileInfo(path).fileName());
-    Q_UNUSED(originalSize);
-
     if (!failure.isEmpty()) {
         ++m_imageImportsFailed;
         m_imageImportErrors.append(failure);
@@ -877,7 +865,7 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
         QString operationError;
         const bool ok = pending.openAsDocument
             ? openLoadedImageAsDocument(pending, image, &operationError)
-            : importLoadedImage(pending, image, decodedScaled, &operationError);
+            : importLoadedImage(pending, image, &operationError);
         if (!ok) {
             ++m_imageImportsFailed;
             m_imageImportErrors.append(operationError.isEmpty()
@@ -899,7 +887,7 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
 }
 
 bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const QImage& source,
-                                       bool decodedScaled, QString* error)
+                                       QString* error)
 {
     CanvasDocument* document = pending.document.data();
     UndoStack* history = pending.history.data();
@@ -931,48 +919,46 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
         return false;
     }
 
-    QImage image = source;
-    bool scaled = decodedScaled;
-    if (source.width() > documentSize.width() || source.height() > documentSize.height()) {
-        image = source.scaled(documentSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        if (image.isNull()) {
-            if (error) *error = QStringLiteral("\"%1\" is larger than the canvas and could not be scaled to fit. No artwork was changed.")
-                                    .arg(QFileInfo(pending.path).fileName());
-            return false;
-        }
-        scaled = true;
-    }
-
-    QPoint topLeft;
-    if (scaled || !pending.hasCenter) {
-        topLeft = QPoint((documentSize.width() - image.width()) / 2,
-                         (documentSize.height() - image.height()) / 2);
-    } else {
-        const int maxX = std::max(0, documentSize.width() - image.width());
-        const int maxY = std::max(0, documentSize.height() - image.height());
-        const int wantedX = int(std::lround(pending.centerX - image.width() / 2.0));
-        const int wantedY = int(std::lround(pending.centerY - image.height() / 2.0));
+    // Keep every source pixel at its original resolution. When the image is
+    // larger than the canvas, the layer's storage rectangle grows to hold the
+    // whole image; the document canvas and the view show the usual canvas
+    // rectangle, and no resampling happens. This is the same layer/storage
+    // model used by the file format, so the pixels survive save/reopen.
+    QSize storageSize = documentSize.expandedTo(document->layers()->storageSize());
+    storageSize = storageSize.expandedTo(source.size());
+    const int maxX = std::max(0, documentSize.width() - source.width());
+    const int maxY = std::max(0, documentSize.height() - source.height());
+    QPoint topLeft(maxX / 2, maxY / 2);
+    if (pending.hasCenter && maxX > 0 && maxY > 0) {
+        const int wantedX = int(std::lround(pending.centerX - source.width() / 2.0));
+        const int wantedY = int(std::lround(pending.centerY - source.height() / 2.0));
         topLeft = QPoint(std::clamp(wantedX, 0, maxX), std::clamp(wantedY, 0, maxY));
     }
 
     auto* layer = new Layer(imageLayerName(pending.path));
     layer->tiles().setDocumentBudget(document->layers()->documentBudget());
     layer->materialTiles().setDocumentBudget(document->layers()->documentBudget());
-    if (!layer->tiles().resizeEmpty(documentSize.width(), documentSize.height())
-        || !layer->materialTiles().resizeEmpty(documentSize.width(), documentSize.height())) {
+    if (!layer->tiles().resizeEmpty(storageSize.width(), storageSize.height())
+        || !layer->materialTiles().resizeEmpty(storageSize.width(), storageSize.height())) {
         delete layer;
         if (error) *error = QStringLiteral("\"%1\" needs more memory than this document can provide. No artwork was changed.")
                                 .arg(QFileInfo(pending.path).fileName());
         return false;
     }
     QString writeError;
-    if (!writeImageIntoLayer(layer, image, topLeft, &writeError)) {
+    if (!writeImageIntoLayer(layer, source, topLeft, &writeError)) {
         delete layer;
         if (error) *error = writeError;
         return false;
     }
 
     auto* model = document->layers();
+    if (!model->expandStorage(storageSize)) {
+        delete layer;
+        if (error) *error = QStringLiteral("\"%1\" could not be placed at its original resolution in this document. No artwork was changed.")
+                                .arg(QFileInfo(pending.path).fileName());
+        return false;
+    }
     const int active = model->activeLayerIndex();
     const int row = active >= 0 ? std::min(active, model->rowCount()) : 0;
     if (!model->insertLayer(row, layer)) {
@@ -993,7 +979,8 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
                                 .arg(QFileInfo(pending.path).fileName());
         return false;
     }
-    if (scaled) ++m_imageImportsScaled;
+    if (source.width() > documentSize.width() || source.height() > documentSize.height())
+        ++m_imageImportsExtended;
     return true;
 }
 
@@ -1005,7 +992,7 @@ bool WorkspaceState::openLoadedImageAsDocument(const PendingImageImport& pending
         return false;
     }
     if (!CanvasDocument::validSize(image.size())) {
-        if (error) *error = QStringLiteral("\"%1\" is %2 x %3 pixels, which is larger than KomaPaint's maximum canvas.")
+        if (error) *error = QStringLiteral("\"%1\" is %2 x %3 pixels, which is larger than KomaPaint's maximum canvas for a standalone illustration. Use File > Import > Image to place it at original resolution in an existing illustration.")
                                 .arg(QFileInfo(pending.path).fileName())
                                 .arg(image.width())
                                 .arg(image.height());
@@ -1048,10 +1035,10 @@ void WorkspaceState::finishImageImportIfIdle()
                 ? QStringLiteral("Imported the image as a new layer.")
                 : QStringLiteral("Imported %1 images as new layers.").arg(m_imageImportsSucceeded);
         }
-        if (m_imageImportsScaled > 0) {
-            summary += m_imageImportsScaled == 1
-                ? QStringLiteral(" It was scaled down to fit the canvas.")
-                : QStringLiteral(" %1 were scaled down to fit the canvas.").arg(m_imageImportsScaled);
+        if (m_imageImportsExtended > 0) {
+            summary += m_imageImportsExtended == 1
+                ? QStringLiteral(" It was kept at its original resolution; the layer extends beyond the canvas and is not scaled.")
+                : QStringLiteral(" %1 were kept at their original resolution; those layers extend beyond the canvas and are not scaled.").arg(m_imageImportsExtended);
         }
     }
     if (!m_imageImportErrors.isEmpty())
@@ -1061,7 +1048,7 @@ void WorkspaceState::finishImageImportIfIdle()
     m_imageImportErrors.clear();
     m_imageImportsSucceeded = 0;
     m_imageImportsFailed = 0;
-    m_imageImportsScaled = 0;
+    m_imageImportsExtended = 0;
     m_imageImportsOpening = false;
     emit imageImportStateChanged();
 }

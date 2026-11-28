@@ -30,7 +30,7 @@ private slots:
     void undoRedoAndSaveReopen();
     void openImageAsSeparateDocument();
     void multipleImagesBecomePredictableLayers();
-    void oversizedImageIsScaledToFit();
+    void oversizedImageKeepsOriginalResolutionInAnExtendedLayer();
     void importedLayerWorksWithLevelsAndBrushTips();
     void formatsImportWhenDecodersAreAvailable();
     void unsupportedAndCorruptFilesAreRejected();
@@ -186,7 +186,7 @@ void TestImageImport::multipleImagesBecomePredictableLayers()
     QCOMPARE(workspace.layers()->layerAt(2)->tiles().pixel({14, 14}).value(), 0u);
 }
 
-void TestImageImport::oversizedImageIsScaledToFit()
+void TestImageImport::oversizedImageKeepsOriginalResolutionInAnExtendedLayer()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -195,17 +195,44 @@ void TestImageImport::oversizedImageIsScaledToFit()
 
     WorkspaceState workspace;
     QVERIFY(workspace.newDocument(64, 48, true, Qt::white));
+    auto* original = activeLayer(workspace);
+    QVERIFY(original);
+    QCOMPARE(original->tiles().setPixel({28, 21}, 0xff0000ffU), SparseTileStore::WriteResult::Changed);
+
     QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
     QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
     QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
     QCOMPARE(workspace.layers()->rowCount(), 2);
     auto* imported = workspace.layers()->layerAt(0);
     QVERIFY(imported);
-    // The whole image is retained, fitted to the canvas rather than cropped.
+    // No resampling: all 128 x 96 source pixels are present, including those
+    // outside the 64 x 48 canvas. The canvas itself is unchanged.
+    QCOMPARE(imported->tiles().geometry().width(), std::int64_t(128));
+    QCOMPARE(imported->tiles().geometry().height(), std::int64_t(96));
+    QCOMPARE(workspace.document()->width(), 64);
+    QCOMPARE(workspace.document()->height(), 48);
     QCOMPARE(imported->tiles().pixel({0, 0}).value(), 0xffff8000U);
     QCOMPARE(imported->tiles().pixel({63, 47}).value(), 0xffff8000U);
+    QCOMPARE(imported->tiles().pixel({100, 80}).value(), 0xffff8000U);
+    QCOMPARE(imported->tiles().pixel({127, 95}).value(), 0xffff8000U);
+    // Existing artwork was not moved, clipped or replaced by the expansion.
+    QCOMPARE(original->tiles().geometry().width(), std::int64_t(128));
+    QCOMPARE(original->tiles().pixel({28, 21}).value(), 0xff0000ffU);
     const auto summary = finished.takeFirst().at(0).toString();
-    QVERIFY2(summary.contains(QStringLiteral("scaled down")), qPrintable(summary));
+    QVERIFY2(summary.contains(QStringLiteral("original resolution")), qPrintable(summary));
+    QVERIFY2(!summary.contains(QStringLiteral("scaled down")), qPrintable(summary));
+
+    // The full-resolution extent and all pixels survive the native format.
+    const QString projectPath = dir.filePath(QStringLiteral("large.koma"));
+    QVERIFY2(workspace.saveToPath(projectPath), "save failed");
+    WorkspaceState reopened;
+    QVERIFY2(reopened.openFromPath(projectPath), "reopen failed");
+    auto* reopenedImported = reopened.layers()->layerAt(0);
+    QVERIFY(reopenedImported);
+    QCOMPARE(reopenedImported->tiles().geometry().width(), std::int64_t(128));
+    QCOMPARE(reopenedImported->tiles().geometry().height(), std::int64_t(96));
+    QCOMPARE(reopenedImported->tiles().pixel({100, 80}).value(), 0xffff8000U);
+    QCOMPARE(reopenedImported->tiles().pixel({127, 95}).value(), 0xffff8000U);
 }
 
 void TestImageImport::importedLayerWorksWithLevelsAndBrushTips()

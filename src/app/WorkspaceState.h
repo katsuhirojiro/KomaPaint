@@ -364,10 +364,8 @@ private:
                             CanvasDocument* document, UndoStack* history,
                             bool hasCenter, qreal centerX, qreal centerY);
     void handleImageLoaded(quint64 requestId, const QString& path,
-                           const QImage& image, const QSize& originalSize,
-                           bool decodedScaled, const QString& error);
-    bool importLoadedImage(const PendingImageImport& pending, const QImage& image,
-                           bool decodedScaled, QString* error);
+                           const QImage& image, const QString& error);
+    bool importLoadedImage(const PendingImageImport& pending, const QImage& image, QString* error);
     bool openLoadedImageAsDocument(const PendingImageImport& pending, const QImage& image, QString* error);
     void finishImageImportIfIdle();
 
@@ -405,7 +403,7 @@ private:
     QStringList m_imageImportErrors;
     int m_imageImportsSucceeded = 0;
     int m_imageImportsFailed = 0;
-    int m_imageImportsScaled = 0;
+    int m_imageImportsExtended = 0;
     bool m_imageImportsOpening = false;
     // Set only while an import rolls back its own just-inserted layer so that
     // the normal "a layer was deleted" history clearing does not run.

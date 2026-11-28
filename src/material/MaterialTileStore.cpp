@@ -115,6 +115,16 @@ bool MaterialTileStore::resizeEmpty(std::int64_t width, std::int64_t height) noe
     return true;
 }
 
+bool MaterialTileStore::expandStorage(std::int64_t width, std::int64_t height) noexcept
+{
+    if (m_beforeChange || m_batchDepth || !m_geometry.isValid()) return false;
+    TileGeometry replacement(width, height, m_geometry.tileSize());
+    if (!replacement.isValid() || width < m_geometry.width() || height < m_geometry.height()) return false;
+    if (!m_dirty.expandGeometry(replacement)) return false;
+    m_geometry = replacement;
+    return true;
+}
+
 std::vector<TilePoint> MaterialTileStore::allocatedTilePoints() const
 {
     std::vector<TilePoint> result;

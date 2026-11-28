@@ -31,6 +31,10 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     bool resizeEmptyLayers(const QSize& size);
+    // Grow every layer's storage rectangle to include an imported image that
+    // is larger than the document. Pixels are not moved or resampled.
+    bool expandStorage(const QSize& size);
+    QSize storageSize() const;
     std::shared_ptr<DocumentMemoryBudget> documentBudget() const noexcept { return m_documentBudget; }
     Q_INVOKABLE Layer* layerAt(int row) const;
     Q_INVOKABLE int    activeLayerIndex() const { return m_active; }
@@ -55,12 +59,15 @@ public:
 signals:
     void activeLayerIndexChanged(int index);
     void layerSelectionChanged();
+    // The storage rectangle changed without any pixel changing.
+    void storageChanged();
 
 private:
     void onLayerChanged(Layer* layer, const QList<int>& roles);
 
     std::shared_ptr<DocumentMemoryBudget> m_documentBudget = std::make_shared<DocumentMemoryBudget>();
     QSize m_canvasSize{1600, 1200};
+    QSize m_storageSize{1600, 1200};
     QList<Layer*> m_layers;
     int           m_active = -1;
     QList<int>    m_selectedRows;

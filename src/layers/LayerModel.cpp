@@ -32,6 +32,49 @@ bool LayerModel::resizeEmptyLayers(const QSize& size)
         if (!layer->tiles().resizeEmpty(size.width(), size.height())
             || !layer->materialTiles().resizeEmpty(size.width(), size.height())) return false;
     m_canvasSize = size;
+    m_storageSize = size;
+    return true;
+}
+
+QSize LayerModel::storageSize() const
+{
+    QSize size = m_layers.isEmpty() ? m_storageSize : QSize(0, 0);
+    for (const auto* layer : m_layers) {
+        size = size.expandedTo(QSize(static_cast<int>(layer->tiles().geometry().width()),
+                                     static_cast<int>(layer->tiles().geometry().height())));
+        size = size.expandedTo(QSize(static_cast<int>(layer->materialTiles().geometry().width()),
+                                     static_cast<int>(layer->materialTiles().geometry().height())));
+    }
+    return size;
+}
+
+bool LayerModel::expandStorage(const QSize& size)
+{
+    const QSize current = storageSize();
+    if (size.width() < current.width() || size.height() < current.height()) return false;
+    bool already = true;
+    for (const auto* layer : m_layers) {
+        if (layer->tiles().geometry().width() != size.width()
+            || layer->tiles().geometry().height() != size.height()
+            || layer->materialTiles().geometry().width() != size.width()
+            || layer->materialTiles().geometry().height() != size.height()) {
+            already = false;
+            break;
+        }
+    }
+    if (already) { m_storageSize = size; return true; }
+    for (const auto* layer : m_layers) {
+        if (layer->tiles().geometry().width() > size.width()
+            || layer->tiles().geometry().height() > size.height()
+            || layer->materialTiles().geometry().width() > size.width()
+            || layer->materialTiles().geometry().height() > size.height()) return false;
+    }
+    for (auto* layer : m_layers) {
+        if (!layer->tiles().expandStorage(size.width(), size.height())
+            || !layer->materialTiles().expandStorage(size.width(), size.height())) return false;
+    }
+    m_storageSize = size;
+    emit storageChanged();
     return true;
 }
 
@@ -140,8 +183,9 @@ void LayerModel::addLayer()
     auto* l = new Layer(QString("Layer %1").arg(row + 1), this);
     l->tiles().setDocumentBudget(m_documentBudget);
     l->materialTiles().setDocumentBudget(m_documentBudget);
-    l->tiles().resizeEmpty(m_canvasSize.width(), m_canvasSize.height());
-    l->materialTiles().resizeEmpty(m_canvasSize.width(), m_canvasSize.height());
+    const QSize storage = storageSize();
+    l->tiles().resizeEmpty(storage.width(), storage.height());
+    l->materialTiles().resizeEmpty(storage.width(), storage.height());
     l->setIndex(row);
     connect(l, &Layer::nameChanged,       this, [this,l]{ onLayerChanged(l, {NameRole}); });
     connect(l, &Layer::visibilityChanged, this, [this,l]{ onLayerChanged(l, {VisibleRole}); });
@@ -172,6 +216,10 @@ bool LayerModel::insertLayer(int row, Layer* layer)
     layer->tiles().setDocumentBudget(m_documentBudget);
     layer->materialTiles().setDocumentBudget(m_documentBudget);
     m_layers.insert(row, layer);
+    m_storageSize = m_storageSize.expandedTo(QSize(static_cast<int>(layer->tiles().geometry().width()),
+                                                   static_cast<int>(layer->tiles().geometry().height())));
+    m_storageSize = m_storageSize.expandedTo(QSize(static_cast<int>(layer->materialTiles().geometry().width()),
+                                                   static_cast<int>(layer->materialTiles().geometry().height())));
     for (int i = 0; i < m_layers.size(); ++i) m_layers[i]->setIndex(i);
     // A layer may be re-adopted after an undo detached it. Drop any stale
     // model-side connections before installing the current set.
