@@ -16,10 +16,12 @@ namespace {
 
 struct DecodeResult {
     QImage image;
+    QSize originalSize;
+    bool scaled = false;
     QString error;
 };
 
-DecodeResult decodeImage(const QString& path)
+DecodeResult decodeImage(const QString& path, const QSize& maxSize)
 {
     DecodeResult result;
     const QFileInfo info(path);
@@ -53,11 +55,22 @@ DecodeResult decodeImage(const QString& path)
                                     ImageImportService::supportedFormatsText());
             return result;
         }
-        // No arbitrary pixel or file-size quota: the canvas model is the
-        // authority on what can be opened, and the import path scales an
-        // oversized image to the existing document. A genuinely impossible
-        // allocation is caught below and reported without changing artwork.
+        // No arbitrary pixel or file-size quota. When the caller supplies a
+        // document size, ask the decoder to produce only the fitted image;
+        // that keeps a large import from allocating the full source bitmap.
+        const QSize sourceSize = reader.size();
+        result.originalSize = sourceSize;
+        if (sourceSize.isValid() && maxSize.isValid()
+            && (sourceSize.width() > maxSize.width() || sourceSize.height() > maxSize.height())) {
+            const QSize fitted = sourceSize.scaled(maxSize, Qt::KeepAspectRatio);
+            if (fitted.isValid()) {
+                reader.setScaledSize(fitted);
+                result.scaled = true;
+            }
+        }
         result.image = reader.read();
+        if (!result.image.isNull() && !result.originalSize.isValid())
+            result.originalSize = result.image.size();
         if (result.image.isNull()) {
             const QString detail = reader.errorString();
             result.error = QStringLiteral("\"%1\" could not be decoded%2.")
@@ -85,25 +98,28 @@ DecodeResult decodeImage(const QString& path)
 
 class DecodeRunnable : public QRunnable {
 public:
-    DecodeRunnable(ImageImportService* service, quint64 id, QString path)
-        : m_service(service), m_id(id), m_path(std::move(path)) {}
+    DecodeRunnable(ImageImportService* service, quint64 id, QString path, QSize maxSize)
+        : m_service(service), m_id(id), m_path(std::move(path)), m_maxSize(maxSize) {}
     void run() override
     {
-        DecodeResult result = decodeImage(m_path);
+        DecodeResult result = decodeImage(m_path, m_maxSize);
         // The service lives on the GUI thread. If the application is closing,
         // the queued call is discarded with the service instead of touching a
         // destroyed object.
         QMetaObject::invokeMethod(m_service, [service = m_service, id = m_id,
                                               path = m_path,
                                               image = std::move(result.image),
+                                              originalSize = result.originalSize,
+                                              scaled = result.scaled,
                                               error = std::move(result.error)]() mutable {
-            emit service->loaded(id, path, image, error);
+            emit service->loaded(id, path, image, originalSize, scaled, error);
         }, Qt::QueuedConnection);
     }
 private:
     ImageImportService* m_service;
     quint64 m_id;
     QString m_path;
+    QSize m_maxSize;
 };
 
 }  // namespace
@@ -125,10 +141,10 @@ ImageImportService::~ImageImportService()
     m_pool.waitForDone();
 }
 
-quint64 ImageImportService::enqueue(const QString& path)
+quint64 ImageImportService::enqueue(const QString& path, const QSize& maxSize)
 {
     const quint64 id = m_nextId++;
-    m_pool.start(new DecodeRunnable(this, id, QFileInfo(path).absoluteFilePath()));
+    m_pool.start(new DecodeRunnable(this, id, QFileInfo(path).absoluteFilePath(), maxSize));
     return id;
 }
 

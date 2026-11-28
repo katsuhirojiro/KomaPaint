@@ -131,7 +131,18 @@ void TestImageImportUi::canvasDropImportsIntoTheDocument()
 
     QSignalSpy finished(&harness.workspace, &WorkspaceState::imageImportFinished);
     QSignalSpy failures(&harness.workspace, &WorkspaceState::fileErrorOccurred);
-    QVERIFY(sendDrop(harness.window, scenePos, QUrl::fromLocalFile(path)));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(path)});
+    QDragEnterEvent enter(scenePos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(harness.window, &enter);
+    auto* overlay = harness.root->findChild<QObject*>(QStringLiteral("canvasImageDropOverlay"));
+    QVERIFY(overlay);
+    QTRY_VERIFY_WITH_TIMEOUT(overlay->property("visible").toBool(), 2000);
+    QDragMoveEvent move(scenePos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(harness.window, &move);
+    QDropEvent drop(QPointF(scenePos), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(harness.window, &drop);
+    QVERIFY(enter.isAccepted() || drop.isAccepted());
     QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
     QCOMPARE(failures.count(), 0);
     QCOMPARE(harness.workspace.layers()->rowCount(), 2);

@@ -697,7 +697,8 @@ void WorkspaceState::enqueueImageImport(const QString& path, bool openAsDocument
     pending.hasCenter = hasCenter;
     pending.centerX = centerX;
     pending.centerY = centerY;
-    pending.requestId = m_imageImports->enqueue(pending.path);
+    const QSize maxSize = document ? document->size() : QSize();
+    pending.requestId = m_imageImports->enqueue(pending.path, maxSize);
     m_pendingImageImports.insert(pending.requestId, pending);
 }
 
@@ -790,6 +791,18 @@ bool WorkspaceState::openImageFilesAsDocuments(const QVariantList& urls)
                                            .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
             continue;
         }
+        QImageReader sizeReader(path);
+        sizeReader.setDecideFormatFromContent(true);
+        const QSize sourceSize = sizeReader.size();
+        if (sourceSize.isValid()
+            && (sourceSize.width() > CanvasDocument::MaxDimension || sourceSize.height() > CanvasDocument::MaxDimension)) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is %2 x %3 pixels, which is larger than KomaPaint's maximum canvas (%4 pixels per side). It was not opened. Use File > Import to place a scaled copy in an existing illustration.")
+                                           .arg(QFileInfo(path).fileName())
+                                           .arg(sourceSize.width()).arg(sourceSize.height())
+                                           .arg(CanvasDocument::MaxDimension));
+            continue;
+        }
         enqueueImageImport(path, true, nullptr, nullptr, false, 0.0, 0.0);
         ++accepted;
     }
@@ -844,7 +857,8 @@ bool WorkspaceState::openDroppedFiles(const QVariantList& urls)
 }
 
 void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
-                                       const QImage& image, const QString& error)
+                                       const QImage& image, const QSize& originalSize,
+                                       bool decodedScaled, const QString& error)
 {
     const auto found = m_pendingImageImports.find(requestId);
     if (found == m_pendingImageImports.end()) return;
@@ -854,6 +868,7 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
     QString failure = error;
     if (failure.isEmpty() && image.isNull())
         failure = QStringLiteral("\"%1\" could not be decoded.").arg(QFileInfo(path).fileName());
+    Q_UNUSED(originalSize);
 
     if (!failure.isEmpty()) {
         ++m_imageImportsFailed;
@@ -862,7 +877,7 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
         QString operationError;
         const bool ok = pending.openAsDocument
             ? openLoadedImageAsDocument(pending, image, &operationError)
-            : importLoadedImage(pending, image, &operationError);
+            : importLoadedImage(pending, image, decodedScaled, &operationError);
         if (!ok) {
             ++m_imageImportsFailed;
             m_imageImportErrors.append(operationError.isEmpty()
@@ -883,7 +898,8 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
     emit imageImportStateChanged();
 }
 
-bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const QImage& source, QString* error)
+bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const QImage& source,
+                                       bool decodedScaled, QString* error)
 {
     CanvasDocument* document = pending.document.data();
     UndoStack* history = pending.history.data();
@@ -916,7 +932,7 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     }
 
     QImage image = source;
-    bool scaled = false;
+    bool scaled = decodedScaled;
     if (source.width() > documentSize.width() || source.height() > documentSize.height()) {
         image = source.scaled(documentSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         if (image.isNull()) {

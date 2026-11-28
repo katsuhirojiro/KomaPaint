@@ -21,9 +21,12 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QImage>
+#include <QImageReader>
 #include <QFontDatabase>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -448,6 +451,86 @@ void KomaPaintApp::runPackagedVerification()
         return;
     }
     report << QStringLiteral("7. Save and reopen .koma round-trip verified.");
+
+    // Image import inside the extracted package: decode a real PNG with the
+    // deployed Qt plugins, add a real raster layer, and undo/redo it. This
+    // runs in the packaged executable rather than the build tree, so a missing
+    // imageformats plugin or a broken QML drop/menu path is caught here.
+    const QString importPath = tempDir.filePath(QStringLiteral("packaged-import.png"));
+    {
+        QImage importImage(8, 6, QImage::Format_RGBA8888);
+        importImage.fill(Qt::transparent);
+        importImage.setPixelColor(0, 0, QColor(255, 0, 0, 255));
+        importImage.setPixelColor(1, 0, QColor(0, 255, 0, 128));
+        if (!importImage.save(importPath, "PNG")) {
+            fail(QStringLiteral("Could not write the packaged import test PNG."));
+            return;
+        }
+    }
+    if (!m_workspace.newProject(QStringLiteral("ImportVerify"), 128, 128, true,
+                                QStringLiteral("white"), 72)) {
+        fail(QStringLiteral("Could not create the packaged image-import document."));
+        return;
+    }
+    auto* importDocument = qobject_cast<CanvasDocument*>(m_workspace.document());
+    if (!importDocument || importDocument->layers()->rowCount() != 1) {
+        fail(QStringLiteral("The packaged image-import document has no initial layer."));
+        return;
+    }
+    bool importFinished = false;
+    QString importFailure;
+    QEventLoop importLoop;
+    QObject::connect(&m_workspace, &WorkspaceState::imageImportFinished, &importLoop,
+                     [&] { importFinished = true; importLoop.quit(); });
+    QObject::connect(&m_workspace, &WorkspaceState::fileErrorOccurred, &importLoop,
+                     [&](const QString& message) { importFailure = message; importLoop.quit(); });
+    QTimer::singleShot(10000, &importLoop, &QEventLoop::quit);
+    if (!m_workspace.importImageFiles(QVariantList{QVariant(importPath)})) {
+        fail(QStringLiteral("Packaged WorkspaceState::importImageFiles was rejected."));
+        return;
+    }
+    importLoop.exec();
+    if (!importFinished || !importFailure.isEmpty()) {
+        fail(QStringLiteral("Packaged image import failed: %1").arg(
+            importFailure.isEmpty() ? QStringLiteral("timed out") : importFailure));
+        return;
+    }
+    auto* importedLayer = importDocument->layers()->layerAt(0);
+    if (importDocument->layers()->rowCount() != 2 || !importedLayer ||
+        importedLayer->tiles().pixel({60, 61}).value_or(0U) != 0xffff0000U ||
+        importedLayer->tiles().pixel({61, 61}).value_or(0U) != 0x80008000U) {
+        fail(QStringLiteral("Packaged image import did not create the expected pixels and alpha."));
+        return;
+    }
+    if (importedLayer->tiles().pixel({62, 61}).value_or(1U) != 0U) {
+        fail(QStringLiteral("Packaged image import did not preserve transparent pixels."));
+        return;
+    }
+    if (!m_workspace.history()->canUndo() ||
+        m_workspace.history()->undoText() != QStringLiteral("Import image")) {
+        fail(QStringLiteral("Packaged image import did not create the expected undo step."));
+        return;
+    }
+    m_workspace.history()->undo();
+    if (importDocument->layers()->rowCount() != 1) {
+        fail(QStringLiteral("Packaged image-import undo did not remove the imported layer."));
+        return;
+    }
+    m_workspace.history()->redo();
+    if (importDocument->layers()->rowCount() != 2) {
+        fail(QStringLiteral("Packaged image-import redo did not restore the imported layer."));
+        return;
+    }
+    QStringList decoders;
+    for (const QByteArray& format : QImageReader::supportedImageFormats())
+        decoders.append(QString::fromLatin1(format));
+    report << QStringLiteral("8. Image import (PNG, alpha, layered undo/redo) verified; deployed decoders: %1.")
+                  .arg(decoders.join(QStringLiteral(", ")));
+
+    if (!m_workspace.closeTab(m_workspace.activeTab(), true) || m_workspace.document() != reopenedDoc) {
+        fail(QStringLiteral("Could not return to the saved project after the packaged import check."));
+        return;
+    }
 
     // Unlike a resource-existence check, this loads the lazy window (and all
     // of its QML imports) from the packaged executable.

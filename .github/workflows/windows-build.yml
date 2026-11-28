@@ -434,6 +434,12 @@ jobs:
           }
           Write-Host "--- Deployed files (top-level):"
           Get-ChildItem $bin -File | Select-Object Name,Length | Format-Table -AutoSize | Out-String | Write-Host
+          $imagePlugins = @(Get-ChildItem (Join-Path $bin "imageformats") -File -Filter "*.dll" -ErrorAction SilentlyContinue)
+          if ($imagePlugins.Count -eq 0) {
+            Write-Error "No Qt imageformats plugins were deployed; image import would be limited to built-in formats."
+            exit 1
+          }
+          Write-Host ("Imageformat plugins: " + (($imagePlugins | Sort-Object Name | ForEach-Object { $_.Name }) -join ', '))
 
       - name: Package into ZIP
         shell: pwsh

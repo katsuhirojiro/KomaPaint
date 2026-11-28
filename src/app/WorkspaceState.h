@@ -364,8 +364,10 @@ private:
                             CanvasDocument* document, UndoStack* history,
                             bool hasCenter, qreal centerX, qreal centerY);
     void handleImageLoaded(quint64 requestId, const QString& path,
-                           const QImage& image, const QString& error);
-    bool importLoadedImage(const PendingImageImport& pending, const QImage& image, QString* error);
+                           const QImage& image, const QSize& originalSize,
+                           bool decodedScaled, const QString& error);
+    bool importLoadedImage(const PendingImageImport& pending, const QImage& image,
+                           bool decodedScaled, QString* error);
     bool openLoadedImageAsDocument(const PendingImageImport& pending, const QImage& image, QString* error);
     void finishImageImportIfIdle();
 

@@ -271,6 +271,31 @@ Rectangle {
             }
         }
     }
+    // Import feedback. Decoding happens on a worker thread; this HUD makes
+    // the wait visible without a modal dialog or a frozen window.
+    Rectangle {
+        id: imageImportHud
+        objectName: "imageImportHud"
+        visible: Workspace.importingImages
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: KP.gapM
+        width: importHudText.implicitWidth + KP.gapM * 2
+        height: 28
+        radius: KP.radiusM
+        color: KP.floatingBg
+        border.width: 1
+        border.color: KP.accent
+        z: 6
+        Text {
+            id: importHudText
+            anchors.centerIn: parent
+            text: Workspace.imageImportStatus
+            color: KP.text
+            font.pixelSize: KP.fontXS
+        }
+    }
+
     // ---- Stage 11 Interactive Tool HUDs -------------------------------------
     // Smart Fill Preview confirmation bar
     Rectangle {
