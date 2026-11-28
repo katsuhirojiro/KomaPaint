@@ -521,10 +521,61 @@ void KomaPaintApp::runPackagedVerification()
         fail(QStringLiteral("Packaged image-import redo did not restore the imported layer."));
         return;
     }
+
+    // A full-resolution import larger than the canvas must keep every source
+    // pixel in the packaged application too. This is the case that previously
+    // triggered a silent fit-to-canvas downscale.
+    const QString largeImportPath = tempDir.filePath(QStringLiteral("packaged-oversized-import.png"));
+    {
+        QImage largeImage(200, 150, QImage::Format_RGBA8888);
+        largeImage.fill(QColor(255, 128, 0, 255));
+        if (!largeImage.save(largeImportPath, "PNG")) {
+            fail(QStringLiteral("Could not write the packaged oversized import test PNG."));
+            return;
+        }
+    }
+    bool largeImportFinished = false;
+    QString largeImportFailure;
+    QEventLoop largeImportLoop;
+    QObject::connect(&m_workspace, &WorkspaceState::imageImportFinished, &largeImportLoop,
+                     [&] { largeImportFinished = true; largeImportLoop.quit(); });
+    QObject::connect(&m_workspace, &WorkspaceState::fileErrorOccurred, &largeImportLoop,
+                     [&](const QString& message) { largeImportFailure = message; largeImportLoop.quit(); });
+    QTimer::singleShot(10000, &largeImportLoop, &QEventLoop::quit);
+    if (!m_workspace.importImageFiles(QVariantList{QVariant(largeImportPath)})) {
+        fail(QStringLiteral("Packaged WorkspaceState::importImageFiles rejected the oversized image."));
+        return;
+    }
+    largeImportLoop.exec();
+    if (!largeImportFinished || !largeImportFailure.isEmpty()) {
+        fail(QStringLiteral("Packaged oversized image import failed: %1").arg(
+            largeImportFailure.isEmpty() ? QStringLiteral("timed out") : largeImportFailure));
+        return;
+    }
+    auto* largeLayer = importDocument->layers()->layerAt(0);
+    if (importDocument->layers()->rowCount() != 3 || !largeLayer ||
+        largeLayer->tiles().geometry().width() != 200 ||
+        largeLayer->tiles().geometry().height() != 150 ||
+        importDocument->width() != 128 || importDocument->height() != 128 ||
+        largeLayer->tiles().pixel({150, 120}).value_or(0U) != 0xffff8000U ||
+        largeLayer->tiles().pixel({0, 0}).value_or(0U) != 0xffff8000U) {
+        fail(QStringLiteral("Packaged oversized import did not preserve its 200x150 source pixels."));
+        return;
+    }
+    m_workspace.history()->undo();
+    if (importDocument->layers()->rowCount() != 2) {
+        fail(QStringLiteral("Packaged oversized-import undo did not remove the imported layer."));
+        return;
+    }
+    m_workspace.history()->redo();
+    if (importDocument->layers()->rowCount() != 3) {
+        fail(QStringLiteral("Packaged oversized-import redo did not restore the imported layer."));
+        return;
+    }
     QStringList decoders;
     for (const QByteArray& format : QImageReader::supportedImageFormats())
         decoders.append(QString::fromLatin1(format));
-    report << QStringLiteral("8. Image import (PNG, alpha, layered undo/redo) verified; deployed decoders: %1.")
+    report << QStringLiteral("8. Image import (PNG, alpha, layered undo/redo, 200x150 original-resolution import into a 128x128 canvas with off-canvas pixels retained) verified; deployed decoders: %1.")
                   .arg(decoders.join(QStringLiteral(", ")));
 
     if (!m_workspace.closeTab(m_workspace.activeTab(), true) || m_workspace.document() != reopenedDoc) {

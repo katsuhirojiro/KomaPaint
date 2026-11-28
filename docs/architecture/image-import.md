@@ -77,5 +77,6 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
 * `test_image_import_ui` loads the real `MainWindow.qml` and sends synthetic
   drag-enter/drop events to the canvas and to the window background.
 * The Windows package verification (`KOMAPAINT_VERIFY_PACKAGED`) imports a real
-  PNG in the extracted package, checks its pixels and undo/redo, and reports the
-  decoders present in that packaged Qt.
+  PNG in the extracted package, checks its pixels and undo/redo, then imports a
+  200 x 150 PNG into a 128 x 128 canvas and checks that the off-canvas source
+  pixels are still present. It also reports the decoders in that packaged Qt.
