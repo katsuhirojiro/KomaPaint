@@ -18,6 +18,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 
+#include <algorithm>
 #include <memory>
 
 #include "app/CanvasViewport.h"
@@ -137,8 +138,25 @@ void TestImageImportUi::canvasDropImportsIntoTheDocument()
     auto* imported = harness.workspace.layers()->layerAt(0);
     QVERIFY(imported);
     QCOMPARE(imported->name(), QStringLiteral("Imported dropped"));
-    // Dropped at the canvas centre; the 8x6 image is centred there.
-    QCOMPARE(imported->tiles().pixel({28, 21}).value(), 0xffdc2828U);
+    // Dropped at the canvas centre; the 8x6 image is centred there. The
+    // event position is in scene coordinates, so allow the one-pixel rounding
+    // involved in mapping back through the current zoom.
+    int minX = 1000, minY = 1000, maxX = -1, maxY = -1;
+    for (int y = 0; y < 48; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            if (imported->tiles().pixel({x, y}).value() == 0xffdc2828U) {
+                minX = std::min(minX, x);
+                minY = std::min(minY, y);
+                maxX = std::max(maxX, x);
+                maxY = std::max(maxY, y);
+            }
+        }
+    }
+    const QString bounds = QStringLiteral("red bounds: %1,%2..%3,%4").arg(minX).arg(minY).arg(maxX).arg(maxY);
+    QVERIFY2(qAbs(minX - 28) <= 2, qPrintable(bounds));
+    QVERIFY2(qAbs(minY - 21) <= 2, qPrintable(bounds));
+    QVERIFY2(qAbs(maxX - 35) <= 2, qPrintable(bounds));
+    QVERIFY2(qAbs(maxY - 26) <= 2, qPrintable(bounds));
 }
 
 void TestImageImportUi::windowDropWithoutDocumentOpensIllustration()
