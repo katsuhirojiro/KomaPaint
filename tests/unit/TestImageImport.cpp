@@ -90,7 +90,7 @@ void TestImageImport::importedPixelsAlphaAndPlacement()
     QCOMPARE(imported->tiles().pixel({28, 21}).value(), 0xffff0000U);
     QCOMPARE(imported->tiles().pixel({29, 21}).value(), 0x80008000U); // green, alpha 128, premultiplied
     QCOMPARE(imported->tiles().pixel({30, 21}).value(), 0u);           // fully transparent source pixel
-    QVERIFY(!imported->tiles().pixel({0, 0}).has_value());
+    QCOMPARE(imported->tiles().pixel({0, 0}).value(), 0u);
     QCOMPARE(original->tiles().pixel({28, 21}).value(), 0xff0000ffU);
 }
 
