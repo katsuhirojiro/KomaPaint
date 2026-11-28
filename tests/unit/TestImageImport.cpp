@@ -3,6 +3,7 @@
 // separate document, and rejection of files the build cannot decode.
 #include <QtTest/QtTest>
 
+#include "app/LevelsController.h"
 #include "app/WorkspaceState.h"
 #include "canvas/CanvasDocument.h"
 #include "history/UndoStack.h"
@@ -13,6 +14,8 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QImageReader>
+#include <QImageWriter>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -28,6 +31,8 @@ private slots:
     void openImageAsSeparateDocument();
     void multipleImagesBecomePredictableLayers();
     void oversizedImageIsScaledToFit();
+    void importedLayerWorksWithLevelsAndBrushTips();
+    void formatsImportWhenDecodersAreAvailable();
     void unsupportedAndCorruptFilesAreRejected();
 };
 
@@ -201,6 +206,89 @@ void TestImageImport::oversizedImageIsScaledToFit()
     QCOMPARE(imported->tiles().pixel({63, 47}).value(), 0xffff8000U);
     const auto summary = finished.takeFirst().at(0).toString();
     QVERIFY2(summary.contains(QStringLiteral("scaled down")), qPrintable(summary));
+}
+
+void TestImageImport::importedLayerWorksWithLevelsAndBrushTips()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writePng(dir, QStringLiteral("levels.png"), 4, 4, QColor(128, 128, 128, 255));
+    QVERIFY(!path.isEmpty());
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(32, 32, true, Qt::white));
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+    auto* imported = workspace.layers()->layerAt(0);
+    QVERIFY(imported);
+    QCOMPARE(imported->tiles().pixel({14, 14}).value(), 0xff808080U);
+
+    // The imported layer is an ordinary raster layer: Levels applies to it,
+    // creates one undo step, and undo/redo restores the imported pixels.
+    QVERIFY(workspace.beginLevels());
+    workspace.levels()->setInputWhite(128);
+    workspace.levels()->previewNow();
+    QCOMPARE(imported->tiles().pixel({14, 14}).value(), 0xffffffffU);
+    QVERIFY(workspace.levels()->apply());
+    QCOMPARE(workspace.history()->undoText(), QStringLiteral("Levels"));
+    workspace.history()->undo();
+    QCOMPARE(imported->tiles().pixel({14, 14}).value(), 0xff808080U);
+    workspace.history()->redo();
+    QCOMPARE(imported->tiles().pixel({14, 14}).value(), 0xffffffffU);
+
+    // And it is a valid Brush Tip Creation source, with no extra special case.
+    const QVariantMap tip = workspace.createBrushTipSource(QStringLiteral("current"), false,
+                                                           QStringLiteral("colour"));
+    QVERIFY2(tip.value(QStringLiteral("ok")).toBool(),
+             qPrintable(tip.value(QStringLiteral("error")).toString()));
+    QVERIFY(tip.value(QStringLiteral("width")).toInt() > 0);
+    QVERIFY(!tip.value(QStringLiteral("png")).toString().isEmpty());
+}
+
+void TestImageImport::formatsImportWhenDecodersAreAvailable()
+{
+    // Claims must follow the decoders this Qt build really has. A missing
+    // WebP/TIFF plugin is skipped rather than silently treated as success.
+    const QStringList candidates{QStringLiteral("PNG"), QStringLiteral("JPEG"),
+                                 QStringLiteral("BMP"), QStringLiteral("WEBP"),
+                                 QStringLiteral("TIFF")};
+    for (const QString& format : candidates) {
+        const QByteArray name = format.toLatin1();
+        const bool reader = QImageReader::supportedImageFormats().contains(name.toLower());
+        const bool writer = QImageWriter::supportedImageFormats().contains(name.toLower());
+        if (!reader || !writer) {
+            qInfo() << "Skipping unavailable image decoder:" << format;
+            continue;
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString suffix = format.toLower();
+        if (format == QStringLiteral("JPEG")) suffix = QStringLiteral("jpg");
+        if (format == QStringLiteral("TIFF")) suffix = QStringLiteral("tiff");
+        const QString path = dir.filePath(QStringLiteral("format.%1").arg(suffix));
+        QImage source(8, 6, QImage::Format_RGB32);
+        source.fill(QColor(12, 34, 56));
+        QVERIFY2(source.save(path, name.constData()), qPrintable(QStringLiteral("could not write ") + format));
+
+        WorkspaceState workspace;
+        QVERIFY(workspace.newDocument(32, 32, true, Qt::white));
+        QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+        QSignalSpy failures(&workspace, &WorkspaceState::fileErrorOccurred);
+        QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() + failures.count() > 0, 5000);
+        QVERIFY2(failures.isEmpty(), qPrintable(format + QStringLiteral(": ")
+            + (failures.isEmpty() ? QString() : failures.first().at(0).toString())));
+        QCOMPARE(workspace.layers()->rowCount(), 2);
+        auto* imported = workspace.layers()->layerAt(0);
+        QVERIFY(imported);
+        // Lossy formats are allowed to change exact channel values; what
+        // matters here is that the decoder produced real, opaque artwork.
+        const auto decoded = imported->tiles().pixel({14, 14});
+        QVERIFY(decoded.has_value());
+        QVERIFY((decoded.value() >> 24) == 0xffU);
+        QVERIFY((decoded.value() & 0x00ffffffU) != 0U);
+    }
 }
 
 void TestImageImport::unsupportedAndCorruptFilesAreRejected()

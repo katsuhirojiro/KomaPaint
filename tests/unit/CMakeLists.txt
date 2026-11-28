@@ -137,6 +137,10 @@ target_link_libraries(test_levels_ui PRIVATE komapaint::app Qt6::Widgets Qt6::Qu
 komapaint_add_test(test_image_import TestImageImport.cpp)
 target_link_libraries(test_image_import PRIVATE komapaint::app Qt6::Widgets Qt6::Quick)
 
+komapaint_add_test(test_image_import_ui TestImageImportUi.cpp)
+target_sources(test_image_import_ui PRIVATE ${CMAKE_SOURCE_DIR}/resources/qml.qrc)
+target_link_libraries(test_image_import_ui PRIVATE komapaint::app Qt6::Widgets Qt6::Quick)
+
 # Brush model and the .kb container are pure C++ (no Qt): the same test
 # binaries run in CI and on a machine with only a compiler.
 foreach(brush_test IN ITEMS brush_parameters brush_model brush_format brush_evaluator)
