@@ -1037,8 +1037,8 @@ void WorkspaceState::finishImageImportIfIdle()
         }
         if (m_imageImportsExtended > 0) {
             summary += m_imageImportsExtended == 1
-                ? QStringLiteral(" It was kept at its original resolution; the layer extends beyond the canvas and is not scaled.")
-                : QStringLiteral(" %1 were kept at their original resolution; those layers extend beyond the canvas and are not scaled.").arg(m_imageImportsExtended);
+                ? QStringLiteral(" It was kept at its original resolution; the layer extends beyond the canvas.")
+                : QStringLiteral(" %1 were kept at their original resolution; those layers extend beyond the canvas.").arg(m_imageImportsExtended);
         }
     }
     if (!m_imageImportErrors.isEmpty())

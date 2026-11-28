@@ -220,7 +220,7 @@ void TestImageImport::oversizedImageKeepsOriginalResolutionInAnExtendedLayer()
     QCOMPARE(original->tiles().pixel({28, 21}).value(), 0xff0000ffU);
     const auto summary = finished.takeFirst().at(0).toString();
     QVERIFY2(summary.contains(QStringLiteral("original resolution")), qPrintable(summary));
-    QVERIFY2(!summary.contains(QStringLiteral("scaled down")), qPrintable(summary));
+    QVERIFY2(!summary.contains(QStringLiteral("scaled")), qPrintable(summary));
 
     // The full-resolution extent and all pixels survive the native format.
     const QString projectPath = dir.filePath(QStringLiteral("large.koma"));
