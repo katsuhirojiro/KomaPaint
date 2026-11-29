@@ -23,6 +23,8 @@ private slots:
     void negativeDestinationExpandsStorageLeftAndUp();
     void offCanvasRightCommitExpandsStorage();
     void rotationCommitKeepsSourcePivot();
+    void selectedLayersTransformTogetherAndUndoEverywhere();
+    void hiddenLayerIgnoredUnlessRequested();
 };
 
 namespace {
@@ -320,3 +322,79 @@ void TestTransformSession::rotationCommitKeepsSourcePivot()
 
 QTEST_MAIN(TestTransformSession)
 #include "TestTransformSession.moc"
+
+
+void TestTransformSession::selectedLayersTransformTogetherAndUndoEverywhere()
+{
+    CanvasDocument doc;
+    Layer* bottom = nullptr;
+    setup(doc, bottom, QSize(64, 64));
+    doc.layers()->addLayer();
+    Layer* top = doc.layers()->layerAt(1);
+    QVERIFY(top);
+    bottom->setName(QStringLiteral("Ink"));
+    top->setName(QStringLiteral("Colour"));
+    top->setOpacity(0.5);
+    top->setBlendMode(2);
+    bottom->tiles().setPixel({10, 10}, 0xffff0000U);
+    top->tiles().setPixel({30, 30}, 0xff00ff00U);
+    doc.layers()->setSelectedLayerRows({0, 1});
+    UndoStack history;
+    TransformSession session;
+    QVERIFY(session.begin(&doc, &history, nullptr));
+    QCOMPARE(session.layerCount(), 2);
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(5, 5);
+    session.setState(next);
+    QVERIFY(session.commit());
+
+    QCOMPARE(bottom->tiles().pixel({15, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({35, 35}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(bottom->tiles().pixel({10, 10}).value_or(0U), 0U);
+    QCOMPARE(top->tiles().pixel({30, 30}).value_or(0U), 0U);
+    QCOMPARE(bottom->name(), QStringLiteral("Ink"));
+    QCOMPARE(top->name(), QStringLiteral("Colour"));
+    QCOMPARE(top->opacity(), 0.5);
+    QCOMPARE(top->blendMode(), 2);
+    QCOMPARE(history.undoText(), QStringLiteral("Transform"));
+
+    history.undo();
+    QCOMPARE(bottom->tiles().pixel({10, 10}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({30, 30}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(bottom->tiles().pixel({15, 15}).value_or(0U), 0U);
+    QCOMPARE(top->tiles().pixel({35, 35}).value_or(0U), 0U);
+    history.redo();
+    QCOMPARE(bottom->tiles().pixel({15, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({35, 35}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(doc.layers()->rowCount(), 2);
+}
+
+void TestTransformSession::hiddenLayerIgnoredUnlessRequested()
+{
+    CanvasDocument doc;
+    Layer* bottom = nullptr;
+    setup(doc, bottom, QSize(64, 64));
+    doc.layers()->addLayer();
+    Layer* top = doc.layers()->layerAt(1);
+    bottom->tiles().setPixel({10, 10}, 0xffff0000U);
+    top->tiles().setPixel({30, 30}, 0xff00ff00U);
+    top->setVisible(false);
+    doc.layers()->setSelectedLayerRows({0, 1});
+
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr, nullptr));
+    QCOMPARE(session.layerCount(), 1);
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(5, 5);
+    session.setState(next);
+    QVERIFY(session.commit());
+    QCOMPARE(bottom->tiles().pixel({15, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({30, 30}).value_or(0U), 0xff00ff00U);
+
+    doc.layers()->setSelectedLayerRows({0, 1});
+    TransformSession hiddenSession;
+    QVERIFY(hiddenSession.begin(&doc, nullptr, nullptr, true));
+    QCOMPARE(hiddenSession.layerCount(), 2);
+}

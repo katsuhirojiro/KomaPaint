@@ -271,7 +271,8 @@ them.
    persistence and undo are covered by tests; navigation polish follows).
 5. **Selection and multi-layer** — feathered selection commits as one undo step,
    selected-layer relative transforms (selection domain outside the canvas
-   complete; multi-layer transform in progress).
+   complete; multi-layer model, shared boundary and per-layer capture in
+   progress).
 6. **Advanced** — skew, perspective, corner distortion, mesh warp; only after
    the core is reliable.
 7. **Hardening** — undo/redo/persistence/performance/regression and the human

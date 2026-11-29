@@ -31,6 +31,12 @@ public:
     // "Brush stroke" wording. Pixel edits (adjustments) use the same
     // tile-snapshot transaction as a stroke.
     bool beginStroke(Layer* layer, const QString& label = {});
+private:
+    bool beginStrokeFor(Layer* const* layers, std::size_t count, const QString& label);
+public:
+    // One logical edit spanning several layers (a multi-layer transform). All
+    // captured tiles share a single command, so one undo restores every layer.
+    bool beginStroke(const std::vector<Layer*>& layers, const QString& label = {});
     bool beginMaterialStroke(Layer* layer);
     // Records the insertion of a whole layer as one undo step. Importing an
     // image uses this: undo detaches the layer (pixels and metadata kept for
@@ -61,6 +67,12 @@ private:
     };
     struct StrokeCommand {
         QPointer<Layer> layer;
+        // The distinct layers and the owner of each captured tile. For a
+        // single-layer stroke both contain just the primary layer.
+        std::vector<QPointer<Layer>> layers;
+        // Raw owners: command->layers carries the liveness check, and a capture
+        // must never allocate while a tile is being written.
+        std::vector<Layer*> beforeLayers, afterLayers;
         std::vector<SparseTileStore::TileSnapshot> before, after;
         std::vector<material::MaterialTileSnapshot> materialBefore, materialAfter;
         std::vector<std::size_t> materialBeforeCharges;
@@ -79,8 +91,12 @@ private:
         std::size_t compactBytes = 0;
         ~StrokeCommand();
     };
+    struct CaptureRoute {
+        UndoStack* stack = nullptr;
+        Layer* layer = nullptr;
+    };
     static SparseTileStore::CaptureResult capture(void* context, TilePoint tile, bool existed, std::span<const std::uint32_t> pixels) noexcept;
-    SparseTileStore::CaptureResult captureTile(TilePoint tile, bool existed, std::span<const std::uint32_t> pixels);
+    SparseTileStore::CaptureResult captureTile(Layer* layer, TilePoint tile, bool existed, std::span<const std::uint32_t> pixels);
     static bool captureMaterial(void* context, TilePoint tile, std::span<const material::MaterialEntry> entries) noexcept;
     bool captureMaterialTile(TilePoint tile, std::span<const material::MaterialEntry> entries);
     void finishCapture();
@@ -92,9 +108,12 @@ private:
     void flushTrimNotice();
     void replay(bool forward);
     void detachCapture() noexcept;
+    static void commitRecordedLayers(const StrokeCommand& command) noexcept;
+    static bool rollbackRecordedLayers(const StrokeCommand& command) noexcept;
     void fail(const QString& message) { emit errorOccurred(message); }
     std::vector<std::unique_ptr<StrokeCommand>> m_commands;
     std::unique_ptr<StrokeCommand> m_current;
+    std::vector<std::unique_ptr<CaptureRoute>> m_captureRoutes;
     bool m_replaying = false;
     QPointer<UndoStack> m_self;  // see constructor: keeps liveness guards allocation-free
     TilePoint m_lastCapturedMaterialTile{};

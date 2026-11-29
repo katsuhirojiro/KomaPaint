@@ -447,6 +447,20 @@ void CanvasViewport::setDocument(QObject* object)
     m_curveBendStage = false;
     m_materialReservoir.reset();
     m_document = doc;
+    if (m_document) {
+        // The layer panel can extend or change the selected set while the
+        // transform tool is already active. Restarting the session is safe: a
+        // preview is cancelled (sources restored) before the new boundary is
+        // measured, so no half-built multi-layer operation survives.
+        connect(m_document->layers(), &LayerModel::layerSelectionChanged, this, [this] {
+            if (!m_transform || m_activeTool != QStringLiteral("transform")) return;
+            if (m_transform->isActive()) {
+                if (m_transform->isPreviewing()) m_transform->cancel();
+                else m_transform->clear();
+                beginTransformSession(false);
+            }
+        });
+    }
     m_invalidation.reset();
     clearCache();
     m_cacheBudget = doc ? doc->layers()->documentBudget() : nullptr;
@@ -2694,13 +2708,36 @@ int CanvasViewport::transformHeight() const { return m_transform && m_transform-
 int CanvasViewport::transformRotation() const { return m_transform && m_transform->isActive() ? m_transform->rotation() : 0; }
 int CanvasViewport::transformPivotX() const { return m_transform && m_transform->isActive() ? m_transform->pivotX() : 0; }
 int CanvasViewport::transformPivotY() const { return m_transform && m_transform->isActive() ? m_transform->pivotY() : 0; }
+int CanvasViewport::transformLayerCount() const { return m_transform && m_transform->isActive() ? m_transform->layerCount() : 0; }
+void CanvasViewport::setTransformIncludeHidden(bool include)
+{
+    if (m_transformIncludeHidden == include) return;
+    m_transformIncludeHidden = include;
+    if (m_transform && m_transform->isActive()) {
+        if (m_transform->isPreviewing()) m_transform->cancel();
+        else m_transform->clear();
+        beginTransformSession(false);
+    }
+    emit transformChanged();
+}
+QString CanvasViewport::transformLayerSummary() const
+{
+    if (!m_transform || !m_transform->isActive()) return {};
+    QString summary;
+    for (int i = 0; i < m_transform->layerCount(); ++i) {
+        if (i > 0) summary += QStringLiteral(", ");
+        summary += m_transform->layerName(i);
+    }
+    return summary;
+}
 
 void CanvasViewport::beginTransformSession(bool reportErrors)
 {
     if (!m_transform || !m_document || m_activeTool != QStringLiteral("transform")) return;
     if (m_transform->isActive()) return;
     QString error;
-    if (!m_transform->begin(m_document, m_history.data(), reportErrors ? &error : nullptr)) {
+    if (!m_transform->begin(m_document, m_history.data(), reportErrors ? &error : nullptr,
+                            m_transformIncludeHidden)) {
         if (reportErrors) emit transformError(error);
     }
     update();
@@ -2713,7 +2750,7 @@ bool CanvasViewport::beginTransform()
     if (m_activeTool != QStringLiteral("transform")) setActiveTool(QStringLiteral("transform"));
     if (m_transform->isActive()) return true;
     QString error;
-    if (!m_transform->begin(m_document, m_history.data(), &error)) {
+    if (!m_transform->begin(m_document, m_history.data(), &error, m_transformIncludeHidden)) {
         emit transformError(error);
         return false;
     }
@@ -3002,9 +3039,9 @@ void CanvasViewport::paintTransformOverlay(QPainter* painter)
     const qreal scale = std::max<qreal>(0.05, m_zoom / 100.0);
     const auto& state = m_transform->state();
 
-    // Non-destructive preview: the one captured source image is drawn through
-    // the current matrix. It is never written to the layer before commit.
-    if (m_transform->isPreviewing() && !m_transform->sourceImage().isNull()) {
+    // Non-destructive preview: every captured layer source is drawn through the
+    // shared matrix. Nothing is written to the layers before commit.
+    if (m_transform->isPreviewing() && m_transform->sourceCount() > 0) {
         const transform::Matrix matrix = state.matrix();
         painter->save();
         painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -3019,7 +3056,12 @@ void CanvasViewport::paintTransformOverlay(QPainter* painter)
         painter->setTransform(QTransform(matrix.a, matrix.b, matrix.c, matrix.d,
                                          matrix.e, matrix.f), true);
         const QRectF source = m_transform->sourceBounds();
-        painter->drawImage(source.topLeft(), m_transform->sourceImage());
+        // Captures are stored top-first; painting bottom-first keeps the
+        // selected layers' own stacking order in the preview.
+        for (int i = m_transform->sourceCount() - 1; i >= 0; --i) {
+            const QImage image = m_transform->sourceImageAt(i);
+            if (!image.isNull()) painter->drawImage(source.topLeft(), image);
+        }
         painter->restore();
     }
 

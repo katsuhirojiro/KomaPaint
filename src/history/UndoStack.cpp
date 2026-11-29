@@ -34,7 +34,7 @@ UndoStack::~UndoStack() {
         detachCapture();
         if (m_current->materialStroke)
             m_current->layer->materialTiles().restoreTiles(m_current->materialBefore, false);
-        else m_current->layer->tiles().rollbackRecordedStroke(m_current->before);
+        else rollbackRecordedLayers(*m_current);
     }
 }
 QString UndoStack::undoText() const
@@ -55,7 +55,20 @@ QString UndoStack::redoText() const
 }
 bool UndoStack::beginStroke(Layer* layer, const QString& label)
 {
-    if (!layer || m_current || m_replaying) return false;
+    if (!layer) return false;
+    Layer* single[1] = {layer};
+    return beginStrokeFor(single, 1, label);
+}
+bool UndoStack::beginStroke(const std::vector<Layer*>& layers, const QString& label)
+{
+    if (layers.empty()) return false;
+    return beginStrokeFor(layers.data(), layers.size(), label);
+}
+bool UndoStack::beginStrokeFor(Layer* const* layers, std::size_t count, const QString& label)
+{
+    if (!layers || count == 0 || m_current || m_replaying) return false;
+    Layer* primary = layers[0];
+    if (!primary) return false;
     try {
         if (m_commands.size() == m_commands.capacity()) {
             const auto max = m_commands.max_size();
@@ -65,7 +78,7 @@ bool UndoStack::beginStroke(Layer* layer, const QString& label)
             if (capacity > std::numeric_limits<std::size_t>::max() / sizeof(m_commands[0]))
                 throw std::length_error("history index too large");
             const auto bytes = capacity * sizeof(m_commands[0]);
-            auto budget = layer->tiles().documentBudget();
+            auto budget = primary->tiles().documentBudget();
             if (!admitHistory(budget.get(), bytes)) {
                 fail(QStringLiteral("Not enough available memory to grow undo history; the stroke was not recorded."));
                 return false;
@@ -78,19 +91,40 @@ bool UndoStack::beginStroke(Layer* layer, const QString& label)
             m_commands.reserve(capacity);
         } // commit must not allocate
         m_current = std::make_unique<StrokeCommand>();
-        m_current->layer = layer;
+        m_current->layer = primary;
         m_current->label = label;
-        m_current->budget = layer->tiles().documentBudget();
-        if (!layer->tiles().beginRecordedStroke()) { m_current.reset(); return false; }
-        layer->tiles().setBeforeChange(&UndoStack::capture, this);
+        m_current->budget = primary->tiles().documentBudget();
+        for (std::size_t index = 0; index < count; ++index) {
+            Layer* layer = layers[index];
+            if (!layer) continue;
+            if (std::find(m_current->layers.begin(), m_current->layers.end(), layer)
+                != m_current->layers.end()) continue;
+            m_current->layers.push_back(layer);
+            if (!layer->tiles().beginRecordedStroke()) {
+                detachCapture();
+                commitRecordedLayers(*m_current);
+                m_current.reset();
+                return false;
+            }
+            auto route = std::make_unique<CaptureRoute>();
+            route->stack = this;
+            route->layer = layer;
+            m_captureRoutes.push_back(std::move(route));
+            layer->tiles().setBeforeChange(&UndoStack::capture, m_captureRoutes.back().get());
+        }
+        if (m_current->layers.empty()) { m_current.reset(); return false; }
         emit stackChanged();
         return true;
     } catch (const std::bad_alloc&) {
         // An allocation can fail after the command object exists (for example
         // while Qt attaches the layer pointer). No stroke may stay half-open.
+        if (m_current) { detachCapture(); commitRecordedLayers(*m_current); }
+        else m_captureRoutes.clear();
         m_current.reset();
         fail(QStringLiteral("Not enough memory to start undo history.")); return false;
     } catch (const std::length_error&) {
+        if (m_current) { detachCapture(); commitRecordedLayers(*m_current); }
+        else m_captureRoutes.clear();
         m_current.reset();
         fail(QStringLiteral("Undo history is full.")); return false;
     }
@@ -190,15 +224,22 @@ bool UndoStack::beginMaterialStroke(Layer* layer)
 
 SparseTileStore::CaptureResult UndoStack::capture(void* context, TilePoint tile, bool existed, std::span<const std::uint32_t> pixels) noexcept
 {
-    try { return static_cast<UndoStack*>(context)->captureTile(tile, existed, pixels); }
+    try {
+        auto* route = static_cast<CaptureRoute*>(context);
+        if (!route || !route->stack) return SparseTileStore::CaptureResult::AllocationFailed;
+        return route->stack->captureTile(route->layer, tile, existed, pixels);
+    }
     catch (const std::bad_alloc&) { return SparseTileStore::CaptureResult::AllocationFailed; }
     catch (const std::length_error&) { return SparseTileStore::CaptureResult::AllocationFailed; }
 }
-SparseTileStore::CaptureResult UndoStack::captureTile(TilePoint tile, bool existed, std::span<const std::uint32_t> pixels)
+SparseTileStore::CaptureResult UndoStack::captureTile(Layer* layer, TilePoint tile, bool existed, std::span<const std::uint32_t> pixels)
 {
-    if (!m_current || !m_current->layer) return SparseTileStore::CaptureResult::AllocationFailed;
-    for (const auto& item : m_current->before) if (item.tile == tile) return SparseTileStore::CaptureResult::Ready;
-    const auto tileBytes = m_current->layer->tiles().tileBytes();
+    if (!m_current || !layer) return SparseTileStore::CaptureResult::AllocationFailed;
+    for (std::size_t i = 0; i < m_current->before.size(); ++i) {
+        if (m_current->beforeLayers[i] == layer && m_current->before[i].tile == tile)
+            return SparseTileStore::CaptureResult::Ready;
+    }
+    const auto tileBytes = layer->tiles().tileBytes();
     const std::size_t charge = 2 * tileBytes + 512; // conservative allowance for containers
     const auto max = std::numeric_limits<std::size_t>::max();
     if (charge > max - m_bytes || m_currentBytes > max - m_bytes - charge)
@@ -216,10 +257,16 @@ SparseTileStore::CaptureResult UndoStack::captureTile(TilePoint tile, bool exist
     SparseTileStore::TileSnapshot before{tile, {}}, after{tile, {}};
     if (existed) before.pixels.assign(pixels.begin(), pixels.end());
     after.pixels.resize(tileBytes / sizeof(std::uint32_t)); // reserve redo before painting
+    // Reserve every parallel vector before publishing the snapshots, so a
+    // failed allocation leaves the history record exactly as it was.
     m_current->before.reserve(m_current->before.size() + 1);
     m_current->after.reserve(m_current->after.size() + 1);
+    m_current->beforeLayers.reserve(m_current->beforeLayers.size() + 1);
+    m_current->afterLayers.reserve(m_current->afterLayers.size() + 1);
     m_current->before.push_back(std::move(before));
     m_current->after.push_back(std::move(after));
+    m_current->beforeLayers.push_back(layer);
+    m_current->afterLayers.push_back(layer);
     m_currentBytes += charge;
     m_current->historyBytes += tracked;
     reservation.retained = true;
@@ -309,15 +356,46 @@ void UndoStack::flushTrimNotice()
 void UndoStack::detachCapture() noexcept
 {
     m_hasLastCapturedMaterialTile = false;
+    for (const auto& route : m_captureRoutes) {
+        if (route && route->layer) route->layer->tiles().setBeforeChange(nullptr, nullptr);
+    }
+    m_captureRoutes.clear();
     if (!m_current || !m_current->layer) return;
     if (m_current->materialStroke) m_current->layer->materialTiles().setBeforeChange(nullptr, nullptr);
     else m_current->layer->tiles().setBeforeChange(nullptr, nullptr);
 }
+void UndoStack::commitRecordedLayers(const StrokeCommand& command) noexcept
+{
+    for (const auto& layer : command.layers)
+        if (layer) layer->tiles().commitRecordedStroke();
+}
+bool UndoStack::rollbackRecordedLayers(const StrokeCommand& command) noexcept
+{
+    // The single-layer path must not allocate: cancelling a stroke has to work
+    // after the allocation that failed the edit, and rollbackRecordedStroke is
+    // designed to replay already-admitted snapshots without allocating.
+    if (command.layers.size() == 1 && command.layers.front())
+        return command.layers.front()->tiles().rollbackRecordedStroke(command.before);
+    bool ok = true;
+    try {
+        for (const auto& layer : command.layers) {
+            if (!layer) { ok = false; continue; }
+            std::vector<SparseTileStore::TileSnapshot> snapshots;
+            for (std::size_t i = 0; i < command.before.size(); ++i)
+                if (command.beforeLayers[i] == layer) snapshots.push_back(command.before[i]);
+            if (!layer->tiles().rollbackRecordedStroke(snapshots)) ok = false;
+        }
+    } catch (const std::bad_alloc&) { return false; }
+      catch (const std::length_error&) { return false; }
+    return ok;
+}
 void UndoStack::finishCapture()
 {
     if (m_current->materialStroke) { finishMaterialCapture(); return; }
-    auto& store = m_current->layer->tiles();
     for (std::size_t i = 0; i < m_current->before.size();) {
+        Layer* owner = m_current->beforeLayers[i];
+        if (!owner) throw std::length_error("stroke layer removed");
+        auto& store = owner->tiles();
         auto pixels = store.tilePixels(m_current->before[i].tile);
         auto& after = m_current->after[i].pixels;
         if (pixels.empty()) after.clear();
@@ -327,6 +405,8 @@ void UndoStack::finishCapture()
             const auto tracked = tileBytes * (m_current->before[i].pixels.empty() ? 1 : 2);
             m_current->before.erase(m_current->before.begin() + static_cast<std::ptrdiff_t>(i));
             m_current->after.erase(m_current->after.begin() + static_cast<std::ptrdiff_t>(i));
+            m_current->beforeLayers.erase(m_current->beforeLayers.begin() + static_cast<std::ptrdiff_t>(i));
+            m_current->afterLayers.erase(m_current->afterLayers.begin() + static_cast<std::ptrdiff_t>(i));
             // Both snapshot buffers have been destroyed. Keep the logical
             // budget and history-limit charge in step with the retained tiles.
             if (m_current->budget) m_current->budget->release(DocumentMemoryBudget::Category::History, tracked);
@@ -379,6 +459,10 @@ void UndoStack::finishMaterialCapture()
 void UndoStack::tryCompact() noexcept
 {
     if (m_current->before.empty()) return;
+    // Compact encoding is verified against one store. Multi-layer commands keep
+    // their per-layer snapshots so replay can address each layer independently.
+    if (m_current->layers.size() != 1 || !m_current->beforeLayers.empty()
+        && m_current->beforeLayers.front() != m_current->layer) return;
     const auto n = m_current->before.size();
     const auto tileBytes = m_current->layer->tiles().tileBytes();
     if (n > std::numeric_limits<std::size_t>::max() / (2 * tileBytes + sizeof(CompactTile))) return;
@@ -418,15 +502,33 @@ void UndoStack::tryCompact() noexcept
 }
 bool UndoStack::commitStroke()
 {
-    if (!m_current || (m_current->layer && (m_current->materialStroke
-            ? m_current->layer->materialTiles().notifyingChange()
-            : m_current->layer->tiles().notifyingChange()))) return false;
-    if (!m_current->materialStroke && m_current->layer && m_current->layer->tiles().recordedStrokeFailed()) {
-        cancelStroke();
-        return false;
+    if (!m_current) return false;
+    if (m_current->materialStroke) {
+        if (m_current->layer && m_current->layer->materialTiles().notifyingChange()) return false;
+    } else {
+        for (const auto& layer : m_current->layers)
+            if (layer && layer->tiles().notifyingChange()) return false;
+    }
+    if (!m_current->materialStroke) {
+        for (const auto& layer : m_current->layers) {
+            if (!layer || layer->tiles().recordedStrokeFailed()) {
+                cancelStroke();
+                return false;
+            }
+        }
     }
     detachCapture();
     if (!m_current->layer) { m_current.reset(); m_currentBytes = 0; fail(QStringLiteral("The stroke layer was removed; earlier history was retained.")); return false; }
+    if (!m_current->materialStroke) {
+        for (const auto& layer : m_current->layers) {
+            if (!layer) {
+                if (!rollbackRecordedLayers(*m_current)) { m_current.reset(); m_currentBytes = 0; fail(QStringLiteral("A transformed layer was removed; its pixels could not be restored.")); return false; }
+                m_current.reset(); m_currentBytes = 0;
+                fail(QStringLiteral("A transformed layer was removed; the stroke was rolled back."));
+                return false;
+            }
+        }
+    }
     try {
         finishCapture();
     } catch (const std::bad_alloc&) {
@@ -439,7 +541,7 @@ bool UndoStack::commitStroke()
         return false;
     }
     if (!m_current->materialStroke) tryCompact();
-    if (!m_current->materialStroke) m_current->layer->tiles().commitRecordedStroke();
+    if (!m_current->materialStroke) commitRecordedLayers(*m_current);
     if (!m_current->compact.empty()) {
         const auto rawBytes = m_current->historyBytes - m_current->compactBytes;
         std::vector<SparseTileStore::TileSnapshot>().swap(m_current->before);
@@ -477,21 +579,26 @@ void UndoStack::setMaxCommands(int count)
 bool UndoStack::cancelStroke()
 {
     if (!m_current) return true;
-    if (m_current->layer && (m_current->materialStroke
-            ? m_current->layer->materialTiles().notifyingChange()
-            : m_current->layer->tiles().notifyingChange())) return false;
+    if (m_current->materialStroke) {
+        if (m_current->layer && m_current->layer->materialTiles().notifyingChange()) return false;
+    } else {
+        for (const auto& layer : m_current->layers)
+            if (layer && layer->tiles().notifyingChange()) return false;
+    }
     detachCapture();
     if (!m_current->layer) { m_current.reset(); m_currentBytes = 0; fail(QStringLiteral("The stroke layer was removed; earlier history was retained.")); return false; }
-    if (m_current->materialStroke) {
+    if (!m_current->materialStroke) {
+        if (!rollbackRecordedLayers(*m_current)) {
+            fail(QStringLiteral("Could not roll back the stroke; the history transaction is still active."));
+            return false;
+        }
+    } else if (m_current->materialStroke) {
         const auto result = m_current->layer->materialTiles().restoreTiles(m_current->materialBefore, false);
         if (result != material::MaterialTileStore::Result::Changed
             && result != material::MaterialTileStore::Result::Unchanged) {
             fail(QStringLiteral("Could not roll back the material stroke; the history transaction is still active."));
             return false;
         }
-    } else if (!m_current->layer->tiles().rollbackRecordedStroke(m_current->before)) {
-        fail(QStringLiteral("Could not roll back the stroke; the history transaction is still active."));
-        return false;
     }
     m_current.reset(); m_currentBytes = 0;
     QPointer<UndoStack> alive(this);
@@ -615,20 +722,87 @@ void UndoStack::replay(bool forward)
         snapshots = &decoded;
     }
     QPointer<UndoStack> alive(this);
-    QPointer<Layer> layer = command->layer;
-    const auto result = layer->tiles().restoreTiles(*snapshots, false);
-    if (result == SparseTileStore::WriteResult::Changed) {
-        if (forward) ++m_cursor; else --m_cursor;
-        for (const auto& snapshot : *snapshots) {
-            if (!layer) break;
-            emit layer->artworkChanged(snapshot.tile.x, snapshot.tile.y);
-            if (!alive) return;
+    if (!command->compact.empty()) {
+        QPointer<Layer> layer = command->layer;
+        const auto result = layer->tiles().restoreTiles(*snapshots, false);
+        if (result == SparseTileStore::WriteResult::Changed) {
+            if (forward) ++m_cursor; else --m_cursor;
+            for (const auto& snapshot : *snapshots) {
+                if (!layer) break;
+                emit layer->artworkChanged(snapshot.tile.x, snapshot.tile.y);
+                if (!alive) return;
+            }
+        }
+        m_replaying = false;
+        if (result != SparseTileStore::WriteResult::Changed) {
+            fail(QStringLiteral("History replay could not be completed due to memory, tile or tracking limits. Artwork and history were not changed.")); return;
+        }
+        emit stackChanged();
+        return;
+    }
+    if (command->layers.size() == 1) {
+        // Single-layer replay keeps its original allocation-free shape.
+        QPointer<Layer> layer = command->layers.front();
+        if (!layer) {
+            m_replaying = false;
+            fail(QStringLiteral("Cannot replay history because its layer was removed. History has been retained."));
+            return;
+        }
+        const auto result = layer->tiles().restoreTiles(*snapshots, false);
+        if (result == SparseTileStore::WriteResult::Changed) {
+            if (forward) ++m_cursor; else --m_cursor;
+            for (const auto& snapshot : *snapshots) {
+                emit layer->artworkChanged(snapshot.tile.x, snapshot.tile.y);
+                if (!alive) return;
+            }
+        }
+        m_replaying = false;
+        if (result != SparseTileStore::WriteResult::Changed) {
+            fail(QStringLiteral("History replay could not be completed due to memory, tile or tracking limits. Artwork and history were not changed.")); return;
+        }
+        emit stackChanged();
+        return;
+    }
+    // Multi-layer commands group their snapshots per owning layer and restore
+    // each layer independently. Relative positions and layer identity are
+    // preserved because no layer is merged or reordered.
+    QList<Layer*> owners;
+    for (const auto& owner : command->layers) {
+        if (!owner) {
+            m_replaying = false;
+            fail(QStringLiteral("Cannot replay history because a transformed layer was removed. History has been retained."));
+            return;
+        }
+        owners.append(owner);
+    }
+    bool anyChanged = false;
+    for (Layer* owner : owners) {
+        std::vector<SparseTileStore::TileSnapshot> grouped;
+        for (std::size_t i = 0; i < snapshots->size(); ++i) {
+            const auto& ownerForTile = forward ? command->afterLayers[i] : command->beforeLayers[i];
+            if (ownerForTile == owner) grouped.push_back((*snapshots)[i]);
+        }
+        if (grouped.empty()) continue;
+        const auto result = owner->tiles().restoreTiles(grouped, false);
+        if (result == SparseTileStore::WriteResult::Changed) {
+            anyChanged = true;
+            for (const auto& snapshot : grouped) {
+                emit owner->artworkChanged(snapshot.tile.x, snapshot.tile.y);
+                if (!alive) return;
+            }
+        } else if (result == SparseTileStore::WriteResult::Unchanged) {
+            continue;
+        } else {
+            m_replaying = false;
+            fail(QStringLiteral("History replay could not be completed due to memory, tile or tracking limits. Artwork and history were not changed."));
+            return;
         }
     }
     m_replaying = false;
-    if (result != SparseTileStore::WriteResult::Changed) {
+    if (!anyChanged) {
         fail(QStringLiteral("History replay could not be completed due to memory, tile or tracking limits. Artwork and history were not changed.")); return;
     }
+    if (forward) ++m_cursor; else --m_cursor;
     emit stackChanged();
 }
 void UndoStack::clear()

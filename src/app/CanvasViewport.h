@@ -77,6 +77,9 @@ class CanvasViewport : public QQuickPaintedItem {
     Q_PROPERTY(int transformRotation READ transformRotation NOTIFY transformChanged)
     Q_PROPERTY(int transformPivotX READ transformPivotX NOTIFY transformChanged)
     Q_PROPERTY(int transformPivotY READ transformPivotY NOTIFY transformChanged)
+    Q_PROPERTY(int transformLayerCount READ transformLayerCount NOTIFY transformChanged)
+    Q_PROPERTY(QString transformLayerSummary READ transformLayerSummary NOTIFY transformChanged)
+    Q_PROPERTY(bool transformIncludeHidden READ transformIncludeHidden WRITE setTransformIncludeHidden NOTIFY transformChanged)
     // Document point shown at the centre of the viewport. Together with zoom
     // this is the view state each project keeps for itself.
     Q_PROPERTY(QPointF viewCenter READ viewCenter NOTIFY viewChanged)
@@ -131,6 +134,10 @@ public:
     int transformRotation() const;
     int transformPivotX() const;
     int transformPivotY() const;
+    int transformLayerCount() const;
+    QString transformLayerSummary() const;
+    bool transformIncludeHidden() const { return m_transformIncludeHidden; }
+    void setTransformIncludeHidden(bool include);
     Q_INVOKABLE bool beginTransform();
     Q_INVOKABLE bool commitTransform();
     Q_INVOKABLE void cancelTransform();
@@ -310,6 +317,7 @@ private:
     transform::TransformState m_transformDragStart;
     QPointF m_transformDragStartPointer;
     bool m_transformDragging = false;
+    bool m_transformIncludeHidden = false;
     transform::Handle m_transformHover = transform::Handle::None;
     // The digital engine paints through the brush document (see
     // BrushDocumentAdapter): one stroke, one document, N components.

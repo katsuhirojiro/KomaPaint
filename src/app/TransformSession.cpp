@@ -91,7 +91,8 @@ TransformSession::TransformSession(QObject* parent) : QObject(parent) {}
 
 TransformSession::~TransformSession() = default;
 
-bool TransformSession::begin(CanvasDocument* document, UndoStack* history, QString* error)
+bool TransformSession::begin(CanvasDocument* document, UndoStack* history, QString* error,
+                             bool includeHidden)
 {
     if (isActive() && m_previewActive) restoreSource(nullptr);
     clear();
@@ -99,24 +100,17 @@ bool TransformSession::begin(CanvasDocument* document, UndoStack* history, QStri
         setError(error, QStringLiteral("No active document."));
         return false;
     }
-    auto* layer = document->layers()->layerAt(document->layers()->activeLayerIndex());
-    if (!layer || !layer->isVisible() || layer->isLocked()) {
-        setError(error, QStringLiteral("Select a visible, unlocked raster layer to transform."));
-        return false;
-    }
-    if (layer->materialTiles().allocatedTiles() > 0) {
-        setError(error, QStringLiteral("This layer contains realistic paint, which the transform tool cannot move yet. Use a raster layer."));
-        return false;
-    }
-
     m_document = document;
     m_history = history;
-    m_layer = layer;
+    if (!collectLayers(includeHidden, error)) {
+        clear();
+        return false;
+    }
     m_documentWasModified = document->isModified();
     m_sourceBounds = computeSourceBounds();
     if (m_sourceBounds.empty()) {
         clear();
-        setError(error, QStringLiteral("The active layer has no visible pixels to transform."));
+        setError(error, QStringLiteral("The selected layers have no visible pixels to transform."));
         return false;
     }
     m_state = transform::TransformState(transform::Rect{
@@ -127,16 +121,66 @@ bool TransformSession::begin(CanvasDocument* document, UndoStack* history, QStri
     return true;
 }
 
+bool TransformSession::collectLayers(bool includeHidden, QString* error)
+{
+    if (!m_document || !m_document->layers()) return false;
+    auto* model = m_document->layers();
+    const QVariantList rows = model->selectedLayerRows();
+    QList<int> candidates;
+    for (const auto& value : rows) {
+        bool ok = false;
+        const int row = value.toInt(&ok);
+        if (ok) candidates.append(row);
+    }
+    if (candidates.isEmpty() && model->activeLayerIndex() >= 0)
+        candidates.append(model->activeLayerIndex());
+    for (int row : candidates) {
+        Layer* layer = model->layerAt(row);
+        if (!layer) continue;
+        if (!layer->isVisible() && !includeHidden) continue; // hidden layers stay untouched
+        if (layer->isLocked()) {
+            setError(error, QStringLiteral("Layer \"%1\" is locked. Unlock it or deselect it before transforming.").arg(layer->name()));
+            return false;
+        }
+        if (layer->materialTiles().allocatedTiles() > 0) {
+            setError(error, QStringLiteral("Layer \"%1\" contains realistic paint, which the transform tool cannot move yet. It was left unchanged; use a raster layer.").arg(layer->name()));
+            return false;
+        }
+        if (!m_layers.empty() && m_layers.back() == layer) continue;
+        m_layers.push_back(layer);
+    }
+    if (m_layers.empty()) {
+        setError(error, QStringLiteral("Select at least one visible, unlocked raster layer to transform."));
+        return false;
+    }
+    m_layer = m_layers.front();
+    return true;
+}
+
+QString TransformSession::layerName(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(m_layers.size())) return {};
+    Layer* layer = m_layers[static_cast<std::size_t>(index)];
+    return layer ? layer->name() : QString();
+}
+
+QImage TransformSession::sourceImageAt(int index) const
+{
+    if (index < 0 || index >= static_cast<int>(m_captures.size())) return {};
+    return m_captures[static_cast<std::size_t>(index)].image;
+}
+
 void TransformSession::clear()
 {
     m_document = nullptr;
     m_history = nullptr;
     m_layer = nullptr;
+    m_layers.clear();
+    m_captures.clear();
     m_sourceBounds = {};
     m_destinationAtCommit = {};
     m_coverage.clear();
     m_sourceImage = QImage();
-    m_sourceTiles.clear();
     m_previewActive = false;
     m_documentWasModified = false;
     m_selectionSnapshotPushed = false;
@@ -148,68 +192,86 @@ void TransformSession::clear()
 TransformSession::PixelBounds TransformSession::computeSourceBounds() const
 {
     PixelBounds result;
-    if (!m_document || !m_layer) return result;
-    const auto& store = m_layer->tiles();
-    const auto& geometry = store.geometry();
-    if (!geometry.isValid()) return result;
+    if (!m_document || m_layers.empty()) return result;
 
-    std::int64_t left = 0, top = 0, right = 0, bottom = 0;
-    bool hasCandidate = false;
-    if (m_document->hasSelection()) {
-        const auto b = m_document->selection().bounds();
-        if (b.empty()) return result;
-        left = std::max(geometry.left(), b.x);
-        top = std::max(geometry.top(), b.y);
-        right = std::min(geometry.right(), b.x + b.width);
-        bottom = std::min(geometry.bottom(), b.y + b.height);
-        hasCandidate = left < right && top < bottom;
-    } else {
-        for (const TilePoint tile : store.allocatedTilePoints()) {
-            const auto b = geometry.tileBounds(tile);
-            if (!b) continue;
-            if (!hasCandidate) {
-                left = b->left; top = b->top; right = b->right; bottom = b->bottom;
-                hasCandidate = true;
-            } else {
-                left = std::min(left, b->left);
-                top = std::min(top, b->top);
-                right = std::max(right, b->right);
-                bottom = std::max(bottom, b->bottom);
-            }
-        }
-    }
-    if (!hasCandidate) return result;
+    std::int64_t unionLeft = 0, unionTop = 0, unionRight = 0, unionBottom = 0;
+    bool hasUnion = false;
+    for (const auto& layerPtr : m_layers) {
+        Layer* layer = layerPtr;
+        if (!layer) continue;
+        const auto& store = layer->tiles();
+        const auto& geometry = store.geometry();
+        if (!geometry.isValid()) continue;
 
-    auto range = geometry.tilesForRect(TileRect{left, top, right, bottom});
-    if (!range) return result;
-
-    std::int64_t minX = right, minY = bottom, maxX = left - 1, maxY = top - 1;
-    for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
-        for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
-            const auto b = geometry.tileBounds(TilePoint{tx, ty});
-            if (!b) continue;
-            const auto pixels = store.tilePixels(TilePoint{tx, ty});
-            if (pixels.empty()) continue;
-            const int tileSize = geometry.tileSize();
-            const std::int64_t x0 = std::max(b->left, left);
-            const std::int64_t y0 = std::max(b->top, top);
-            const std::int64_t x1 = std::min(b->right, right);
-            const std::int64_t y1 = std::min(b->bottom, bottom);
-            for (std::int64_t y = y0; y < y1; ++y) {
-                const auto* row = pixels.data() + static_cast<std::size_t>(y - b->top) * static_cast<std::size_t>(tileSize);
-                for (std::int64_t x = x0; x < x1; ++x) {
-                    if (row[x - b->left] == 0U) continue;
-                    if (coverageAt(x, y) == 0) continue;
-                    minX = std::min(minX, x);
-                    minY = std::min(minY, y);
-                    maxX = std::max(maxX, x);
-                    maxY = std::max(maxY, y);
+        std::int64_t left = 0, top = 0, right = 0, bottom = 0;
+        bool hasCandidate = false;
+        if (m_document->hasSelection()) {
+            const auto b = m_document->selection().bounds();
+            if (b.empty()) continue;
+            left = std::max(geometry.left(), b.x);
+            top = std::max(geometry.top(), b.y);
+            right = std::min(geometry.right(), b.x + b.width);
+            bottom = std::min(geometry.bottom(), b.y + b.height);
+            hasCandidate = left < right && top < bottom;
+        } else {
+            for (const TilePoint tile : store.allocatedTilePoints()) {
+                const auto b = geometry.tileBounds(tile);
+                if (!b) continue;
+                if (!hasCandidate) {
+                    left = b->left; top = b->top; right = b->right; bottom = b->bottom;
+                    hasCandidate = true;
+                } else {
+                    left = std::min(left, b->left);
+                    top = std::min(top, b->top);
+                    right = std::max(right, b->right);
+                    bottom = std::max(bottom, b->bottom);
                 }
             }
         }
-    }
-    if (maxX < minX || maxY < minY) return result;
-    result = {minX, minY, maxX - minX + 1, maxY - minY + 1};
+        if (!hasCandidate) continue;
+
+        auto range = geometry.tilesForRect(TileRect{left, top, right, bottom});
+        if (!range) continue;
+
+        std::int64_t minX = right, minY = bottom, maxX = left - 1, maxY = top - 1;
+        for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
+            for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
+                const auto b = geometry.tileBounds(TilePoint{tx, ty});
+                if (!b) continue;
+                const auto pixels = store.tilePixels(TilePoint{tx, ty});
+                if (pixels.empty()) continue;
+                const int tileSize = geometry.tileSize();
+                const std::int64_t x0 = std::max(b->left, left);
+                const std::int64_t y0 = std::max(b->top, top);
+                const std::int64_t x1 = std::min(b->right, right);
+                const std::int64_t y1 = std::min(b->bottom, bottom);
+                for (std::int64_t y = y0; y < y1; ++y) {
+                    const auto* row = pixels.data() + static_cast<std::size_t>(y - b->top) * static_cast<std::size_t>(tileSize);
+                    for (std::int64_t x = x0; x < x1; ++x) {
+                        if (row[x - b->left] == 0U) continue;
+                        if (coverageAt(x, y) == 0) continue;
+                        minX = std::min(minX, x);
+                        minY = std::min(minY, y);
+                        maxX = std::max(maxX, x);
+                        maxY = std::max(maxY, y);
+                    }
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) continue;
+        if (!hasUnion) {
+            unionLeft = minX; unionTop = minY;
+            unionRight = maxX + 1; unionBottom = maxY + 1;
+            hasUnion = true;
+        } else {
+            unionLeft = std::min(unionLeft, minX);
+            unionTop = std::min(unionTop, minY);
+            unionRight = std::max(unionRight, maxX + 1);
+            unionBottom = std::max(unionBottom, maxY + 1);
+        }
+    } // layer
+    if (!hasUnion) return result;
+    result = {unionLeft, unionTop, unionRight - unionLeft, unionBottom - unionTop};
     return result;
 }
 
@@ -241,76 +303,124 @@ int TransformSession::pivotY() const { return static_cast<int>(std::lround(m_sta
 
 bool TransformSession::captureSource(QString* error)
 {
-    if (!m_document || !m_layer || m_sourceBounds.empty()) return false;
+    if (!m_document || m_layers.empty() || m_sourceBounds.empty()) return false;
     if (m_sourceBounds.width > INT_MAX || m_sourceBounds.height > INT_MAX) {
         setError(error, QStringLiteral("This content is too large for a single transform preview on this platform."));
         return false;
     }
     const int width = static_cast<int>(m_sourceBounds.width);
     const int height = static_cast<int>(m_sourceBounds.height);
-    QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
-    if (image.isNull()) {
-        setError(error, QStringLiteral("Not enough memory to capture the transform source."));
-        return false;
-    }
-    image.fill(0);
+    m_captures.clear();
+    m_captures.reserve(m_layers.size());
     m_coverage.clear();
     const bool hasSelection = m_document->hasSelection();
     if (hasSelection) {
-        m_coverage.resize(static_cast<std::size_t>(m_sourceBounds.width * m_sourceBounds.height));
-    }
-
-    const auto& store = m_layer->tiles();
-    const auto& geometry = store.geometry();
-    const int tileSize = geometry.tileSize();
-    auto range = geometry.tilesForRect(TileRect{m_sourceBounds.x, m_sourceBounds.y,
-                                                m_sourceBounds.x + m_sourceBounds.width,
-                                                m_sourceBounds.y + m_sourceBounds.height});
-    if (!range) {
-        setError(error, QStringLiteral("The transform source is outside the layer storage."));
-        return false;
-    }
-    for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
-        for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
-            const auto tb = geometry.tileBounds(TilePoint{tx, ty});
-            if (!tb) continue;
-            const auto pixels = store.tilePixels(TilePoint{tx, ty});
-            if (pixels.empty()) continue;
-            const std::int64_t x0 = std::max(tb->left, m_sourceBounds.x);
-            const std::int64_t y0 = std::max(tb->top, m_sourceBounds.y);
-            const std::int64_t x1 = std::min(tb->right, m_sourceBounds.x + m_sourceBounds.width);
-            const std::int64_t y1 = std::min(tb->bottom, m_sourceBounds.y + m_sourceBounds.height);
-            for (std::int64_t y = y0; y < y1; ++y) {
-                auto* dst = reinterpret_cast<std::uint32_t*>(image.scanLine(static_cast<int>(y - m_sourceBounds.y)));
-                const auto* srcRow = pixels.data() + static_cast<std::size_t>(y - tb->top) * static_cast<std::size_t>(tileSize);
-                for (std::int64_t x = x0; x < x1; ++x) {
-                    const std::uint32_t old = srcRow[x - tb->left];
-                    const std::uint8_t cov = coverageAt(x, y);
-                    const auto lx = static_cast<std::size_t>(x - m_sourceBounds.x);
-                    const auto ly = static_cast<std::size_t>(y - m_sourceBounds.y);
-                    if (hasSelection) m_coverage[ly * static_cast<std::size_t>(m_sourceBounds.width) + lx] = cov;
-                    if (old == 0U || cov == 0) continue;
-                    dst[lx] = scalePremultiplied(old, cov);
-                }
+        try {
+            m_coverage.resize(static_cast<std::size_t>(m_sourceBounds.width * m_sourceBounds.height), 0);
+        } catch (const std::bad_alloc&) {
+            setError(error, QStringLiteral("Not enough memory to capture the transform source."));
+            return false;
+        }
+        for (std::int64_t ly = 0; ly < m_sourceBounds.height; ++ly) {
+            const std::int64_t gy = m_sourceBounds.y + ly;
+            for (std::int64_t lx = 0; lx < m_sourceBounds.width; ++lx) {
+                m_coverage[static_cast<std::size_t>(ly * m_sourceBounds.width + lx)] =
+                    m_document->selection().at(m_sourceBounds.x + lx, gy);
             }
         }
     }
 
-    // Snapshot every touched tile before any preview clearing. Empty snapshots
-    // deliberately mean "tile absent", matching SparseTileStore::restoreTiles.
-    m_sourceTiles.clear();
-    m_sourceTiles.reserve(static_cast<std::size_t>(
-        (range->last.x - range->first.x + 1) * (range->last.y - range->first.y + 1)));
-    for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
-        for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
-            SparseTileStore::TileSnapshot snapshot;
-            snapshot.tile = TilePoint{tx, ty};
-            const auto pixels = store.tilePixels(snapshot.tile);
-            snapshot.pixels.assign(pixels.begin(), pixels.end());
-            m_sourceTiles.push_back(std::move(snapshot));
+    for (const auto& layerPtr : m_layers) {
+        Layer* layer = layerPtr;
+        if (!layer) {
+            m_captures.clear();
+            setError(error, QStringLiteral("A selected layer was removed during the transform."));
+            return false;
+        }
+        QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+        if (image.isNull()) {
+            m_captures.clear();
+            setError(error, QStringLiteral("Not enough memory to capture the transform source."));
+            return false;
+        }
+        image.fill(0);
+        const auto& store = layer->tiles();
+        const auto& geometry = store.geometry();
+        const int tileSize = geometry.tileSize();
+        auto range = geometry.tilesForRect(TileRect{m_sourceBounds.x, m_sourceBounds.y,
+                                                    m_sourceBounds.x + m_sourceBounds.width,
+                                                    m_sourceBounds.y + m_sourceBounds.height});
+        if (!range) {
+            m_captures.clear();
+            setError(error, QStringLiteral("The transform source is outside the layer storage."));
+            return false;
+        }
+        for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
+            for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
+                const auto tb = geometry.tileBounds(TilePoint{tx, ty});
+                if (!tb) continue;
+                const auto pixels = store.tilePixels(TilePoint{tx, ty});
+                if (pixels.empty()) continue;
+                const std::int64_t x0 = std::max(tb->left, m_sourceBounds.x);
+                const std::int64_t y0 = std::max(tb->top, m_sourceBounds.y);
+                const std::int64_t x1 = std::min(tb->right, m_sourceBounds.x + m_sourceBounds.width);
+                const std::int64_t y1 = std::min(tb->bottom, m_sourceBounds.y + m_sourceBounds.height);
+                for (std::int64_t y = y0; y < y1; ++y) {
+                    auto* dst = reinterpret_cast<std::uint32_t*>(image.scanLine(static_cast<int>(y - m_sourceBounds.y)));
+                    const auto* srcRow = pixels.data() + static_cast<std::size_t>(y - tb->top) * static_cast<std::size_t>(tileSize);
+                    for (std::int64_t x = x0; x < x1; ++x) {
+                        const std::uint32_t old = srcRow[x - tb->left];
+                        if (old == 0U) continue;
+                        const std::uint8_t cov = coverageAt(x, y);
+                        if (cov == 0) continue;
+                        const auto lx = static_cast<std::size_t>(x - m_sourceBounds.x);
+                        dst[lx] = scalePremultiplied(old, cov);
+                    }
+                }
+            }
+        }
+
+        LayerCapture capture;
+        capture.layer = layer;
+        capture.image = std::move(image);
+        // Snapshot every touched tile before any preview clearing. Empty
+        // snapshots deliberately mean "tile absent" so cancel restores the
+        // exact original store, including tiles this layer never had.
+        capture.tiles.reserve(static_cast<std::size_t>(
+            (range->last.x - range->first.x + 1) * (range->last.y - range->first.y + 1)));
+        for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
+            for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
+                SparseTileStore::TileSnapshot snapshot;
+                snapshot.tile = TilePoint{tx, ty};
+                const auto pixels = store.tilePixels(snapshot.tile);
+                snapshot.pixels.assign(pixels.begin(), pixels.end());
+                capture.tiles.push_back(std::move(snapshot));
+            }
+        }
+        if (m_captures.empty()) m_sourceImage = capture.image;
+        m_captures.push_back(std::move(capture));
+    }
+    if (m_captures.empty()) {
+        setError(error, QStringLiteral("The selected layers have no visible pixels to transform."));
+        return false;
+    }
+    if (hasSelection) {
+        // Selection boundaries follow the combined artwork: transparent gaps
+        // between selected layers must not become selected by the transform.
+        for (std::int64_t y = 0; y < m_sourceBounds.height; ++y) {
+            auto* covRow = m_coverage.data() + static_cast<std::size_t>(y * m_sourceBounds.width);
+            for (std::int64_t x = 0; x < m_sourceBounds.width; ++x) {
+                if (covRow[static_cast<std::size_t>(x)] == 0) continue;
+                bool anyPixel = false;
+                for (const auto& capture : m_captures) {
+                    const auto* row = reinterpret_cast<const std::uint32_t*>(
+                        capture.image.constScanLine(static_cast<int>(y)));
+                    if (row[static_cast<std::size_t>(x)] != 0U) { anyPixel = true; break; }
+                }
+                if (!anyPixel) covRow[static_cast<std::size_t>(x)] = 0;
+            }
         }
     }
-    m_sourceImage = std::move(image);
     return true;
 }
 
@@ -332,15 +442,25 @@ bool TransformSession::preparePreview(QString* error)
 
 bool TransformSession::restoreSource(QString* error)
 {
-    if (!m_document || !m_layer || m_sourceTiles.empty()) {
+    if (!m_document || m_captures.empty()) {
         m_previewActive = false;
         return false;
     }
-    const auto result = m_layer->tiles().restoreTiles(m_sourceTiles);
-    if (result != SparseTileStore::WriteResult::Changed
-        && result != SparseTileStore::WriteResult::Unchanged) {
-        setError(error, QStringLiteral("Could not restore the original pixels."));
-        return false;
+    bool any = false;
+    for (auto& capture : m_captures) {
+        Layer* layer = capture.layer;
+        if (!layer || capture.tiles.empty()) continue;
+        const auto result = layer->tiles().restoreTiles(capture.tiles);
+        if (result != SparseTileStore::WriteResult::Changed
+            && result != SparseTileStore::WriteResult::Unchanged) {
+            setError(error, QStringLiteral("Could not restore the original pixels."));
+            return false;
+        }
+        any = true;
+    }
+    if (!any) {
+        m_previewActive = false;
+        return true;
     }
     m_previewActive = false;
     emit previewChanged();
@@ -350,66 +470,70 @@ bool TransformSession::restoreSource(QString* error)
 
 bool TransformSession::clearSourceContribution(QString* error)
 {
-    if (!m_document || !m_layer || m_sourceImage.isNull() || m_sourceBounds.empty()) return false;
-    auto& store = m_layer->tiles();
-    const auto& geometry = store.geometry();
-    auto range = geometry.tilesForRect(TileRect{m_sourceBounds.x, m_sourceBounds.y,
-                                                m_sourceBounds.x + m_sourceBounds.width,
-                                                m_sourceBounds.y + m_sourceBounds.height});
-    if (!range) {
-        setError(error, QStringLiteral("The transform source is outside the layer storage."));
-        return false;
-    }
-    store.beginBatch();
-    bool ok = true;
-    for (std::int64_t ty = range->first.y; ty <= range->last.y && ok; ++ty) {
-        for (std::int64_t tx = range->first.x; tx <= range->last.x && ok; ++tx) {
-            const TilePoint tile{tx, ty};
-            if (store.tilePixels(tile).empty()) continue;
-            const auto tb = geometry.tileBounds(tile);
-            if (!tb) continue;
-            const std::int64_t x0 = std::max(tb->left, m_sourceBounds.x);
-            const std::int64_t y0 = std::max(tb->top, m_sourceBounds.y);
-            const std::int64_t x1 = std::min(tb->right, m_sourceBounds.x + m_sourceBounds.width);
-            const std::int64_t y1 = std::min(tb->bottom, m_sourceBounds.y + m_sourceBounds.height);
-            if (x0 >= x1 || y0 >= y1) continue;
-            std::uint32_t* pixels = nullptr;
-            std::size_t* nonzero = nullptr;
-            bool created = false;
-            const auto begin = store.beginTileEdit(tile, TileRect{x0, y0, x1, y1}, pixels, nonzero, created);
-            if (begin != SparseTileStore::WriteResult::Changed) {
-                setError(error, QStringLiteral("Could not prepare the transform preview."));
-                ok = false;
-                break;
-            }
-            bool changed = false;
-            for (std::int64_t y = y0; y < y1; ++y) {
-                const auto* src = reinterpret_cast<const std::uint32_t*>(
-                    m_sourceImage.constScanLine(static_cast<int>(y - m_sourceBounds.y)));
-                const std::size_t row = static_cast<std::size_t>(y - tb->top) * static_cast<std::size_t>(geometry.tileSize());
-                for (std::int64_t x = x0; x < x1; ++x) {
-                    const std::uint32_t old = pixels[row + static_cast<std::size_t>(x - tb->left)];
-                    if (old == 0U) continue;
-                    const std::uint32_t part = src[static_cast<std::size_t>(x - m_sourceBounds.x)];
-                    const std::uint32_t next = subtractPremultiplied(old, part);
-                    if (next == old) continue;
-                    pixels[row + static_cast<std::size_t>(x - tb->left)] = next;
-                    changed = true;
-                }
-            }
-            if (changed && nonzero) {
-                std::size_t count = 0;
-                for (std::size_t i = 0; i < static_cast<std::size_t>(geometry.tileSize()) * static_cast<std::size_t>(geometry.tileSize()); ++i)
-                    if (pixels[i] != 0U) ++count;
-                *nonzero = count;
-            }
-            store.endTileEdit(tile, changed);
+    if (!m_document || m_captures.empty() || m_sourceBounds.empty()) return false;
+    for (auto& capture : m_captures) {
+        Layer* layer = capture.layer;
+        if (!layer || capture.image.isNull()) continue;
+        auto& store = layer->tiles();
+        const auto& geometry = store.geometry();
+        auto range = geometry.tilesForRect(TileRect{m_sourceBounds.x, m_sourceBounds.y,
+                                                    m_sourceBounds.x + m_sourceBounds.width,
+                                                    m_sourceBounds.y + m_sourceBounds.height});
+        if (!range) {
+            setError(error, QStringLiteral("The transform source is outside the layer storage."));
+            return false;
         }
-    }
-    store.endBatch();
-    if (!ok) {
-        restoreSource(nullptr);
-        return false;
+        store.beginBatch();
+        bool ok = true;
+        for (std::int64_t ty = range->first.y; ty <= range->last.y && ok; ++ty) {
+            for (std::int64_t tx = range->first.x; tx <= range->last.x && ok; ++tx) {
+                const TilePoint tile{tx, ty};
+                if (store.tilePixels(tile).empty()) continue;
+                const auto tb = geometry.tileBounds(tile);
+                if (!tb) continue;
+                const std::int64_t x0 = std::max(tb->left, m_sourceBounds.x);
+                const std::int64_t y0 = std::max(tb->top, m_sourceBounds.y);
+                const std::int64_t x1 = std::min(tb->right, m_sourceBounds.x + m_sourceBounds.width);
+                const std::int64_t y1 = std::min(tb->bottom, m_sourceBounds.y + m_sourceBounds.height);
+                if (x0 >= x1 || y0 >= y1) continue;
+                std::uint32_t* pixels = nullptr;
+                std::size_t* nonzero = nullptr;
+                bool created = false;
+                const auto begin = store.beginTileEdit(tile, TileRect{x0, y0, x1, y1}, pixels, nonzero, created);
+                if (begin != SparseTileStore::WriteResult::Changed) {
+                    setError(error, QStringLiteral("Could not prepare the transform preview."));
+                    ok = false;
+                    break;
+                }
+                bool changed = false;
+                for (std::int64_t y = y0; y < y1; ++y) {
+                    const auto* src = reinterpret_cast<const std::uint32_t*>(
+                        capture.image.constScanLine(static_cast<int>(y - m_sourceBounds.y)));
+                    const std::size_t row = static_cast<std::size_t>(y - tb->top) * static_cast<std::size_t>(geometry.tileSize());
+                    for (std::int64_t x = x0; x < x1; ++x) {
+                        const std::uint32_t old = pixels[row + static_cast<std::size_t>(x - tb->left)];
+                        if (old == 0U) continue;
+                        const std::uint32_t part = src[static_cast<std::size_t>(x - m_sourceBounds.x)];
+                        const std::uint32_t next = subtractPremultiplied(old, part);
+                        if (next == old) continue;
+                        pixels[row + static_cast<std::size_t>(x - tb->left)] = next;
+                        changed = true;
+                    }
+                }
+                if (changed && nonzero) {
+                    std::size_t count = 0;
+                    for (std::size_t i = 0; i < static_cast<std::size_t>(geometry.tileSize()) * static_cast<std::size_t>(geometry.tileSize()); ++i)
+                        if (pixels[i] != 0U) ++count;
+                    *nonzero = count;
+                }
+                store.endTileEdit(tile, changed);
+            }
+        }
+        store.endBatch();
+        if (!ok) {
+            restoreSource(nullptr);
+            return false;
+        }
     }
     return true;
 }
@@ -463,81 +587,86 @@ bool TransformSession::expandStorageForDestination(const PixelBounds& destinatio
 
 bool TransformSession::renderDestination(QString* error)
 {
-    if (!m_document || !m_layer || m_sourceImage.isNull()) return false;
-    auto& store = m_layer->tiles();
-    const auto& geometry = store.geometry();
-    auto range = geometry.tilesForRect(TileRect{m_destinationAtCommit.x, m_destinationAtCommit.y,
-                                                m_destinationAtCommit.x + m_destinationAtCommit.width,
-                                                m_destinationAtCommit.y + m_destinationAtCommit.height});
-    if (!range) return true; // Entirely outside storage; nothing can be written.
-
+    if (!m_document || m_captures.empty()) return false;
     const transform::Matrix matrix = m_state.matrix();
     QTransform mapping(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
-    store.beginBatch();
-    bool ok = true;
-    for (std::int64_t ty = range->first.y; ty <= range->last.y && ok; ++ty) {
-        for (std::int64_t tx = range->first.x; tx <= range->last.x && ok; ++tx) {
-            const TilePoint tile{tx, ty};
-            const auto tb = geometry.tileBounds(tile);
-            if (!tb) continue;
-            const int tw = static_cast<int>(tb->right - tb->left);
-            const int th = static_cast<int>(tb->bottom - tb->top);
-            if (tw <= 0 || th <= 0) continue;
+    for (auto& capture : m_captures) {
+        Layer* layer = capture.layer;
+        if (!layer || capture.image.isNull()) continue;
+        auto& store = layer->tiles();
+        const auto& geometry = store.geometry();
+        auto range = geometry.tilesForRect(TileRect{m_destinationAtCommit.x, m_destinationAtCommit.y,
+                                                    m_destinationAtCommit.x + m_destinationAtCommit.width,
+                                                    m_destinationAtCommit.y + m_destinationAtCommit.height});
+        if (!range) continue; // Entirely outside storage; nothing can be written.
 
-            QImage tileImage(tw, th, QImage::Format_ARGB32_Premultiplied);
-            if (tileImage.isNull()) {
-                setError(error, QStringLiteral("Not enough memory to render the transformed content."));
-                ok = false;
-                break;
-            }
-            tileImage.fill(0);
-            {
-                QPainter painter(&tileImage);
-                painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-                painter.setClipRect(0, 0, tw, th);
-                const QTransform local(mapping.m11(), mapping.m12(), mapping.m21(), mapping.m22(),
-                                       mapping.dx() - tb->left, mapping.dy() - tb->top);
-                painter.setTransform(local);
-                painter.drawImage(QPointF(static_cast<qreal>(m_sourceBounds.x),
-                                          static_cast<qreal>(m_sourceBounds.y)),
-                                  m_sourceImage);
-            }
+        store.beginBatch();
+        bool ok = true;
+        for (std::int64_t ty = range->first.y; ty <= range->last.y && ok; ++ty) {
+            for (std::int64_t tx = range->first.x; tx <= range->last.x && ok; ++tx) {
+                const TilePoint tile{tx, ty};
+                const auto tb = geometry.tileBounds(tile);
+                if (!tb) continue;
+                const int tw = static_cast<int>(tb->right - tb->left);
+                const int th = static_cast<int>(tb->bottom - tb->top);
+                if (tw <= 0 || th <= 0) continue;
 
-            std::uint32_t* pixels = nullptr;
-            std::size_t* nonzero = nullptr;
-            bool created = false;
-            const auto begin = store.beginTileEdit(tile, TileRect{tb->left, tb->top, tb->right, tb->bottom},
-                                                   pixels, nonzero, created);
-            if (begin != SparseTileStore::WriteResult::Changed) {
-                setError(error, QStringLiteral("Could not write the transformed pixels into this layer."));
-                ok = false;
-                break;
-            }
-            bool changed = false;
-            for (int y = 0; y < th; ++y) {
-                const auto* src = reinterpret_cast<const std::uint32_t*>(tileImage.constScanLine(y));
-                const std::size_t row = static_cast<std::size_t>(tb->top + y - tb->top) * static_cast<std::size_t>(geometry.tileSize());
-                for (int x = 0; x < tw; ++x) {
-                    const std::uint32_t incoming = src[x];
-                    if (incoming == 0U) continue;
-                    auto& dst = pixels[row + static_cast<std::size_t>(tb->left + x - tb->left)];
-                    const std::uint32_t next = sourceOverPremultiplied(dst, incoming);
-                    if (next == dst) continue;
-                    dst = next;
-                    changed = true;
+                QImage tileImage(tw, th, QImage::Format_ARGB32_Premultiplied);
+                if (tileImage.isNull()) {
+                    setError(error, QStringLiteral("Not enough memory to render the transformed content."));
+                    ok = false;
+                    break;
                 }
+                tileImage.fill(0);
+                {
+                    QPainter painter(&tileImage);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    painter.setClipRect(0, 0, tw, th);
+                    const QTransform local(mapping.m11(), mapping.m12(), mapping.m21(), mapping.m22(),
+                                           mapping.dx() - tb->left, mapping.dy() - tb->top);
+                    painter.setTransform(local);
+                    painter.drawImage(QPointF(static_cast<qreal>(m_sourceBounds.x),
+                                              static_cast<qreal>(m_sourceBounds.y)),
+                                      capture.image);
+                }
+
+                std::uint32_t* pixels = nullptr;
+                std::size_t* nonzero = nullptr;
+                bool created = false;
+                const auto begin = store.beginTileEdit(tile, TileRect{tb->left, tb->top, tb->right, tb->bottom},
+                                                       pixels, nonzero, created);
+                if (begin != SparseTileStore::WriteResult::Changed) {
+                    setError(error, QStringLiteral("Could not write the transformed pixels into this layer."));
+                    ok = false;
+                    break;
+                }
+                bool changed = false;
+                for (int y = 0; y < th; ++y) {
+                    const auto* src = reinterpret_cast<const std::uint32_t*>(tileImage.constScanLine(y));
+                    const std::size_t row = static_cast<std::size_t>(tb->top + y - tb->top) * static_cast<std::size_t>(geometry.tileSize());
+                    for (int x = 0; x < tw; ++x) {
+                        const std::uint32_t incoming = src[x];
+                        if (incoming == 0U) continue;
+                        auto& dst = pixels[row + static_cast<std::size_t>(tb->left + x - tb->left)];
+                        const std::uint32_t next = sourceOverPremultiplied(dst, incoming);
+                        if (next == dst) continue;
+                        dst = next;
+                        changed = true;
+                    }
+                }
+                if (changed && nonzero) {
+                    std::size_t count = 0;
+                    for (std::size_t i = 0; i < static_cast<std::size_t>(geometry.tileSize()) * static_cast<std::size_t>(geometry.tileSize()); ++i)
+                        if (pixels[i] != 0U) ++count;
+                    *nonzero = count;
+                }
+                store.endTileEdit(tile, changed);
             }
-            if (changed && nonzero) {
-                std::size_t count = 0;
-                for (std::size_t i = 0; i < static_cast<std::size_t>(geometry.tileSize()) * static_cast<std::size_t>(geometry.tileSize()); ++i)
-                    if (pixels[i] != 0U) ++count;
-                *nonzero = count;
-            }
-            store.endTileEdit(tile, changed);
         }
+        store.endBatch();
+        if (!ok) return false;
     }
-    store.endBatch();
-    return ok;
+    return true;
 }
 
 bool TransformSession::updateSelectionAfterCommit(QString* error)
@@ -597,7 +726,11 @@ bool TransformSession::commit(QString* error)
 
     const bool needsSelection = m_document->hasSelection() && !m_coverage.empty();
     if (m_history) {
-        if (!m_history->beginStroke(m_layer, QStringLiteral("Transform"))) {
+        std::vector<Layer*> targets;
+        targets.reserve(m_layers.size());
+        for (const auto& layer : m_layers)
+            if (layer) targets.push_back(layer);
+        if (!m_history->beginStroke(targets, QStringLiteral("Transform"))) {
             setError(error, QStringLiteral("Could not start undo history for this transform."));
             return false;
         }
@@ -621,7 +754,6 @@ bool TransformSession::commit(QString* error)
         if (!updateSelectionAfterCommit(error)) return false;
     }
     m_document->setModified(true);
-    m_sourceTiles.clear();
     m_sourceImage = QImage();
     m_coverage.clear();
     clear();

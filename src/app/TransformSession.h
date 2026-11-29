@@ -17,10 +17,11 @@ class UndoStack;
 
 // Document-facing half of the shared transform system.
 //
-// The session owns the captured source of one transform target (the active
-// raster layer, clipped by the selection when one exists) and the pure
-// transform::TransformState. It separates the non-destructive preview from the
-// committed edit:
+// The session owns the captured sources of every selected raster layer
+// (clipped by the selection when one exists) and one shared
+// transform::TransformState, so the whole selection moves as a single
+// boundary while each layer keeps its own pixels, name and appearance. It
+// separates the non-destructive preview from the committed edit:
 //
 //   begin()          inspect the target, compute content bounds (no copy)
 //   preparePreview() capture source pixels once, clear that contribution from
@@ -54,15 +55,24 @@ public:
 
     // Inspects the current target. Returns false and fills error when there is
     // no editable raster content. Does not copy pixels or change the document.
-    bool begin(CanvasDocument* document, UndoStack* history, QString* error = nullptr);
+    // includeHidden is the explicit opt-in for transforming hidden layers;
+    // otherwise hidden rows are ignored, never silently flattened.
+    bool begin(CanvasDocument* document, UndoStack* history, QString* error = nullptr,
+               bool includeHidden = false);
     bool isActive() const { return m_document != nullptr && m_layer != nullptr; }
     bool hasContent() const { return isActive() && !m_sourceBounds.empty(); }
     bool isPreviewing() const { return m_previewActive; }
     bool canCommit() const { return isActive() && m_previewActive && !m_state.isIdentity(); }
 
     Layer* layer() const { return m_layer; }
+    const std::vector<QPointer<Layer>>& layers() const { return m_layers; }
+    int layerCount() const { return static_cast<int>(m_layers.size()); }
+    QString layerName(int index) const;
     const transform::TransformState& state() const { return m_state; }
+    // Legacy single-source accessors: the first (active) layer's capture.
     const QImage& sourceImage() const { return m_sourceImage; }
+    int sourceCount() const { return static_cast<int>(m_captures.size()); }
+    QImage sourceImageAt(int index) const;
     transform::Rect sourceRect() const;
 
     QRectF sourceBounds() const;
@@ -115,7 +125,14 @@ private:
         bool empty() const noexcept { return width <= 0 || height <= 0; }
     };
 
+    struct LayerCapture {
+        QPointer<Layer> layer;
+        QImage image;
+        std::vector<SparseTileStore::TileSnapshot> tiles;
+    };
+
     PixelBounds computeSourceBounds() const;
+    bool collectLayers(bool includeHidden, QString* error);
     bool captureSource(QString* error);
     bool clearSourceContribution(QString* error);
     bool renderDestination(QString* error);
@@ -128,13 +145,14 @@ private:
 
     QPointer<CanvasDocument> m_document;
     QPointer<UndoStack> m_history;
-    QPointer<Layer> m_layer;
+    QPointer<Layer> m_layer; // first selected layer, the session's anchor
+    std::vector<QPointer<Layer>> m_layers;
+    std::vector<LayerCapture> m_captures;
     transform::TransformState m_state;
     PixelBounds m_sourceBounds;
     PixelBounds m_destinationAtCommit;
     std::vector<std::uint8_t> m_coverage;
     QImage m_sourceImage;
-    std::vector<SparseTileStore::TileSnapshot> m_sourceTiles;
     bool m_previewActive = false;
     bool m_documentWasModified = false;
     bool m_selectionSnapshotPushed = false;

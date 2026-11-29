@@ -26,6 +26,7 @@ private slots:
     void unchangedTilesReleaseHistoryCharge();
     void unlimitedByDefault();
     void historyTrimsOldestWhenMemoryRunsOut();
+    void multiLayerStrokeIsOneCommand();
 };
 static std::vector<std::uint32_t> snapshot(const SparseTileStore& s, TilePoint p) {
     auto pixels = s.tilePixels(p); return {pixels.begin(), pixels.end()};
@@ -544,3 +545,28 @@ void TestUndoStack::historyTrimsOldestWhenMemoryRunsOut()
 
 QTEST_APPLESS_MAIN(TestUndoStack)
 #include "TestUndoStack.moc"
+
+
+void TestUndoStack::multiLayerStrokeIsOneCommand() {
+    UndoStack history;
+    Layer a, b;
+    QVERIFY(a.tiles().resizeEmpty(64, 64));
+    QVERIFY(b.tiles().resizeEmpty(64, 64));
+    QCOMPARE(a.tiles().setPixel({1, 1}, 0xffff0000U), SparseTileStore::WriteResult::Changed);
+    QCOMPARE(b.tiles().setPixel({1, 1}, 0xff0000ffU), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history.beginStroke(std::vector<Layer*>{&a, &b}, QStringLiteral("Transform")));
+    QCOMPARE(a.tiles().setPixel({2, 2}, 0xff00ff00U), SparseTileStore::WriteResult::Changed);
+    QCOMPARE(b.tiles().setPixel({3, 3}, 0xffffff00U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history.commitStroke());
+    QCOMPARE(history.undoText(), QStringLiteral("Transform"));
+    history.undo();
+    QCOMPARE(a.tiles().pixel({2, 2}).value_or(1U), 0U);
+    QCOMPARE(b.tiles().pixel({3, 3}).value_or(1U), 0U);
+    QCOMPARE(a.tiles().pixel({1, 1}).value_or(0U), 0xffff0000U);
+    QCOMPARE(b.tiles().pixel({1, 1}).value_or(0U), 0xff0000ffU);
+    history.redo();
+    QCOMPARE(a.tiles().pixel({2, 2}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(b.tiles().pixel({3, 3}).value_or(0U), 0xffffff00U);
+    QVERIFY(history.canUndo());
+    QVERIFY(!history.canRedo());
+}
