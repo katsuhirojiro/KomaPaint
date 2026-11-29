@@ -498,9 +498,8 @@ bool TransformSession::renderDestination(QString* error)
                 QPainter painter(&tileImage);
                 painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
                 painter.setClipRect(0, 0, tw, th);
-                QTransform local = mapping;
-                local.setMatrix(local.m11(), local.m12(), local.m21(), local.m22(),
-                                local.dx() - tb->left, local.dy() - tb->top);
+                const QTransform local(mapping.m11(), mapping.m12(), mapping.m21(), mapping.m22(),
+                                       mapping.dx() - tb->left, mapping.dy() - tb->top);
                 painter.setTransform(local);
                 painter.drawImage(QPointF(static_cast<qreal>(m_sourceBounds.x),
                                           static_cast<qreal>(m_sourceBounds.y)),
