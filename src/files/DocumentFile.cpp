@@ -255,12 +255,12 @@ bool premultiplied(quint32 p)
 }
 
 struct RectRecord {
-    quint64 left = 0, top = 0;
+    qint64 left = 0, top = 0;
     quint32 width = 0, height = 0;
     const char* pixels = nullptr; // w*h*4 bytes, little-endian premultiplied ARGB
 };
 struct MaterialPixelRecord {
-    quint64 x = 0, y = 0;
+    qint64 x = 0, y = 0;
     material::MaterialCell cell{};
 };
 struct LayerRecord {
@@ -268,8 +268,10 @@ struct LayerRecord {
     bool visible = true, locked = false;
     double opacity = 1.0;
     quint8 blendMode = 0, colorLabel = 0;
-    // Defaults to the document canvas for versions before v7.
+    // Defaults to the document canvas for versions before v7. Version 8 adds
+    // a signed origin; earlier files always start at document zero.
     quint32 width = 0, height = 0;
+    qint64 originX = 0, originY = 0;
     std::vector<RectRecord> rects;
     std::vector<material::MaterialComposition> materialCompositions;
     std::vector<MaterialPixelRecord> materialPixels;
@@ -350,6 +352,16 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
             if (!reader.readU32(record.width) || !reader.readU32(record.height)
                 || record.width < 1 || record.height < 1)
                 return fail(QStringLiteral("\"%1\" has an invalid layer extent.").arg(path));
+            if (version >= DocumentFile::LayerOriginVersion) {
+                quint64 originX = 0, originY = 0;
+                if (!reader.readU64(originX) || !reader.readU64(originY))
+                    return fail(QStringLiteral("\"%1\" is truncated.").arg(path));
+                record.originX = static_cast<qint64>(originX);
+                record.originY = static_cast<qint64>(originY);
+                if (record.originX > std::numeric_limits<qint64>::max() - static_cast<qint64>(record.width)
+                    || record.originY > std::numeric_limits<qint64>::max() - static_cast<qint64>(record.height))
+                    return fail(QStringLiteral("\"%1\" has an invalid layer origin.").arg(path));
+            }
         } else {
             record.width = width;
             record.height = height;
@@ -359,14 +371,20 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
         record.rects.reserve(rectCount);
         for (quint32 ri = 0; ri < rectCount; ++ri) {
             RectRecord rect;
-            if (!reader.readU64(rect.left) || !reader.readU64(rect.top)
+            quint64 rawLeft = 0, rawTop = 0;
+            if (!reader.readU64(rawLeft) || !reader.readU64(rawTop)
                 || !reader.readU32(rect.width) || !reader.readU32(rect.height))
                 return fail(QStringLiteral("\"%1\" is truncated.").arg(path));
+            rect.left = static_cast<qint64>(rawLeft);
+            rect.top = static_cast<qint64>(rawTop);
             if (rect.width < 1 || rect.height < 1 || rect.width > 4096 || rect.height > 4096)
                 return fail(QStringLiteral("\"%1\" has an invalid tile rectangle.").arg(path));
-            if (rect.left >= record.width || rect.top >= record.height)
+            if (rect.left < record.originX || rect.top < record.originY)
                 return fail(QStringLiteral("\"%1\" has an out-of-bounds tile rectangle.").arg(path));
-            if (rect.left + rect.width > record.width || rect.top + rect.height > record.height)
+            const qint64 recordRight = record.originX + static_cast<qint64>(record.width);
+            const qint64 recordBottom = record.originY + static_cast<qint64>(record.height);
+            if (rect.left > recordRight - static_cast<qint64>(rect.width)
+                || rect.top > recordBottom - static_cast<qint64>(rect.height))
                 return fail(QStringLiteral("\"%1\" has an out-of-bounds tile rectangle.").arg(path));
             const quint64 pixelCount = static_cast<quint64>(rect.width) * rect.height;
             const quint64 byteCount = pixelCount * 4;
@@ -441,17 +459,20 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
                 || materialPixelCount > static_cast<quint64>(reader.remaining() / materialRecordSize))
                 return fail(QStringLiteral("\"%1\" has an invalid material pixel count.").arg(path));
             record.materialPixels.reserve(static_cast<std::size_t>(materialPixelCount));
-            std::pair<quint64, quint64> previous{};
+            std::pair<qint64, qint64> previous{};
             bool firstMaterialPixel = true;
             for (quint64 mi = 0; mi < materialPixelCount; ++mi) {
                 MaterialPixelRecord pixel;
                 quint64 compositionId = 0;
-                if (!reader.readU64(pixel.x) || !reader.readU64(pixel.y) || !reader.readU64(compositionId)
+                quint64 pixelX = 0, pixelY = 0;
+                if (!reader.readU64(pixelX) || !reader.readU64(pixelY) || !reader.readU64(compositionId)
                     || compositionId == 0 || compositionId >= compositionCount
                     || !reader.readFloat(pixel.cell.pigmentMass) || !reader.readFloat(pixel.cell.water)
                     || !reader.readFloat(pixel.cell.binder) || !reader.readFloat(pixel.cell.filler)
                     || !reader.readFloat(pixel.cell.wetness) || !reader.readFloat(pixel.cell.consistency))
                     return fail(QStringLiteral("\"%1\" has a truncated material pixel.").arg(path));
+                pixel.x = static_cast<qint64>(pixelX);
+                pixel.y = static_cast<qint64>(pixelY);
                 if (version >= DocumentFile::MaterialLifecycleVersion) {
                     if (!reader.readFloat(pixel.cell.drying) || !reader.readFloat(pixel.cell.settling))
                         return fail(QStringLiteral("\"%1\" has truncated material lifecycle state.").arg(path));
@@ -459,7 +480,10 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
                     pixel.cell.drying = 1.0F - pixel.cell.wetness;
                     pixel.cell.settling = 0.0F;
                 }
-                if (pixel.x >= record.width || pixel.y >= record.height
+                const qint64 recordRight = record.originX + static_cast<qint64>(record.width);
+                const qint64 recordBottom = record.originY + static_cast<qint64>(record.height);
+                if (pixel.x < record.originX || pixel.y < record.originY
+                    || pixel.x >= recordRight || pixel.y >= recordBottom
                     || !std::isfinite(pixel.cell.pigmentMass) || pixel.cell.pigmentMass < 0.0F
                     || !std::isfinite(pixel.cell.water) || pixel.cell.water < 0.0F
                     || !std::isfinite(pixel.cell.binder) || pixel.cell.binder < 0.0F
@@ -474,7 +498,7 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
                         && pixel.cell.pigmentMass != 0.0F))
                     return fail(QStringLiteral("\"%1\" has an invalid material pixel.").arg(path));
                 pixel.cell.compositionId = static_cast<std::size_t>(compositionId);
-                const std::pair<quint64, quint64> position{pixel.y, pixel.x};
+                const std::pair<qint64, qint64> position{pixel.y, pixel.x};
                 if (!firstMaterialPixel && position <= previous)
                     return fail(QStringLiteral("\"%1\" has duplicate or unsorted material pixels.").arg(path));
                 previous = position;
@@ -559,7 +583,7 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
         const Layer* layer = layers->layerAt(row);
         const SparseTileStore& store = layer->tiles();
         const TileGeometry geometry = store.geometry();
-        if (!store.isValid() || geometry.width() < size.width() || geometry.height() < size.height() ||
+        if (!store.isValid() || !geometry.contains(TileRect{0, 0, size.width(), size.height()}) ||
             geometry.tileSize() > 4096 || !std::isfinite(layer->opacity()) ||
             layer->opacity() < 0.0 || layer->opacity() > 1.0)
             return fail(QStringLiteral("A layer has invalid geometry or opacity. The file was not changed."));
@@ -579,8 +603,15 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
             putU8(buffer, static_cast<quint8>(layer->colorLabel()));
         }
         if (version >= DocumentFile::LayerExtentVersion) {
+            if (geometry.width() > std::numeric_limits<quint32>::max()
+                || geometry.height() > std::numeric_limits<quint32>::max())
+                return fail(QStringLiteral("A layer storage extent is too large for the file format. The file was not changed."));
             putU32(buffer, static_cast<quint32>(geometry.width()));
             putU32(buffer, static_cast<quint32>(geometry.height()));
+            if (version >= DocumentFile::LayerOriginVersion) {
+                putU64(buffer, static_cast<quint64>(geometry.left()));
+                putU64(buffer, static_cast<quint64>(geometry.top()));
+            }
         }
         putU32(buffer, static_cast<quint32>(points.size()));
         const std::size_t tilePixels = static_cast<std::size_t>(geometry.tileSize()) * static_cast<std::size_t>(geometry.tileSize());
@@ -681,7 +712,7 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
             }
 
             const auto& materialGeometry = materialStore.geometry();
-            if (materialGeometry.width() != geometry.width() || materialGeometry.height() != geometry.height())
+            if (materialGeometry.bounds() != geometry.bounds())
                 return fail(QStringLiteral("A material layer has invalid geometry. The file was not changed."));
 
             constexpr quint64 pixelRecordBytes = 56;
@@ -697,10 +728,8 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
 
                 const auto tileSizeI = materialGeometry.tileSize();
                 const auto tileSide = static_cast<std::size_t>(tileSizeI);
-                const auto geomWidthU = static_cast<quint64>(materialGeometry.width());
-                const auto geomHeightU = static_cast<quint64>(materialGeometry.height());
                 quint64 written = 0;
-                quint64 previousX = 0, previousY = 0;
+                qint64 previousX = 0, previousY = 0;
                 bool first = true;
 
                 // materialPoints is sorted by (tile.y, tile.x), so tiles with the
@@ -717,7 +746,7 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
                     const std::int64_t tileOriginY = ty * tileSizeI;
 
                     for (std::size_t ly = 0; ly < tileSide; ++ly) {
-                        const quint64 docY = static_cast<quint64>(tileOriginY + static_cast<std::int64_t>(ly));
+                        const qint64 docY = tileOriginY + static_cast<std::int64_t>(ly);
                         const std::size_t rowIndexMin = ly * tileSide;
                         const std::size_t rowIndexMax = rowIndexMin + tileSide;
                         for (std::size_t k = 0; k < rowTileCount; ++k) {
@@ -728,9 +757,10 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
                                 const auto& entry = entries[cursor++];
                                 if (entry.localIndex < rowIndexMin)
                                     return fail(QStringLiteral("A layer contains invalid or unordered material pixels. The file was not changed."));
-                                const quint64 docX = static_cast<quint64>(tileOriginX + static_cast<std::int64_t>(entry.localIndex - rowIndexMin));
+                                const qint64 docX = tileOriginX + static_cast<std::int64_t>(entry.localIndex - rowIndexMin);
                                 const auto& cell = entry.cell;
-                                if (docX >= geomWidthU || docY >= geomHeightU
+                                if (docX < materialGeometry.left() || docY < materialGeometry.top()
+                                    || docX >= materialGeometry.right() || docY >= materialGeometry.bottom()
                                     || cell.compositionId == 0 || cell.compositionId >= compositions.size()
                                     || denseIds[cell.compositionId] == 0
                                     || !std::isfinite(cell.pigmentMass) || cell.pigmentMass < 0.0F
@@ -743,8 +773,8 @@ bool buildIllustrationPayload(const CanvasDocument& document, quint16 version, Q
                                     || !std::isfinite(cell.settling) || cell.settling < 0.0F || cell.settling > 1.0F
                                     || (!first && (docY < previousY || (docY == previousY && docX <= previousX))))
                                     return fail(QStringLiteral("A layer contains invalid or unordered material pixels. The file was not changed."));
-                                writeU64Le(dst, docX);
-                                writeU64Le(dst, docY);
+                                writeU64Le(dst, static_cast<quint64>(docX));
+                                writeU64Le(dst, static_cast<quint64>(docY));
                                 writeU64Le(dst, static_cast<quint64>(denseIds[cell.compositionId]));
                                 writeFloatLe(dst, cell.pigmentMass);
                                 writeFloatLe(dst, cell.water);
@@ -811,21 +841,26 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
                                         static_cast<int>((payload.backgroundRgba >> 8) & 0xff),
                                         static_cast<int>(payload.backgroundRgba & 0xff)));
     const auto layerCount = static_cast<quint32>(payload.records.size());
-    // The renderer composites one tile grid for all layers. A v7 file stores
-    // the extent on every layer; normalise any hand-written or future mix to
-    // the largest extent so every store shares the same geometry.
-    quint32 storageWidth = payload.width;
-    quint32 storageHeight = payload.height;
+    // The renderer composites one tile grid for all layers. A v7+ file stores
+    // the extent on every layer and v8 adds a signed origin; normalise any
+    // hand-written or future mix to the union so every store shares geometry.
+    TileRect storageBounds{0, 0, static_cast<std::int64_t>(payload.width),
+                           static_cast<std::int64_t>(payload.height)};
     for (const auto& record : payload.records) {
-        storageWidth = std::max(storageWidth, record.width);
-        storageHeight = std::max(storageHeight, record.height);
+        const TileRect candidate{record.originX, record.originY,
+                                 record.originX + static_cast<std::int64_t>(record.width),
+                                 record.originY + static_cast<std::int64_t>(record.height)};
+        storageBounds.left = std::min(storageBounds.left, candidate.left);
+        storageBounds.top = std::min(storageBounds.top, candidate.top);
+        storageBounds.right = std::max(storageBounds.right, candidate.right);
+        storageBounds.bottom = std::max(storageBounds.bottom, candidate.bottom);
     }
     for (quint32 li = 0; li < layerCount; ++li) {
         if (li > 0) document->layers()->addLayer();
         Layer* layer = document->layers()->layerAt(static_cast<int>(li));
         const LayerRecord& record = payload.records[li];
-        if (!layer->tiles().resizeEmpty(storageWidth, storageHeight)
-            || !layer->materialTiles().resizeEmpty(storageWidth, storageHeight))
+        if (!layer->tiles().resizeEmpty(storageBounds)
+            || !layer->materialTiles().resizeEmpty(storageBounds))
             return fail(QStringLiteral("\"%1\" needs more memory than this document can provide.").arg(path));
         layer->setName(record.name);
         layer->setVisible(record.visible);
@@ -984,6 +1019,10 @@ bool DocumentFile::save(const CanvasDocument& document, const QString& path, QSt
         if (layer->materialTiles().geometry().width() != size.width()
             || layer->materialTiles().geometry().height() != size.height())
             writeVersion = std::max(writeVersion, LayerExtentVersion);
+        if (layer->tiles().geometry().left() != 0 || layer->tiles().geometry().top() != 0
+            || layer->materialTiles().geometry().left() != 0
+            || layer->materialTiles().geometry().top() != 0)
+            writeVersion = std::max(writeVersion, LayerOriginVersion);
     }
     if (document.hasCustomSurfaceSettings())
         writeVersion = std::max(writeVersion, SurfaceVersion);
@@ -1081,9 +1120,7 @@ CanvasDocument* DocumentFile::open(const QString& path, QString* error) try
         const qsizetype payloadBegin = MagicSize + 2;
         if (!parseIllustrationPayload(data, payloadBegin, contentEnd, version, path, &payload, error))
             return nullptr;
-    } else if (version == FlatEnvelopeVersion || version == LayerMetadataVersion
-               || version == MaterialVersion || version == MaterialLifecycleVersion
-               || version == SurfaceVersion || version == FormatVersion) {
+    } else if (version >= FlatEnvelopeVersion && version <= FormatVersion) {
         // Versions 2-5: unified project envelope.
         quint32 documentCount = 0;
         if (!head.readU32(documentCount)) return fail(QStringLiteral("\"%1\" is truncated.").arg(path));

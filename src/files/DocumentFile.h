@@ -13,18 +13,23 @@ class CanvasDocument;
 // material composition, v5 persists drying and settling state, and v6 adds
 // substrate settings. Version 7 stores each layer's storage extent so an
 // imported image can keep original-resolution pixels that extend beyond the
-// document canvas. Unknown versions are rejected rather than silently
-// discarded. Digital artwork remains document-space ARGB rectangles.
-// See docs/architecture/file-format.md for the binary layout and safety model.
+// document canvas. Version 8 adds signed per-layer storage origins and
+// signed tile/material coordinates so artwork can extend left, top, right and
+// bottom without moving document pixels. Unknown versions are rejected rather
+// than silently discarded. Digital artwork remains document-space ARGB
+// rectangles. See docs/architecture/file-format.md for the binary layout and
+// safety model.
 class DocumentFile {
 public:
     // Latest supported version. v6 adds substrate settings; v7 adds layer
     // extents larger than the document canvas (for un-resampled imports).
-    static constexpr quint16 FormatVersion = 7;
+    static constexpr quint16 FormatVersion = 8;
     // v6 adds the substrate profile; v7 stores a per-layer storage
-    // width/height before the tile rectangles.
+    // width/height before the tile rectangles; v8 adds the signed storage
+    // origin and signed tile/material coordinates.
     static constexpr quint16 SurfaceVersion = 6;
     static constexpr quint16 LayerExtentVersion = 7;
+    static constexpr quint16 LayerOriginVersion = 8;
     static constexpr quint16 MaterialLifecycleVersion = 5;
     static constexpr quint16 MaterialVersion = 4;
     static constexpr quint16 LayerMetadataVersion = 3;

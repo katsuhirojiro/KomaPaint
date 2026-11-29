@@ -21,6 +21,12 @@ public:
     SparseTileStore(std::int64_t width, std::int64_t height,
                     int tileSize = TileGeometry::DefaultTileSize,
                     std::size_t pixelBudget = DefaultPixelBudget);
+    // Storage may start left of or above document zero. Tile indices are
+    // signed and anchored at document zero, so growing the rectangle never
+    // renumbers existing tiles.
+    SparseTileStore(std::int64_t left, std::int64_t top, std::int64_t width,
+                    std::int64_t height, int tileSize = TileGeometry::DefaultTileSize,
+                    std::size_t pixelBudget = DefaultPixelBudget);
     ~SparseTileStore();
     SparseTileStore(const SparseTileStore&) = delete;
     SparseTileStore& operator=(const SparseTileStore&) = delete;
@@ -71,10 +77,12 @@ public:
     void endTileEdit(TilePoint tile, bool anyChanged) noexcept;
     // Resizing is deliberately restricted until a real crop/resize operation exists.
     bool resizeEmpty(std::int64_t width, std::int64_t height);
-    // Grow the storage rectangle right/bottom without moving a pixel. Used by
-    // image import so a full-resolution image can be kept in a layer that is
-    // larger than the document canvas. Never shrinks and never resamples.
+    bool resizeEmpty(TileRect bounds);
+    // Grow the storage rectangle in any direction without moving a pixel.
+    // Used by image import and transforms so artwork can live left of, above,
+    // right of or below the document canvas. Never shrinks and never resamples.
     bool expandStorage(std::int64_t width, std::int64_t height);
+    bool expandStorage(TileRect bounds);
 private:
     WriteResult setPixelImpl(TilePoint point, std::uint32_t value);
     bool m_recordedStroke = false;

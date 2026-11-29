@@ -924,8 +924,11 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     // whole image; the document canvas and the view show the usual canvas
     // rectangle, and no resampling happens. This is the same layer/storage
     // model used by the file format, so the pixels survive save/reopen.
-    QSize storageSize = documentSize.expandedTo(document->layers()->storageSize());
-    storageSize = storageSize.expandedTo(source.size());
+    TileRect storage = document->layers()->storageBounds();
+    storage.left = std::min(storage.left, std::int64_t{0});
+    storage.top = std::min(storage.top, std::int64_t{0});
+    storage.right = std::max(storage.right, static_cast<std::int64_t>(documentSize.width()));
+    storage.bottom = std::max(storage.bottom, static_cast<std::int64_t>(documentSize.height()));
     const int maxX = std::max(0, documentSize.width() - source.width());
     const int maxY = std::max(0, documentSize.height() - source.height());
     QPoint topLeft(maxX / 2, maxY / 2);
@@ -935,11 +938,13 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
         topLeft = QPoint(std::clamp(wantedX, 0, maxX), std::clamp(wantedY, 0, maxY));
     }
 
+    storage.right = std::max(storage.right, static_cast<std::int64_t>(topLeft.x() + source.width()));
+    storage.bottom = std::max(storage.bottom, static_cast<std::int64_t>(topLeft.y() + source.height()));
     auto* layer = new Layer(imageLayerName(pending.path));
     layer->tiles().setDocumentBudget(document->layers()->documentBudget());
     layer->materialTiles().setDocumentBudget(document->layers()->documentBudget());
-    if (!layer->tiles().resizeEmpty(storageSize.width(), storageSize.height())
-        || !layer->materialTiles().resizeEmpty(storageSize.width(), storageSize.height())) {
+    if (!layer->tiles().resizeEmpty(storage)
+        || !layer->materialTiles().resizeEmpty(storage)) {
         delete layer;
         if (error) *error = QStringLiteral("\"%1\" needs more memory than this document can provide. No artwork was changed.")
                                 .arg(QFileInfo(pending.path).fileName());
@@ -953,7 +958,7 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     }
 
     auto* model = document->layers();
-    if (!model->expandStorage(storageSize)) {
+    if (!model->expandStorage(storage)) {
         delete layer;
         if (error) *error = QStringLiteral("\"%1\" could not be placed at its original resolution in this document. No artwork was changed.")
                                 .arg(QFileInfo(pending.path).fileName());

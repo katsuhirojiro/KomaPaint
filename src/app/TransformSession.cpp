@@ -447,17 +447,20 @@ TransformSession::PixelBounds TransformSession::destinationBounds(double* rotati
 bool TransformSession::expandStorageForDestination(const PixelBounds& destination, QString* error)
 {
     if (!m_document || !m_document->layers()) return false;
-    const QSize current = m_document->layers()->storageSize();
+    const TileRect current = m_document->layers()->storageBounds();
     const std::int64_t right = destination.x + destination.width;
     const std::int64_t bottom = destination.y + destination.height;
-    if (right > INT_MAX || bottom > INT_MAX) {
+    if (right > INT_MAX || bottom > INT_MAX || destination.x < INT_MIN || destination.y < INT_MIN) {
         setError(error, QStringLiteral("The transformed content is too large for the layer storage on this platform."));
         return false;
     }
-    const int width = std::max(current.width(), static_cast<int>(right));
-    const int height = std::max(current.height(), static_cast<int>(bottom));
-    if (width == current.width() && height == current.height()) return true;
-    if (!m_document->layers()->expandStorage(QSize(width, height))) {
+    TileRect wanted = current;
+    wanted.left = std::min(wanted.left, destination.x);
+    wanted.top = std::min(wanted.top, destination.y);
+    wanted.right = std::max(wanted.right, right);
+    wanted.bottom = std::max(wanted.bottom, bottom);
+    if (wanted == current) return true;
+    if (!m_document->layers()->expandStorage(wanted)) {
         setError(error, QStringLiteral("Could not grow the layer storage for the transformed content."));
         return false;
     }
@@ -592,11 +595,6 @@ bool TransformSession::commit(QString* error)
         setError(error, QStringLiteral("The transform produced an empty destination."));
         return false;
     }
-    if (destination.x < 0 || destination.y < 0) {
-        setError(error, QStringLiteral("This transform needs space to the left of or above the canvas, which this build does not store yet. Move the content right or down, or press Escape."));
-        return false;
-    }
-
     // Restore first so the undo command captures the true original tiles.
     if (!restoreSource(error)) return false;
     if (!expandStorageForDestination(destination, error)) {

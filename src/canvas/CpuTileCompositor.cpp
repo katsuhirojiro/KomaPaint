@@ -73,7 +73,7 @@ bool CpuTileCompositor::composeInto(const TileGeometry& geometry, TilePoint tile
         if (!layer.store || !layer.store->isValid() || !std::isfinite(layer.opacity) || layer.opacity < 0 || layer.opacity > 1 || !validBlendMode(layer.blendMode))
             return false;
         const auto& other = layer.store->geometry();
-        if (other.width() != geometry.width() || other.height() != geometry.height() || other.tileSize() != geometry.tileSize())
+        if (other.bounds() != geometry.bounds() || other.tileSize() != geometry.tileSize())
             return false;
         if (!layerTileOverrides.empty() && !layerTileOverrides[i].empty()
             && layerTileOverrides[i].size() != tilePixels)

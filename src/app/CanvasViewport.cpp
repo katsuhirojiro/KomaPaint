@@ -1922,11 +1922,13 @@ void CanvasViewport::refreshNow()
             // the checkerboard and the document background stay inside the
             // canvas. The canvas boundary is drawn last and never moves: the
             // document size is not silently enlarged.
-            const QSize storage = m_document->layers()->storageSize();
-            const bool hasOverflow = storage.width() > m_document->width()
-                                  || storage.height() > m_document->height();
+            const TileRect storage = m_document->layers()->storageBounds();
+            const QRectF documentBounds(0, 0, m_document->width(), m_document->height());
+            const bool hasOverflow = storage.left < 0 || storage.top < 0
+                                  || storage.right > m_document->width()
+                                  || storage.bottom > m_document->height();
             if (hasOverflow && !list.empty()) {
-                const QRectF storageRect(0, 0, storage.width(), storage.height());
+                const QRectF storageRect(storage.left, storage.top, storage.width(), storage.height());
                 QRectF storageDirty = dirty;
                 const auto& compositeGeometry = list.front().store->geometry();
                 painter.save();
@@ -1941,7 +1943,7 @@ void CanvasViewport::refreshNow()
                 painter.scale(scale, scale);
                 painter.setClipRect(storageRect, Qt::IntersectClip);
                 const QRegion outside = QRegion(storageRect.toAlignedRect())
-                                      - QRegion(documentRect.toAlignedRect());
+                                      - QRegion(documentBounds.toAlignedRect());
                 painter.setClipRegion(outside, Qt::IntersectClip);
 
                 const QPointF s0 = viewportToDocument(storageDirty.left(), storageDirty.top());
@@ -1953,10 +1955,10 @@ void CanvasViewport::refreshNow()
                 const double minDocY = std::min({s0.y(), s1.y(), s2.y(), s3.y()});
                 const double maxDocY = std::max({s0.y(), s1.y(), s2.y(), s3.y()});
                 TileRect requested{
-                    static_cast<std::int64_t>(std::floor(qBound<qreal>(0, minDocX, storageRect.width()))),
-                    static_cast<std::int64_t>(std::floor(qBound<qreal>(0, minDocY, storageRect.height()))),
-                    static_cast<std::int64_t>(std::ceil(qBound<qreal>(0, maxDocX, storageRect.width()))),
-                    static_cast<std::int64_t>(std::ceil(qBound<qreal>(0, maxDocY, storageRect.height())))
+                    static_cast<std::int64_t>(std::floor(qBound<qreal>(storage.left, minDocX, storage.right))),
+                    static_cast<std::int64_t>(std::floor(qBound<qreal>(storage.top, minDocY, storage.bottom))),
+                    static_cast<std::int64_t>(std::ceil(qBound<qreal>(storage.left, maxDocX, storage.right))),
+                    static_cast<std::int64_t>(std::ceil(qBound<qreal>(storage.top, maxDocY, storage.bottom)))
                 };
                 auto overflowRange = compositeGeometry.tilesForRect(requested);
                 if (overflowRange) {

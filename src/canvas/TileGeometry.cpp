@@ -1,38 +1,101 @@
 #include "TileGeometry.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace komapaint {
+namespace {
+
+// Floor division is the tile grid's only coordinate rule: -1 belongs to tile
+// -1 at local index tileSize-1, not tile 0 at local index -1.
+std::int64_t floorDiv(std::int64_t value, std::int64_t divisor) noexcept
+{
+    std::int64_t quotient = value / divisor;
+    const std::int64_t remainder = value % divisor;
+    if (remainder < 0) --quotient;
+    return quotient;
+}
+
+std::int64_t saturatingAdd(std::int64_t a, std::int64_t b) noexcept
+{
+    if (b > 0 && a > std::numeric_limits<std::int64_t>::max() - b)
+        return std::numeric_limits<std::int64_t>::max();
+    if (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b)
+        return std::numeric_limits<std::int64_t>::min();
+    return a + b;
+}
+
+std::int64_t floorMod(std::int64_t value, std::int64_t divisor) noexcept
+{
+    const std::int64_t remainder = value % divisor;
+    return remainder < 0 ? remainder + divisor : remainder;
+}
+
+} // namespace
 
 TileGeometry::TileGeometry(std::int64_t width, std::int64_t height, int tileSize)
-    : m_width(width), m_height(height), m_tileSize(tileSize),
-      m_valid(width > 0 && height > 0 && tileSize > 0) {}
+    : TileGeometry(0, 0, width, height, tileSize) {}
+
+TileGeometry::TileGeometry(std::int64_t left, std::int64_t top, std::int64_t width,
+                           std::int64_t height, int tileSize)
+    : m_tileSize(tileSize), m_valid(false)
+{
+    if (width <= 0 || height <= 0 || tileSize <= 0) {
+        m_left = left; m_top = top; m_width = width; m_height = height;
+        return;
+    }
+    // A storage rectangle may start at any document coordinate, but a tile
+    // buffer always represents a full tile anchored at a multiple of the tile
+    // size. Snap the origin down so local index zero really is the tile's
+    // top-left pixel; otherwise every left/top-clipped tile would need a
+    // per-consumer offset. The requested pixels and right/bottom edges are
+    // preserved exactly; the extra margin on the left/top is empty storage.
+    m_left = floorDiv(left, tileSize) * tileSize;
+    m_top = floorDiv(top, tileSize) * tileSize;
+    const std::int64_t padX = left - m_left;
+    const std::int64_t padY = top - m_top;
+    if (width > std::numeric_limits<std::int64_t>::max() - padX
+        || height > std::numeric_limits<std::int64_t>::max() - padY) {
+        m_width = width; m_height = height;
+        return;
+    }
+    m_width = width + padX;
+    m_height = height + padY;
+    m_valid = true;
+}
+
+bool TileGeometry::contains(TileRect rect) const noexcept
+{
+    return m_valid && !rect.empty() && rect.left >= m_left && rect.top >= m_top
+        && rect.right <= right() && rect.bottom <= bottom();
+}
 
 std::optional<TileAddress> TileGeometry::address(TilePoint pixel) const
 {
-    if (!m_valid || pixel.x < 0 || pixel.y < 0 || pixel.x >= m_width || pixel.y >= m_height)
+    if (!m_valid || pixel.x < m_left || pixel.y < m_top || pixel.x >= right() || pixel.y >= bottom())
         return std::nullopt;
-    return TileAddress{{pixel.x / m_tileSize, pixel.y / m_tileSize},
-                       {pixel.x % m_tileSize, pixel.y % m_tileSize}};
+    return TileAddress{{floorDiv(pixel.x, m_tileSize), floorDiv(pixel.y, m_tileSize)},
+                       {floorMod(pixel.x, m_tileSize), floorMod(pixel.y, m_tileSize)}};
 }
 
 std::optional<TileRect> TileGeometry::clip(TileRect rect) const
 {
-    if (!m_valid || rect.left >= rect.right || rect.top >= rect.bottom) return std::nullopt;
-    TileRect clipped{std::max<std::int64_t>(0, rect.left), std::max<std::int64_t>(0, rect.top),
-                     std::min(m_width, rect.right), std::min(m_height, rect.bottom)};
-    if (clipped.left >= clipped.right || clipped.top >= clipped.bottom) return std::nullopt;
+    if (!m_valid || rect.empty()) return std::nullopt;
+    TileRect clipped{std::max(m_left, rect.left), std::max(m_top, rect.top),
+                     std::min(right(), rect.right), std::min(bottom(), rect.bottom)};
+    if (clipped.empty()) return std::nullopt;
     return clipped;
 }
 
-std::optional<TileRect> TileGeometry::rasterBounds(double left, double top, double right, double bottom) const
+std::optional<TileRect> TileGeometry::rasterBounds(double left, double top, double rightEdge,
+                                                   double bottomEdge) const
 {
-    if (!m_valid || !(left < right) || !(top < bottom)) return std::nullopt;
-    const TileRect bounds{clampPixelEdge(std::floor(left), 0, m_width),
-                          clampPixelEdge(std::floor(top), 0, m_height),
-                          clampPixelEdge(std::ceil(right), 0, m_width),
-                          clampPixelEdge(std::ceil(bottom), 0, m_height)};
-    if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return std::nullopt;
+    if (!m_valid || !(left < rightEdge) || !(top < bottomEdge)) return std::nullopt;
+    const TileRect bounds{clampPixelEdge(std::floor(left), m_left, right()),
+                          clampPixelEdge(std::floor(top), m_top, bottom()),
+                          clampPixelEdge(std::ceil(rightEdge), m_left, right()),
+                          clampPixelEdge(std::ceil(bottomEdge), m_top, bottom())};
+    if (bounds.empty()) return std::nullopt;
     return bounds;
 }
 
@@ -40,20 +103,17 @@ std::optional<TileRange> TileGeometry::tilesForRect(TileRect rect) const
 {
     auto c = clip(rect);
     if (!c) return std::nullopt;
-    return TileRange{{c->left / m_tileSize, c->top / m_tileSize},
-                     {(c->right - 1) / m_tileSize, (c->bottom - 1) / m_tileSize}};
+    return TileRange{{floorDiv(c->left, m_tileSize), floorDiv(c->top, m_tileSize)},
+                     {floorDiv(c->right - 1, m_tileSize), floorDiv(c->bottom - 1, m_tileSize)}};
 }
 
 std::optional<TileRect> TileGeometry::tileBounds(TilePoint tile) const
 {
-    if (!m_valid || tile.x < 0 || tile.y < 0 ||
-        tile.x > (m_width - 1) / m_tileSize || tile.y > (m_height - 1) / m_tileSize)
-        return std::nullopt;
-    const auto x = tile.x * m_tileSize;
-    const auto y = tile.y * m_tileSize;
-    // Addition is bounded by the remaining document extent, including at INT64_MAX.
-    return TileRect{x, y, x + std::min<std::int64_t>(m_tileSize, m_width - x),
-                    y + std::min<std::int64_t>(m_tileSize, m_height - y)};
+    if (!m_valid) return std::nullopt;
+    const std::int64_t x = tile.x * static_cast<std::int64_t>(m_tileSize);
+    const std::int64_t y = tile.y * static_cast<std::int64_t>(m_tileSize);
+    const TileRect tileRect{x, y, saturatingAdd(x, m_tileSize), saturatingAdd(y, m_tileSize)};
+    return clip(tileRect);
 }
 
 std::optional<TileRect> TileGeometry::localIntersection(TilePoint tile, TileRect rect) const
@@ -66,7 +126,9 @@ std::optional<TileRect> TileGeometry::localIntersection(TilePoint tile, TileRect
     const auto right = std::min(b->right, c->right);
     const auto bottom = std::min(b->bottom, c->bottom);
     if (left >= right || top >= bottom) return std::nullopt;
-    return TileRect{left - b->left, top - b->top, right - b->left, bottom - b->top};
+    const std::int64_t tileOriginX = tile.x * static_cast<std::int64_t>(m_tileSize);
+    const std::int64_t tileOriginY = tile.y * static_cast<std::int64_t>(m_tileSize);
+    return TileRect{left - tileOriginX, top - tileOriginY, right - tileOriginX, bottom - tileOriginY};
 }
 
 } // namespace komapaint

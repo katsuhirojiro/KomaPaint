@@ -34,7 +34,11 @@ public:
     // Grow every layer's storage rectangle to include an imported image that
     // is larger than the document. Pixels are not moved or resampled.
     bool expandStorage(const QSize& size);
+    // Union the storage rectangle with this document-space rectangle. The
+    // origin may be negative; no pixel is moved or resampled.
+    bool expandStorage(TileRect bounds);
     QSize storageSize() const;
+    TileRect storageBounds() const;
     std::shared_ptr<DocumentMemoryBudget> documentBudget() const noexcept { return m_documentBudget; }
     Q_INVOKABLE Layer* layerAt(int row) const;
     Q_INVOKABLE int    activeLayerIndex() const { return m_active; }
@@ -67,7 +71,7 @@ private:
 
     std::shared_ptr<DocumentMemoryBudget> m_documentBudget = std::make_shared<DocumentMemoryBudget>();
     QSize m_canvasSize{1600, 1200};
-    QSize m_storageSize{1600, 1200};
+    TileRect m_storageBounds{0, 0, 1600, 1200};
     QList<Layer*> m_layers;
     int           m_active = -1;
     QList<int>    m_selectedRows;

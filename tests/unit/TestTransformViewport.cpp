@@ -16,6 +16,7 @@ private slots:
     void dragInsideMovesAndCommitsOnce();
     void escapeCancelsAndRestores();
     void offCanvasContentIsPaintedOutsideTheDocument();
+    void dragIntoNegativeStorageCommitsAndPaints();
 };
 
 namespace {
@@ -132,6 +133,41 @@ void TestTransformViewport::offCanvasContentIsPaintedOutsideTheDocument()
     const QColor pixel = view.frameSnapshot().pixelColor(qRound(outside.x()), qRound(outside.y()));
     QCOMPARE(pixel, QColor(Qt::red));
     QCOMPARE(doc.width(), 64);
+}
+
+void TestTransformViewport::dragIntoNegativeStorageCommitsAndPaints()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(64, 64));
+    auto* layer = doc.layers()->layerAt(0);
+    for (int y = 10; y < 50; ++y)
+        for (int x = 10; x < 50; ++x)
+            layer->tiles().setPixel({x, y}, 0xffff0000U);
+    CanvasViewport view;
+    view.setWidth(400);
+    view.setHeight(400);
+    view.setDocument(&doc);
+    view.setHistory(nullptr);
+    view.fit();
+    view.setZoom(200);
+    view.setActiveTool(QStringLiteral("transform"));
+    QVERIFY(view.transformActive());
+    std::uint64_t ts = 1;
+    // Start away from the pivot at the box centre, which is a separate handle.
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(40, 25), input::PointerPhase::Down, ts));
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(-30, -45), input::PointerPhase::Move, ts));
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(-30, -45), input::PointerPhase::Up, ts));
+    QVERIFY(view.transformPreviewing());
+    QVERIFY(view.commitTransform());
+    QVERIFY(layer->tiles().geometry().left() < 0);
+    QVERIFY(layer->tiles().geometry().top() < 0);
+    QCOMPARE(layer->tiles().pixel({-30, -45}).value_or(0U), 0xffff0000U);
+    view.refreshNow();
+    const QPointF outside = view.documentToViewport(-30, -45);
+    const QColor pixel = view.frameSnapshot().pixelColor(qRound(outside.x()), qRound(outside.y()));
+    QCOMPARE(pixel, QColor(Qt::red));
+    QCOMPARE(doc.width(), 64);
+    QCOMPARE(doc.height(), 64);
 }
 
 QTEST_MAIN(TestTransformViewport)

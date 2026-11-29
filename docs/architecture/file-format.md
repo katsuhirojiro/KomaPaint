@@ -40,6 +40,7 @@ Design goals, in order:
 | 5 | read/write | Adds persistent drying and settling state to material-pixel records (eight per-cell values). Written when material-painted content exists. |
 | 6 | read/write | Adds the document substrate profile at the end of the illustration payload. Written when custom surface settings or material content exists. |
 | 7 | read/write | Adds per-layer storage width/height before the tile-rectangle count. Written when any layer storage is larger than the document canvas, so a full-resolution import is not resampled or clipped. |
+| 8 | read/write | Adds the signed per-layer storage origin after width/height. Tile-rectangle and material-pixel coordinates are signed, so artwork may extend left and above the canvas as well as right and below. Written whenever any layer origin is non-zero. |
 
 **Extension rule.** Only `.koma` is ever used. The extension is purely a
 convention for the operating system and the file dialogs — serialization
@@ -118,12 +119,21 @@ tile-rectangle count: the layer's storage width and height. They are at least
 the document dimensions. Tile-rectangle bounds and material-pixel coordinates
 are validated against this layer extent, not only against the canvas.
 
-All layers in a document written by KomaPaint share one storage extent. The
-loader normalises a file with mixed extents to the largest one, because the
+Version 8 keeps those fields and adds two `quint64` fields holding the signed
+storage origin (`qint64` in memory). Tile rectangles and material pixels are
+stored as signed document coordinates, still validated against the layer's
+`[origin, origin + extent)` rectangle. A version 7 file loads with origin zero.
+KomaPaint writes origins rounded down to a multiple of the 256-pixel tile size,
+so a tile buffer's first pixel is the real tile corner; files with an unaligned
+origin still load because the loader rounds it down the same way.
+
+All layers in a document written by KomaPaint share one storage rectangle. The
+loader normalises a file with mixed rectangles to their union, because the
 compositor uses a single tile grid. The canvas dimensions in the document
-header remain the artist-visible canvas; storage may extend past it. On import,
-KomaPaint grows every layer's storage to hold an image at original resolution
-rather than resampling it.
+header remain the artist-visible canvas; storage may extend in any direction
+and is never used to silently grow the canvas. On import, KomaPaint grows every
+layer's storage to hold an image at original resolution rather than resampling
+it.
 
 ### Version 4 material data
 

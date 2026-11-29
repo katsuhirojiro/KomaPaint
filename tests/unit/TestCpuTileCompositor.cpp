@@ -113,5 +113,17 @@ int main() {
     CHECK(resized.setPixel({0, 0}, 0xffffffffU) == W::Changed);
     CHECK(!resized.acknowledgeDirty({0, 0}, oldVersion));
     CHECK(!resized.dirtyRegions().empty());
+    // Signed tile coordinates composite without shifting or renumbering.
+    SparseTileStore negative(-4, -4, 8, 8, 4);
+    CHECK(negative.setPixel({-4, -4}, 0xffff0000U) == W::Changed);
+    CHECK(negative.setPixel({0, 0}, 0xff00ff00U) == W::Changed);
+    const TileGeometry negativeGeometry(-4, -4, 8, 8, 4);
+    auto negativeTile = CpuTileCompositor::compose(negativeGeometry, {-1, -1}, {{&negative, true, 1}}, 0);
+    CHECK(negativeTile && negativeTile->width == 4 && negativeTile->height == 4);
+    CHECK(negativeTile->pixels[0] == 0xffff0000U);
+    auto zeroTile = CpuTileCompositor::compose(negativeGeometry, {0, 0}, {{&negative, true, 1}}, 0);
+    CHECK(zeroTile && zeroTile->pixels[0] == 0xff00ff00U);
+    SparseTileStore shifted(0, 0, 8, 8, 4);
+    CHECK(!CpuTileCompositor::compose(negativeGeometry, {-1, -1}, {{&shifted, true, 1}}, 0));
     std::cout << "CPU compositing tests passed\n";
 }

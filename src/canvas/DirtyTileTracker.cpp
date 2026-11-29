@@ -72,8 +72,11 @@ bool DirtyTileTracker::resetGeometry(TileGeometry geometry) noexcept
 bool DirtyTileTracker::expandGeometry(TileGeometry geometry) noexcept
 {
     if (!geometry.isValid() || geometry.tileSize() != m_geometry.tileSize()
-        || geometry.width() < m_geometry.width() || geometry.height() < m_geometry.height()
+        || geometry.left() > m_geometry.left() || geometry.top() > m_geometry.top()
+        || geometry.right() < m_geometry.right() || geometry.bottom() < m_geometry.bottom()
         || m_version == std::numeric_limits<std::uint64_t>::max()) return false;
+    // Tile indices are anchored at document zero, so growing in any direction
+    // leaves pending tile keys and tile-local rectangles valid.
     m_geometry = geometry;
     ++m_version;
     return true;

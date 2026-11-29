@@ -257,8 +257,10 @@ them.
    handles, move/scale/rotate, commit, undo, Escape/Enter, mouse/pen/touch.
 3. **Pivot, flips, numeric** — pivot drag, H/V flip, numeric position/size/
    rotation, reset, proportional modifier, cursor feedback.
-4. **Off-canvas** — storage origin decision, overflow rendering, boundary,
-   imported oversized images, save/reopen, fully-off-canvas moves.
+4. **Off-canvas** — signed storage origin, overflow rendering in all four
+   directions, imported oversized images, file format v8, save/reopen,
+   fully-off-canvas moves (complete: signed storage, compositor, viewport,
+   persistence and undo are covered by tests; navigation polish follows).
 5. **Selection and multi-layer** — feathered selection commits as one undo step,
    selected-layer relative transforms.
 6. **Advanced** — skew, perspective, corner distortion, mesh warp; only after

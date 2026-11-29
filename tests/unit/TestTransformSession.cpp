@@ -19,7 +19,7 @@ private slots:
     void identityCommitDoesNotAddHistory();
     void scalePreservesAlpha();
     void selectionMovesOnlySelectedPixels();
-    void negativeDestinationIsRejectedAndRecoverable();
+    void negativeDestinationExpandsStorageLeftAndUp();
     void offCanvasRightCommitExpandsStorage();
     void rotationCommitKeepsSourcePivot();
 };
@@ -184,24 +184,59 @@ void TestTransformSession::selectionMovesOnlySelectedPixels()
     QVERIFY(b.width >= 9 && b.width <= 11);
 }
 
-void TestTransformSession::negativeDestinationIsRejectedAndRecoverable()
+void TestTransformSession::negativeDestinationExpandsStorageLeftAndUp()
 {
     CanvasDocument doc;
     Layer* layer = nullptr;
     setup(doc, layer);
+    UndoStack history;
     layer->tiles().setPixel({20, 20}, 0xffff0000U);
+    layer->tiles().setPixel({21, 21}, 0xff00ff00U);
     TransformSession session;
     QString error;
-    QVERIFY(session.begin(&doc, nullptr));
-    QVERIFY(session.preparePreview());
+    QVERIFY(session.begin(&doc, &history, &error));
+    QVERIFY(session.preparePreview(&error));
     transform::TransformState next = session.state();
-    next.setTranslation(-100, 0);
+    // Crosses well over one tile boundary in both negative directions.
+    next.setTranslation(-300, -270);
     session.setState(next);
-    QVERIFY(!session.commit(&error));
-    QVERIFY(error.contains(QStringLiteral("left")));
-    QVERIFY(session.isActive());
-    session.cancel();
+    QVERIFY2(session.commit(&error), qPrintable(error));
+    // The storage origin snaps down to the tile grid; the artwork coordinate
+    // itself stays exactly where the transform put it.
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().left()), qint64{-512});
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().top()), qint64{-256});
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().width()), qint64{576});
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().height()), qint64{320});
+    QCOMPARE(layer->tiles().pixel({-280, -250}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({-279, -249}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(layer->tiles().pixel({20, 20}).value_or(1U), 0U);
+    QCOMPARE(doc.width(), 64);
+    QCOMPARE(doc.height(), 64);
+    QCOMPARE(static_cast<qint64>(doc.layers()->storageBounds().left), qint64{-512});
+    QCOMPARE(static_cast<qint64>(doc.layers()->storageBounds().top), qint64{-256});
+
+    history.undo();
     QCOMPARE(layer->tiles().pixel({20, 20}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({21, 21}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(layer->tiles().pixel({-280, -250}).value_or(1U), 0U);
+    history.redo();
+    QCOMPARE(layer->tiles().pixel({-280, -250}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({20, 20}).value_or(1U), 0U);
+
+    // Artwork that lives completely outside the document can be picked up and
+    // moved back without any loss of its pixel coordinates or resolution.
+    TransformSession back;
+    QVERIFY2(back.begin(&doc, &history, &error), qPrintable(error));
+    QCOMPARE(back.x(), -280);
+    QCOMPARE(back.y(), -250);
+    back.setBoxPosition(20, 20, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(back.commit(&error), qPrintable(error));
+    QCOMPARE(layer->tiles().pixel({20, 20}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({21, 21}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(layer->tiles().pixel({-280, -250}).value_or(1U), 0U);
+    QCOMPARE(doc.width(), 64);
+    QCOMPARE(doc.height(), 64);
 }
 
 void TestTransformSession::offCanvasRightCommitExpandsStorage()

@@ -35,7 +35,11 @@ std::size_t SparseTileStore::Hash::operator()(const TilePoint& p) const noexcept
     return a ^ (b + std::size_t{0x9e3779b9U} + (a << 6) + (a >> 2));
 }
 SparseTileStore::SparseTileStore(std::int64_t w, std::int64_t h, int size, std::size_t budget)
-    : m_geometry(w, h, size), m_dirty(m_geometry), m_tileSizeValid(size > 0 && size <= 4096),
+    : SparseTileStore(0, 0, w, h, size, budget) {}
+
+SparseTileStore::SparseTileStore(std::int64_t left, std::int64_t top, std::int64_t w,
+                                 std::int64_t h, int size, std::size_t budget)
+    : m_geometry(left, top, w, h, size), m_dirty(m_geometry), m_tileSizeValid(size > 0 && size <= 4096),
       m_tileBytes(m_tileSizeValid ? static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * sizeof(std::uint32_t) : 0),
       m_pixelBudget(budget) {}
 SparseTileStore::~SparseTileStore()
@@ -369,7 +373,13 @@ void SparseTileStore::endBatch() noexcept
 }
 bool SparseTileStore::resizeEmpty(std::int64_t width, std::int64_t height)
 {
-    TileGeometry replacement(width, height, m_geometry.tileSize());
+    return resizeEmpty(TileRect{0, 0, width, height});
+}
+
+bool SparseTileStore::resizeEmpty(TileRect bounds)
+{
+    TileGeometry replacement(bounds.left, bounds.top, bounds.width(), bounds.height(),
+                             m_geometry.tileSize());
     if (!m_tiles.empty() || !m_dirty.regions().empty() || m_recordedStroke || !replacement.isValid() || !m_tileSizeValid) return false;
     if (!m_dirty.resetGeometry(replacement)) return false;
     m_geometry = replacement;
@@ -378,9 +388,18 @@ bool SparseTileStore::resizeEmpty(std::int64_t width, std::int64_t height)
 
 bool SparseTileStore::expandStorage(std::int64_t width, std::int64_t height)
 {
+    return expandStorage(TileRect{m_geometry.left(), m_geometry.top(), width, height});
+}
+
+bool SparseTileStore::expandStorage(TileRect bounds)
+{
     if (!m_tileSizeValid || m_recordedStroke || m_batchDepth || !isValid()) return false;
-    TileGeometry replacement(width, height, m_geometry.tileSize());
-    if (!replacement.isValid() || width < m_geometry.width() || height < m_geometry.height()) return false;
+    if (bounds.left > m_geometry.left() || bounds.top > m_geometry.top()
+        || bounds.right < m_geometry.right() || bounds.bottom < m_geometry.bottom())
+        return false;
+    TileGeometry replacement(bounds.left, bounds.top, bounds.width(), bounds.height(),
+                             m_geometry.tileSize());
+    if (!replacement.isValid()) return false;
     if (!m_dirty.expandGeometry(replacement)) return false;
     m_geometry = replacement;
     return true;

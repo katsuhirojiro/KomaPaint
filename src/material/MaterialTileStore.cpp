@@ -71,7 +71,12 @@ std::size_t MaterialTileStore::Hash::operator()(TilePoint point) const noexcept
 
 MaterialTileStore::MaterialTileStore(std::int64_t width, std::int64_t height, int tileSize,
                                      std::shared_ptr<DocumentMemoryBudget> budget)
-    : m_geometry(width, height, tileSize), m_dirty(m_geometry), m_budget(std::move(budget))
+    : MaterialTileStore(0, 0, width, height, tileSize, std::move(budget)) {}
+
+MaterialTileStore::MaterialTileStore(std::int64_t left, std::int64_t top, std::int64_t width,
+                                     std::int64_t height, int tileSize,
+                                     std::shared_ptr<DocumentMemoryBudget> budget)
+    : m_geometry(left, top, width, height, tileSize), m_dirty(m_geometry), m_budget(std::move(budget))
 {
     // ID zero is an explicit empty sentinel. Real compositions are immutable
     // while referenced; unreferenced and unpinned entries can be reclaimed.
@@ -107,7 +112,13 @@ bool MaterialTileStore::setDocumentBudget(std::shared_ptr<DocumentMemoryBudget> 
 
 bool MaterialTileStore::resizeEmpty(std::int64_t width, std::int64_t height) noexcept
 {
-    TileGeometry replacement(width, height, m_geometry.tileSize());
+    return resizeEmpty(TileRect{0, 0, width, height});
+}
+
+bool MaterialTileStore::resizeEmpty(TileRect bounds) noexcept
+{
+    TileGeometry replacement(bounds.left, bounds.top, bounds.width(), bounds.height(),
+                             m_geometry.tileSize());
     if (!m_tiles.empty() || m_compositions.size() > 1 || !m_dirty.regions().empty()
         || m_beforeChange || m_batchDepth || !replacement.isValid()) return false;
     if (!m_dirty.resetGeometry(replacement)) return false;
@@ -117,9 +128,18 @@ bool MaterialTileStore::resizeEmpty(std::int64_t width, std::int64_t height) noe
 
 bool MaterialTileStore::expandStorage(std::int64_t width, std::int64_t height) noexcept
 {
+    return expandStorage(TileRect{m_geometry.left(), m_geometry.top(), width, height});
+}
+
+bool MaterialTileStore::expandStorage(TileRect bounds) noexcept
+{
     if (m_beforeChange || m_batchDepth || !m_geometry.isValid()) return false;
-    TileGeometry replacement(width, height, m_geometry.tileSize());
-    if (!replacement.isValid() || width < m_geometry.width() || height < m_geometry.height()) return false;
+    if (bounds.left > m_geometry.left() || bounds.top > m_geometry.top()
+        || bounds.right < m_geometry.right() || bounds.bottom < m_geometry.bottom())
+        return false;
+    TileGeometry replacement(bounds.left, bounds.top, bounds.width(), bounds.height(),
+                             m_geometry.tileSize());
+    if (!replacement.isValid()) return false;
     if (!m_dirty.expandGeometry(replacement)) return false;
     m_geometry = replacement;
     return true;

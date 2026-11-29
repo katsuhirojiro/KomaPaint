@@ -94,6 +94,7 @@ class TestDocumentFile : public QObject
     Q_OBJECT
 private slots:
     void roundTripsPixelsAndMetadata();
+    void negativeStorageOriginRoundTrips();
     void emptyDocumentRoundTrip();
     void tileBoundariesAndPartialTiles();
     void corruptedFilesAreRejected();
@@ -109,6 +110,42 @@ private slots:
     void transparentBackgroundPreservesHiddenColor();
     void openRejectsSparseTileAmplification();
 };
+
+void TestDocumentFile::negativeStorageOriginRoundTrips()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("negative-origin.koma"));
+    {
+        CanvasDocument doc;
+        doc.setSize(QSize(64, 64));
+        doc.setTransparentBackground(true);
+        auto* layer = doc.layers()->layerAt(0);
+        QVERIFY2(doc.layers()->expandStorage(TileRect{-300, -200, 64, 64}), "expand storage");
+        QCOMPARE(static_cast<qint64>(layer->tiles().geometry().left()), qint64{-512});
+        QCOMPARE(static_cast<qint64>(layer->tiles().geometry().top()), qint64{-256});
+        QCOMPARE(layer->tiles().setPixel({-300, -200}, 0xff112233U), SparseTileStore::WriteResult::Changed);
+        QCOMPARE(layer->tiles().setPixel({-1, -1}, 0x80402010U), SparseTileStore::WriteResult::Changed);
+        QCOMPARE(layer->tiles().setPixel({0, 0}, 0xff445566U), SparseTileStore::WriteResult::Changed);
+        QString error;
+        QVERIFY2(DocumentFile::save(doc, path, &error), qPrintable(error));
+    }
+    QString error;
+    std::unique_ptr<CanvasDocument> loaded(DocumentFile::open(path, &error));
+    QVERIFY2(loaded != nullptr, qPrintable(error));
+    QCOMPARE(loaded->width(), 64);
+    QCOMPARE(loaded->height(), 64);
+    const auto* layer = loaded->layers()->layerAt(0);
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().left()), qint64{-512});
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().top()), qint64{-256});
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().right()), qint64{64});
+    QCOMPARE(static_cast<qint64>(layer->tiles().geometry().bottom()), qint64{64});
+    QCOMPARE(layer->tiles().pixel({-300, -200}).value_or(0U), 0xff112233U);
+    QCOMPARE(layer->tiles().pixel({-1, -1}).value_or(0U), 0x80402010U);
+    QCOMPARE(layer->tiles().pixel({0, 0}).value_or(0U), 0xff445566U);
+    QCOMPARE(static_cast<qint64>(loaded->layers()->storageBounds().left), qint64{-512});
+    QCOMPARE(static_cast<qint64>(loaded->layers()->storageBounds().top), qint64{-256});
+}
 
 void TestDocumentFile::roundTripsPixelsAndMetadata()
 {
