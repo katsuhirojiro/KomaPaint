@@ -53,7 +53,7 @@ void TestTransformSession::movePreviewCommitUndoRedo()
     setup(doc, layer);
     UndoStack history;
     QCOMPARE(layer->tiles().setPixel({10, 10}, 0xffff0000U), SparseTileStore::WriteResult::Changed);
-    QCOMPARE(layer->tiles().setPixel({11, 10}, 0x800000ffU), SparseTileStore::WriteResult::Changed);
+    QCOMPARE(layer->tiles().setPixel({11, 10}, 0x80000080U), SparseTileStore::WriteResult::Changed);
     doc.setModified(false);
 
     TransformSession session;
@@ -73,14 +73,14 @@ void TestTransformSession::movePreviewCommitUndoRedo()
     QVERIFY2(session.commit(&error), qPrintable(error));
 
     QCOMPARE(layer->tiles().pixel({30, 15}).value_or(0U), 0xffff0000U);
-    QCOMPARE(layer->tiles().pixel({31, 15}).value_or(0U), 0x800000ffU);
+    QCOMPARE(layer->tiles().pixel({31, 15}).value_or(0U), 0x80000080U);
     QVERIFY(layer->tiles().pixel({10, 10}).value_or(1U) == 0U);
     QVERIFY(history.canUndo());
     QCOMPARE(history.undoText(), QStringLiteral("Transform"));
 
     history.undo();
     QCOMPARE(layer->tiles().pixel({10, 10}).value_or(0U), 0xffff0000U);
-    QCOMPARE(layer->tiles().pixel({11, 10}).value_or(0U), 0x800000ffU);
+    QCOMPARE(layer->tiles().pixel({11, 10}).value_or(0U), 0x80000080U);
     QVERIFY(layer->tiles().pixel({30, 15}).value_or(1U) == 0U);
     history.redo();
     QCOMPARE(layer->tiles().pixel({30, 15}).value_or(0U), 0xffff0000U);
@@ -135,7 +135,7 @@ void TestTransformSession::scalePreservesAlpha()
     setup(doc, layer);
     for (int y = 10; y < 14; ++y)
         for (int x = 10; x < 14; ++x)
-            layer->tiles().setPixel({x, y}, 0x80ff0000U);
+            layer->tiles().setPixel({x, y}, 0x80800000U);
     const auto before = layer->tiles().pixel({10, 10}).value_or(0U);
     TransformSession session;
     QVERIFY(session.begin(&doc, nullptr));
@@ -244,7 +244,7 @@ void TestTransformSession::rotationCommitKeepsSourcePivot()
     // A 90 degree rotation around the source centre leaves the centre occupied.
     QVERIFY(layer->tiles().pixel({static_cast<std::int64_t>(std::lround(pivot.x)),
                                   static_cast<std::int64_t>(std::lround(pivot.y))}).value_or(0U) != 0U);
-    QCOMPARE(layer->tiles().pixel({30, 30}).value_or(0U), 0U);
+    QCOMPARE(layer->tiles().pixel({25, 25}).value_or(0U), 0U);
 }
 
 QTEST_MAIN(TestTransformSession)

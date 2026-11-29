@@ -2694,7 +2694,7 @@ void CanvasViewport::beginTransformSession(bool reportErrors)
     if (!m_transform || !m_document || m_activeTool != QStringLiteral("transform")) return;
     if (m_transform->isActive()) return;
     QString error;
-    if (!m_transform->begin(m_document, m_history.data(), &error)) {
+    if (!m_transform->begin(m_document, m_history.data(), reportErrors ? &error : nullptr)) {
         if (reportErrors) emit transformError(error);
     }
     update();

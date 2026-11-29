@@ -1573,7 +1573,7 @@ Rectangle {
                                 small: true
                                 label: qsTr("Apply")
                                 variant: "primary"
-                                enabled: transformFields.tf.transformCanCommit
+                                enabled: transformFields.ready && transformFields.tf.transformCanCommit
                                 onClicked: transformFields.tf.commitTransform()
                             }
                         }

@@ -711,7 +711,8 @@ void TransformSession::reset(QString* error)
 void TransformSession::setError(QString* out, const QString& message)
 {
     m_lastError = message;
-    if (out) *out = message;
+    if (!out) return;
+    *out = message;
     emit errorOccurred(message);
 }
 

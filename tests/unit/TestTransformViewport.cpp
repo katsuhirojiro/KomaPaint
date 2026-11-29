@@ -60,7 +60,7 @@ void TestTransformViewport::dragInsideMovesAndCommitsOnce()
 
     std::uint64_t ts = 1;
     const QPointF start = view.documentToViewport(70, 50);
-    const QPointF finish = view.documentToViewport(90, 55);
+    const QPointF finish = view.documentToViewport(90, 100);
     view.injectRawPointerEvent(mouseEvent(start, input::PointerPhase::Down, ts));
     view.injectRawPointerEvent(mouseEvent(finish, input::PointerPhase::Move, ts));
     view.injectRawPointerEvent(mouseEvent(finish, input::PointerPhase::Up, ts));
@@ -70,11 +70,11 @@ void TestTransformViewport::dragInsideMovesAndCommitsOnce()
     QVERIFY(view.commitTransform());
     QVERIFY(history.canUndo());
     QCOMPARE(history.undoText(), QStringLiteral("Transform"));
-    QCOMPARE(layer->tiles().pixel({60, 45}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({60, 90}).value_or(0U), 0xffff0000U);
     QCOMPARE(layer->tiles().pixel({40, 40}).value_or(0U), 0U);
     history.undo();
     QCOMPARE(layer->tiles().pixel({40, 40}).value_or(0U), 0xffff0000U);
-    QCOMPARE(layer->tiles().pixel({60, 45}).value_or(0U), 0U);
+    QCOMPARE(layer->tiles().pixel({60, 90}).value_or(0U), 0U);
 }
 
 void TestTransformViewport::escapeCancelsAndRestores()
@@ -118,6 +118,7 @@ void TestTransformViewport::offCanvasContentIsPaintedOutsideTheDocument()
     view.setHeight(400);
     view.setDocument(&doc);
     view.fit();
+    view.setZoom(300);
     view.setActiveTool(QStringLiteral("transform"));
     QVERIFY(view.transformActive());
     std::uint64_t ts = 1;
