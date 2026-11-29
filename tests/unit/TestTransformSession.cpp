@@ -1,0 +1,251 @@
+#include <QtTest/QtTest>
+#include "app/TransformSession.h"
+#include "canvas/CanvasDocument.h"
+#include "history/UndoStack.h"
+#include "layers/Layer.h"
+#include "layers/LayerModel.h"
+#include "region/SelectionMask.h"
+
+#include <cmath>
+#include <vector>
+
+using namespace komapaint;
+
+class TestTransformSession : public QObject {
+    Q_OBJECT
+private slots:
+    void movePreviewCommitUndoRedo();
+    void cancelRestoresExactly();
+    void identityCommitDoesNotAddHistory();
+    void scalePreservesAlpha();
+    void selectionMovesOnlySelectedPixels();
+    void negativeDestinationIsRejectedAndRecoverable();
+    void offCanvasRightCommitExpandsStorage();
+    void rotationCommitKeepsSourcePivot();
+};
+
+namespace {
+void setup(CanvasDocument& doc, Layer*& layer, QSize size = QSize(64, 64))
+{
+    doc.setSize(size);
+    doc.layers()->setActiveLayerIndex(0);
+    layer = doc.layers()->layerAt(0);
+    QVERIFY(layer);
+    doc.setModified(false);
+}
+std::vector<std::uint32_t> snapshotLayer(Layer* layer)
+{
+    std::vector<std::uint32_t> out;
+    for (const auto tile : layer->tiles().allocatedTilePoints()) {
+        const auto b = layer->tiles().geometry().tileBounds(tile);
+        if (!b) continue;
+        const auto pixels = layer->tiles().tilePixels(tile);
+        out.insert(out.end(), pixels.begin(), pixels.end());
+    }
+    return out;
+}
+}
+
+void TestTransformSession::movePreviewCommitUndoRedo()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    UndoStack history;
+    QCOMPARE(layer->tiles().setPixel({10, 10}, 0xffff0000U), SparseTileStore::WriteResult::Changed);
+    QCOMPARE(layer->tiles().setPixel({11, 10}, 0x800000ffU), SparseTileStore::WriteResult::Changed);
+    doc.setModified(false);
+
+    TransformSession session;
+    QString error;
+    QVERIFY2(session.begin(&doc, &history, &error), qPrintable(error));
+    QVERIFY(session.hasContent());
+    QCOMPARE(session.sourceBounds(), QRectF(10, 10, 2, 1));
+
+    QVERIFY2(session.preparePreview(&error), qPrintable(error));
+    QVERIFY(!history.canUndo());
+    QCOMPARE(layer->tiles().pixel({10, 10}).value_or(1U), 0U);
+
+    transform::TransformState next = session.state();
+    next.setTranslation(20, 5);
+    session.setState(next);
+    QVERIFY(session.canCommit());
+    QVERIFY2(session.commit(&error), qPrintable(error));
+
+    QCOMPARE(layer->tiles().pixel({30, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({31, 15}).value_or(0U), 0x800000ffU);
+    QVERIFY(layer->tiles().pixel({10, 10}).value_or(1U) == 0U);
+    QVERIFY(history.canUndo());
+    QCOMPARE(history.undoText(), QStringLiteral("Transform"));
+
+    history.undo();
+    QCOMPARE(layer->tiles().pixel({10, 10}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({11, 10}).value_or(0U), 0x800000ffU);
+    QVERIFY(layer->tiles().pixel({30, 15}).value_or(1U) == 0U);
+    history.redo();
+    QCOMPARE(layer->tiles().pixel({30, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({10, 10}).value_or(1U), 0U);
+}
+
+void TestTransformSession::cancelRestoresExactly()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    layer->tiles().setPixel({5, 5}, 0xffff8000U);
+    layer->tiles().setPixel({6, 5}, 0x40102030U);
+    layer->tiles().setPixel({40, 40}, 0xff00ff00U);
+    const auto before = snapshotLayer(layer);
+    doc.setModified(false);
+    const bool wasModified = doc.isModified();
+
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setRotationDegrees(43);
+    next.setScale(1.7, 0.8);
+    session.setState(next);
+    session.cancel();
+
+    QCOMPARE(snapshotLayer(layer), before);
+    QCOMPARE(doc.isModified(), wasModified);
+    QVERIFY(!session.isActive());
+}
+
+void TestTransformSession::identityCommitDoesNotAddHistory()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    layer->tiles().setPixel({1, 1}, 0xffffffffU);
+    UndoStack history;
+    TransformSession session;
+    QVERIFY(session.begin(&doc, &history));
+    QVERIFY(session.preparePreview());
+    QVERIFY(session.commit());
+    QVERIFY(!history.canUndo());
+    QCOMPARE(layer->tiles().pixel({1, 1}).value_or(0U), 0xffffffffU);
+}
+
+void TestTransformSession::scalePreservesAlpha()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    for (int y = 10; y < 14; ++y)
+        for (int x = 10; x < 14; ++x)
+            layer->tiles().setPixel({x, y}, 0x80ff0000U);
+    const auto before = layer->tiles().pixel({10, 10}).value_or(0U);
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setScale(2.0, 2.0);
+    session.setState(next);
+    QVERIFY(session.commit());
+    const auto centre = layer->tiles().pixel({13, 13}).value_or(0U);
+    QVERIFY((centre >> 24) > 0U);
+    QVERIFY((centre >> 24) <= ((before >> 24) & 255U));
+    QVERIFY(((centre >> 16) & 255U) <= (centre >> 24));
+    // The original content was cleared once, not left behind as a duplicate.
+    QCOMPARE(layer->tiles().pixel({10, 10}).value_or(0U), 0U);
+}
+
+void TestTransformSession::selectionMovesOnlySelectedPixels()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer, QSize(48, 48));
+    for (int y = 10; y < 20; ++y)
+        for (int x = 10; x < 20; ++x)
+            layer->tiles().setPixel({x, y}, 0xffff0000U);
+    layer->tiles().setPixel({30, 30}, 0xff00ff00U);
+    doc.selection().applyRectMask(10, 10, 10, 10, std::vector<std::uint8_t>(100, 255),
+                                  region::SelectionOp::Replace);
+    doc.notifySelectionChanged();
+    QVERIFY(doc.hasSelection());
+
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(15, 0);
+    session.setState(next);
+    QVERIFY(session.commit());
+
+    QCOMPARE(layer->tiles().pixel({25, 10}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({10, 10}).value_or(0U), 0U);
+    // Outside the selection is untouched, including the green pixel.
+    QCOMPARE(layer->tiles().pixel({30, 30}).value_or(0U), 0xff00ff00U);
+    QVERIFY(doc.hasSelection());
+    const auto b = doc.selection().bounds();
+    QVERIFY(b.x >= 24 && b.x <= 26);
+    QVERIFY(b.width >= 9 && b.width <= 11);
+}
+
+void TestTransformSession::negativeDestinationIsRejectedAndRecoverable()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    layer->tiles().setPixel({20, 20}, 0xffff0000U);
+    TransformSession session;
+    QString error;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(-100, 0);
+    session.setState(next);
+    QVERIFY(!session.commit(&error));
+    QVERIFY(error.contains(QStringLiteral("left")));
+    QVERIFY(session.isActive());
+    session.cancel();
+    QCOMPARE(layer->tiles().pixel({20, 20}).value_or(0U), 0xffff0000U);
+}
+
+void TestTransformSession::offCanvasRightCommitExpandsStorage()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    layer->tiles().setPixel({60, 60}, 0xffff0000U);
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(100, 100);
+    session.setState(next);
+    QVERIFY(session.commit());
+    QVERIFY(layer->tiles().geometry().width() > 64);
+    QVERIFY(layer->tiles().geometry().height() > 64);
+    QCOMPARE(layer->tiles().pixel({160, 160}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({60, 60}).value_or(0U), 0U);
+    QCOMPARE(doc.width(), 64);
+    QCOMPARE(doc.height(), 64);
+}
+
+void TestTransformSession::rotationCommitKeepsSourcePivot()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer, QSize(80, 80));
+    for (int y = 30; y < 40; ++y)
+        for (int x = 30; x < 40; ++x)
+            layer->tiles().setPixel({x, y}, 0xffff0000U);
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    const auto pivot = session.state().pivot();
+    transform::TransformState next = session.state();
+    next.setRotationDegrees(90);
+    session.setState(next);
+    QVERIFY(session.commit());
+    // A 90 degree rotation around the source centre leaves the centre occupied.
+    QVERIFY(layer->tiles().pixel({static_cast<std::int64_t>(std::lround(pivot.x)),
+                                  static_cast<std::int64_t>(std::lround(pivot.y))}).value_or(0U) != 0U);
+    QCOMPARE(layer->tiles().pixel({30, 30}).value_or(0U), 0U);
+}
+
+QTEST_MAIN(TestTransformSession)
+#include "TestTransformSession.moc"

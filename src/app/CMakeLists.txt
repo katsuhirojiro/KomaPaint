@@ -15,6 +15,8 @@ add_library(komapaint_app STATIC
     CanvasToolExecutor.cpp
     CanvasToolExecutor.h
     ToolSettings.h
+    TransformSession.cpp
+    TransformSession.h
     CanvasViewport.cpp
     CanvasViewport.h
     CommandLine.cpp
@@ -79,6 +81,7 @@ target_link_libraries(komapaint_app PUBLIC
     komapaint::animation
     komapaint::color
     komapaint::history
+    komapaint::transform
     komapaint::adjustments
     komapaint::files
     Qt6::Core
