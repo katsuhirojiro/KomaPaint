@@ -141,10 +141,10 @@ void TestTransformSession::scalePreservesAlpha()
     QVERIFY(session.begin(&doc, nullptr));
     QVERIFY(session.preparePreview());
     transform::TransformState next = session.state();
-    next.setScale(2.0, 2.0);
+    next.setScale(0.5, 0.5);
     session.setState(next);
     QVERIFY(session.commit());
-    const auto centre = layer->tiles().pixel({13, 13}).value_or(0U);
+    const auto centre = layer->tiles().pixel({12, 12}).value_or(0U);
     QVERIFY((centre >> 24) > 0U);
     QVERIFY((centre >> 24) <= ((before >> 24) & 255U));
     QVERIFY(((centre >> 16) & 255U) <= (centre >> 24));
