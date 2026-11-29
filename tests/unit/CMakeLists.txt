@@ -282,3 +282,6 @@ add_test(NAME test_transform COMMAND test_transform)
 komapaint_add_test(test_transform_session TestTransformSession.cpp)
 target_link_libraries(test_transform_session PRIVATE komapaint::app)
 
+komapaint_add_test(test_transform_viewport TestTransformViewport.cpp)
+target_link_libraries(test_transform_viewport PRIVATE komapaint::app Qt6::Widgets Qt6::Quick)
+

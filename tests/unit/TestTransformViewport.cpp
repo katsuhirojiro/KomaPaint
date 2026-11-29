@@ -1,0 +1,137 @@
+#include <QtTest/QtTest>
+#include "app/CanvasViewport.h"
+#include "app/WorkspaceState.h"
+#include "canvas/CanvasDocument.h"
+#include "history/UndoStack.h"
+#include "layers/Layer.h"
+#include "layers/LayerModel.h"
+
+#include <vector>
+
+using namespace komapaint;
+
+class TestTransformViewport : public QObject {
+    Q_OBJECT
+private slots:
+    void dragInsideMovesAndCommitsOnce();
+    void escapeCancelsAndRestores();
+    void offCanvasContentIsPaintedOutsideTheDocument();
+};
+
+namespace {
+input::RawPointerEvent mouseEvent(const QPointF& view, input::PointerPhase phase,
+                                 std::uint64_t& timestamp)
+{
+    input::RawPointerEvent raw;
+    raw.deviceId = 1;
+    raw.pointerId = 1;
+    raw.timestampNs = timestamp;
+    timestamp += 8'000'000;
+    raw.pointerType = input::PointerType::Mouse;
+    raw.backend = input::InputBackend::QtNative;
+    raw.phase = phase;
+    raw.viewX = view.x();
+    raw.viewY = view.y();
+    raw.buttons = phase == input::PointerPhase::Up ? 0U : 1U;
+    raw.pressure = 1.0;
+    return raw;
+}
+}
+
+void TestTransformViewport::dragInsideMovesAndCommitsOnce()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(128, 128));
+    auto* layer = doc.layers()->layerAt(0);
+    for (int y = 40; y < 70; ++y)
+        for (int x = 40; x < 80; ++x)
+            layer->tiles().setPixel({x, y}, 0xffff0000U);
+    UndoStack history;
+    CanvasViewport view;
+    view.setWidth(400);
+    view.setHeight(400);
+    view.setDocument(&doc);
+    view.setHistory(&history);
+    view.fit();
+    view.setActiveTool(QStringLiteral("transform"));
+    QVERIFY(view.transformActive());
+    QCOMPARE(view.transformWidth(), 40);
+    QCOMPARE(view.transformHeight(), 30);
+
+    std::uint64_t ts = 1;
+    const QPointF start = view.documentToViewport(70, 50);
+    const QPointF finish = view.documentToViewport(90, 55);
+    view.injectRawPointerEvent(mouseEvent(start, input::PointerPhase::Down, ts));
+    view.injectRawPointerEvent(mouseEvent(finish, input::PointerPhase::Move, ts));
+    view.injectRawPointerEvent(mouseEvent(finish, input::PointerPhase::Up, ts));
+    QVERIFY(view.transformPreviewing());
+    QVERIFY(view.transformCanCommit());
+    QVERIFY(!history.canUndo());
+    QVERIFY(view.commitTransform());
+    QVERIFY(history.canUndo());
+    QCOMPARE(history.undoText(), QStringLiteral("Transform"));
+    QCOMPARE(layer->tiles().pixel({60, 45}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({40, 40}).value_or(0U), 0U);
+    history.undo();
+    QCOMPARE(layer->tiles().pixel({40, 40}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({60, 45}).value_or(0U), 0U);
+}
+
+void TestTransformViewport::escapeCancelsAndRestores()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(128, 128));
+    auto* layer = doc.layers()->layerAt(0);
+    for (int y = 20; y < 40; ++y)
+        for (int x = 20; x < 50; ++x)
+            layer->tiles().setPixel({x, y}, 0xff00ff00U);
+    CanvasViewport view;
+    view.setWidth(400);
+    view.setHeight(400);
+    view.setDocument(&doc);
+    view.fit();
+    view.setActiveTool(QStringLiteral("transform"));
+    QVERIFY(view.transformActive());
+    std::uint64_t ts = 1;
+    const QPointF start = view.documentToViewport(42, 33);
+    const QPointF finish = view.documentToViewport(72, 43);
+    view.injectRawPointerEvent(mouseEvent(start, input::PointerPhase::Down, ts));
+    view.injectRawPointerEvent(mouseEvent(finish, input::PointerPhase::Move, ts));
+    view.injectRawPointerEvent(mouseEvent(finish, input::PointerPhase::Up, ts));
+    QVERIFY(view.transformPreviewing());
+    view.cancelTransform();
+    QCOMPARE(layer->tiles().pixel({20, 20}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(layer->tiles().pixel({50, 30}).value_or(1U), 0U);
+    QVERIFY(!view.transformPreviewing());
+}
+
+void TestTransformViewport::offCanvasContentIsPaintedOutsideTheDocument()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(64, 64));
+    auto* layer = doc.layers()->layerAt(0);
+    for (int y = 10; y < 50; ++y)
+        for (int x = 10; x < 50; ++x)
+            layer->tiles().setPixel({x, y}, 0xffff0000U);
+    CanvasViewport view;
+    view.setWidth(400);
+    view.setHeight(400);
+    view.setDocument(&doc);
+    view.fit();
+    view.setActiveTool(QStringLiteral("transform"));
+    QVERIFY(view.transformActive());
+    std::uint64_t ts = 1;
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(25, 25), input::PointerPhase::Down, ts));
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(70, 25), input::PointerPhase::Move, ts));
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(70, 25), input::PointerPhase::Up, ts));
+    QVERIFY(view.commitTransform());
+    QVERIFY(layer->tiles().geometry().width() > 64);
+    view.refreshNow();
+    const QPointF outside = view.documentToViewport(70, 15);
+    const QColor pixel = view.frameSnapshot().pixelColor(qRound(outside.x()), qRound(outside.y()));
+    QCOMPARE(pixel, QColor(Qt::red));
+    QCOMPARE(doc.width(), 64);
+}
+
+QTEST_MAIN(TestTransformViewport)
+#include "TestTransformViewport.moc"

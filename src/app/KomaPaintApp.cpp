@@ -11,6 +11,7 @@
 #include "ShortcutManager.h"
 #include "SubToolLibrary.h"
 #include "ToolSettings.h"
+#include "TransformSession.h"
 #include "canvas/CanvasDocument.h"
 #include "color/ColorPalette.h"
 #include "core/Version.h"
@@ -582,6 +583,75 @@ void KomaPaintApp::runPackagedVerification()
         fail(QStringLiteral("Could not return to the saved project after the packaged import check."));
         return;
     }
+
+    // Raster transform inside the extracted package: preview, one undo step,
+    // off-canvas destination, save and reopen. This exercises the deployed
+    // TransformSession, tile storage expansion and .koma persistence together.
+    if (!m_workspace.newProject(QStringLiteral("TransformVerify"), 128, 128, true,
+                                QStringLiteral("#ffffff"), 72)) {
+        fail(QStringLiteral("Could not create the packaged transform project: %1").arg(m_workspace.creationError()));
+        return;
+    }
+    auto* transformDocument = qobject_cast<CanvasDocument*>(m_workspace.document());
+    auto* transformLayer = transformDocument && transformDocument->layers()->rowCount() > 0
+        ? transformDocument->layers()->layerAt(0) : nullptr;
+    if (!transformDocument || !transformLayer || !m_workspace.history()) {
+        fail(QStringLiteral("Packaged transform project has no editable raster layer."));
+        return;
+    }
+    transformLayer->tiles().setPixel({40, 40}, 0xffff0000U);
+    transformDocument->setModified(false);
+    QString transformError;
+    TransformSession transformSession;
+    if (!transformSession.begin(transformDocument, m_workspace.history(), &transformError)
+        || !transformSession.preparePreview(&transformError)) {
+        fail(QStringLiteral("Packaged transform preview failed: %1").arg(transformError));
+        return;
+    }
+    transform::TransformState transformState = transformSession.state();
+    transformState.setTranslation(100, 40);
+    transformSession.setState(transformState, &transformError);
+    if (!transformSession.commit(&transformError)
+        || (transformLayer->tiles().pixel({140, 80}).value_or(0U) >> 24) < 200
+        || transformLayer->tiles().pixel({40, 40}).value_or(1U) != 0U
+        || !m_workspace.history()->canUndo()
+        || m_workspace.history()->undoText() != QStringLiteral("Transform")) {
+        fail(QStringLiteral("Packaged transform commit or off-canvas pixels failed: %1").arg(transformError));
+        return;
+    }
+    m_workspace.history()->undo();
+    if (transformLayer->tiles().pixel({40, 40}).value_or(0U) != 0xffff0000U
+        || transformLayer->tiles().pixel({140, 80}).value_or(1U) != 0U) {
+        fail(QStringLiteral("Packaged transform undo did not restore the original pixels."));
+        return;
+    }
+    m_workspace.history()->redo();
+    if ((transformLayer->tiles().pixel({140, 80}).value_or(0U) >> 24) < 200) {
+        fail(QStringLiteral("Packaged transform redo did not restore the result."));
+        return;
+    }
+    const QString transformPath = tempDir.filePath(QStringLiteral("verify_transform.koma"));
+    if (!m_workspace.saveToPath(transformPath)
+        || !m_workspace.closeTab(m_workspace.activeTab(), true)
+        || !m_workspace.openFromPath(transformPath)) {
+        fail(QStringLiteral("Could not save and reopen the packaged transform project."));
+        return;
+    }
+    auto* reopenedTransform = qobject_cast<CanvasDocument*>(m_workspace.document());
+    auto* reopenedTransformLayer = reopenedTransform && reopenedTransform->layers()->rowCount() > 0
+        ? reopenedTransform->layers()->layerAt(0) : nullptr;
+    if (!reopenedTransform || !reopenedTransformLayer
+        || reopenedTransform->width() != 128 || reopenedTransform->height() != 128
+        || reopenedTransformLayer->tiles().geometry().width() <= 128
+        || (reopenedTransformLayer->tiles().pixel({140, 80}).value_or(0U) >> 24) < 200) {
+        fail(QStringLiteral("Saved transform did not preserve off-canvas pixels or the document size."));
+        return;
+    }
+    if (!m_workspace.closeTab(m_workspace.activeTab(), true) || m_workspace.document() != reopenedDoc) {
+        fail(QStringLiteral("Could not return to the saved project after the packaged transform check."));
+        return;
+    }
+    report << QStringLiteral("8b. Raster transform (preview without history, one Transform undo step, off-canvas destination, save/reopen) verified.");
 
     // Unlike a resource-existence check, this loads the lazy window (and all
     // of its QML imports) from the packaged executable.

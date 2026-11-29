@@ -25,6 +25,15 @@ Rectangle {
     readonly property bool realisticEngine: Workspace.realisticEngine
     readonly property var nativeControls: library.nativeControls
     readonly property var inputSettings: Workspace.inputSettings
+
+    // A compact label column for the numeric transform fields.
+    component FieldLabel: Text {
+        Layout.preferredWidth: 56
+        color: KP.textMuted
+        font.pixelSize: KP.fontXS
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
     function hint(tool) {
         if (tool === "zoom") return qsTr("Click to zoom in. Alt-click or right-click to zoom out.")
         if (tool === "hand") return qsTr("Drag to move the view.")
@@ -1425,14 +1434,158 @@ Rectangle {
                     visible: toolPropsCol.t === "move" || toolPropsCol.t === "transform"
                     contentTopMargin: KP.gapS
                     contentBottomMargin: KP.gapS
-                    Text {
+
+                    ColumnLayout {
+                        id: transformFields
                         width: parent.width
-                        text: Workspace.hasSelection
-                              ? qsTr("Drag on the canvas to move the active selection and its pixels.")
-                              : qsTr("Drag on the canvas to reposition the active layer artwork.")
-                        color: KP.textMuted
-                        font.pixelSize: KP.fontXS
-                        wrapMode: Text.WordWrap
+                        spacing: KP.gapS
+
+                        readonly property var tf: Workspace.canvasViewport
+                        readonly property bool ready: tf !== null && tf !== undefined && tf.transformActive
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: toolPropsCol.t === "move"
+                            text: Workspace.hasSelection
+                                  ? qsTr("Drag on the canvas to move the active selection and its pixels.")
+                                  : qsTr("Drag on the canvas to reposition the active layer artwork.")
+                            color: KP.textMuted
+                            font.pixelSize: KP.fontXS
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: toolPropsCol.t === "transform" && !transformFields.ready
+                            text: qsTr("Select a visible raster layer with pixels, or make a selection.")
+                            color: KP.textMuted
+                            font.pixelSize: KP.fontXS
+                            wrapMode: Text.WordWrap
+                        }
+
+                        // Position
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KP.gapS
+                            visible: transformFields.ready
+                            FieldLabel { text: qsTr("Position") }
+                            KpNumberField {
+                                objectName: "transformXField"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 54
+                                value: transformFields.ready ? transformFields.tf.transformX : 0
+                                from: -1000000
+                                to: 1000000
+                                unit: "X"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformPosition(v, transformFields.tf.transformY) }
+                            }
+                            KpNumberField {
+                                objectName: "transformYField"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 54
+                                value: transformFields.ready ? transformFields.tf.transformY : 0
+                                from: -1000000
+                                to: 1000000
+                                unit: "Y"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformPosition(transformFields.tf.transformX, v) }
+                            }
+                        }
+
+                        // Oriented size
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KP.gapS
+                            visible: transformFields.ready
+                            FieldLabel { text: qsTr("Size") }
+                            KpNumberField {
+                                objectName: "transformWidthField"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 54
+                                value: transformFields.ready ? transformFields.tf.transformWidth : 0
+                                from: 1
+                                to: 1000000
+                                unit: "W"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformSize(v, transformFields.tf.transformHeight) }
+                            }
+                            KpNumberField {
+                                objectName: "transformHeightField"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 54
+                                value: transformFields.ready ? transformFields.tf.transformHeight : 0
+                                from: 1
+                                to: 1000000
+                                unit: "H"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformSize(transformFields.tf.transformWidth, v) }
+                            }
+                        }
+
+                        // Rotation and pivot
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KP.gapS
+                            visible: transformFields.ready
+                            FieldLabel { text: qsTr("Rotation") }
+                            KpNumberField {
+                                objectName: "transformRotationField"
+                                Layout.fillWidth: true
+                                value: transformFields.ready ? transformFields.tf.transformRotation : 0
+                                from: -180
+                                to: 180
+                                unit: "°"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformRotation(v) }
+                            }
+                            KpNumberField {
+                                objectName: "transformPivotXField"
+                                Layout.preferredWidth: 54
+                                value: transformFields.ready ? transformFields.tf.transformPivotX : 0
+                                from: -1000000
+                                to: 1000000
+                                unit: "P"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformPivot(v, transformFields.tf.transformPivotY) }
+                            }
+                            KpNumberField {
+                                objectName: "transformPivotYField"
+                                Layout.preferredWidth: 54
+                                value: transformFields.ready ? transformFields.tf.transformPivotY : 0
+                                from: -1000000
+                                to: 1000000
+                                unit: "P"
+                                onEdited: function(v) { if (transformFields.ready) transformFields.tf.setTransformPivot(transformFields.tf.transformPivotX, v) }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KP.gapS
+                            visible: transformFields.ready
+                            KpButton { Layout.fillWidth: true; small: true; label: qsTr("Flip H"); onClicked: transformFields.tf.flipTransformHorizontal() }
+                            KpButton { Layout.fillWidth: true; small: true; label: qsTr("Flip V"); onClicked: transformFields.tf.flipTransformVertical() }
+                            KpButton { Layout.fillWidth: true; small: true; label: qsTr("Reset"); onClicked: transformFields.tf.resetTransform() }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KP.gapS
+                            visible: transformFields.ready
+                            KpButton { Layout.fillWidth: true; small: true; label: qsTr("Cancel"); onClicked: transformFields.tf.cancelTransform() }
+                            KpButton {
+                                Layout.fillWidth: true
+                                small: true
+                                label: qsTr("Apply")
+                                variant: "primary"
+                                enabled: transformFields.tf.transformCanCommit
+                                onClicked: transformFields.tf.commitTransform()
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: transformFields.ready
+                            text: qsTr("Drag the box to move. Drag a corner or edge to scale, Shift keeps the ratio. Drag above the box to rotate, and the ring to move the pivot.")
+                            color: KP.textSubtle
+                            font.pixelSize: KP.fontMicro
+                            wrapMode: Text.WordWrap
+                        }
                     }
                 }
             }

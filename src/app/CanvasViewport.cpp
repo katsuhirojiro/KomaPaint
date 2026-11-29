@@ -2,6 +2,7 @@
 #include "BrushSettings.h"
 #include "PerformanceSettings.h"
 #include "ToolSettings.h"
+#include "TransformSession.h"
 #include "../input/QtPointerAdapter.h"
 #include "../input/TabletInputSettings.h"
 #include "../history/UndoStack.h"
@@ -11,7 +12,10 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QHoverEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
+#include <QLineF>
+#include <QPolygonF>
 #include <QPainterPath>
 #include <QMutexLocker>
 #include <QPainter>
@@ -159,6 +163,23 @@ CanvasViewport::CanvasViewport(QQuickItem* parent) : QQuickPaintedItem(parent)
 
     m_touchScratch.reserve(16);
 
+    m_transform = std::make_unique<TransformSession>(this);
+    connect(m_transform.get(), &TransformSession::activeChanged, this, [this] {
+        update();
+        emit transformChanged();
+    });
+    connect(m_transform.get(), &TransformSession::previewChanged, this, [this] {
+        update();
+        emit transformChanged();
+    });
+    connect(m_transform.get(), &TransformSession::stateChanged, this, [this] {
+        update();
+        emit transformChanged();
+    });
+    connect(m_transform.get(), &TransformSession::errorOccurred, this, [this](const QString& message) {
+        emit transformError(message);
+    });
+
     m_materialClock.start();
     m_materialTimer = new QTimer(this);
     m_materialTimer->setInterval(200);
@@ -233,6 +254,7 @@ CanvasViewport::CanvasViewport(QQuickItem* parent) : QQuickPaintedItem(parent)
 CanvasViewport::~CanvasViewport()
 {
     if (m_winTab) m_winTab->detachWindow();
+    if (m_transform && m_transform->isPreviewing()) m_transform->cancel();
     clearCache();
 }
 
@@ -358,13 +380,19 @@ void CanvasViewport::setBrushColor(const QColor& color)
 void CanvasViewport::setActiveTool(const QString& tool)
 {
     if (m_activeTool == tool) return;
+    if (m_activeTool == QStringLiteral("transform") && m_transform && m_transform->isActive()) {
+        if (!finishTransform(true) && m_transform) m_transform->cancel();
+    }
     m_activeTool = tool;
     m_toolDragActive = false;
     m_lassoPolygonalActive = false;
     m_lassoPoints.clear();
     m_lassoPreviewSegment.clear();
     m_curveBendStage = false;
+    m_transformDragging = false;
+    m_transformDragHandle = transform::Handle::None;
     dismissTextInput();
+    if (tool == QStringLiteral("transform")) beginTransformSession();
     emit activeToolChanged();
     update();
 }
@@ -406,6 +434,7 @@ void CanvasViewport::setDocument(QObject* object)
             disconnect(m_document->layers()->layerAt(i), nullptr, this, nullptr);
     }
     if (m_materialTimer) m_materialTimer->stop();
+    if (m_transform && m_transform->isActive()) m_transform->cancel();
     cancelStroke();
     cancelPendingRegionFill();
     clearProtectedRegion();
@@ -1353,6 +1382,11 @@ void CanvasViewport::processArbiterResult(const input::ProcessResult& res)
         if (!res.shouldBeginStroke && !res.shouldExtendStroke && !res.shouldEndStroke) return;
     }
 
+    if (m_activeTool == QStringLiteral("transform") && m_transform) {
+        handleTransformPointer(sample);
+        return;
+    }
+
     if (res.shouldBeginStroke) {
         if (m_document && m_brushSettings && activeToolIsPaintable()) {
             if (!activeToolUsesStrokeEngine()) {
@@ -1526,6 +1560,11 @@ void CanvasViewport::hoverMoveEvent(QHoverEvent* e)
     const auto raw = input::QtPointerAdapter::fromHoverEvent(e, input::PointerPhase::Hover);
     const QPointF docPt = viewportToDocument(raw.viewX, raw.viewY);
     const auto res = m_arbiter.process(raw, docPt.x(), docPt.y());
+    if (m_activeTool == QStringLiteral("transform") && m_transform) {
+        updateTransformCursor(docPt, &res.sample);
+        e->accept();
+        return;
+    }
     if (res.decision == input::ArbiterDecision::Accept) {
         updateCursorState(res.sample, true);
         if (m_lassoPolygonalActive || m_curveBendStage) {
@@ -1542,6 +1581,11 @@ void CanvasViewport::hoverLeaveEvent(QHoverEvent* e)
     const QPointF docPt = viewportToDocument(raw.viewX, raw.viewY);
     m_arbiter.process(raw, docPt.x(), docPt.y());
     clearCursorState();
+    if (m_transformHover != transform::Handle::None) {
+        m_transformHover = transform::Handle::None;
+        update();
+    }
+    if (m_activeTool == QStringLiteral("transform")) unsetCursor();
     e->accept();
 }
 
@@ -1559,6 +1603,12 @@ void CanvasViewport::handleTouchNavigation(const QTouchEvent* e)
     }
 
     if (activeCount >= 2) {
+        // A second finger always means navigation; never leave a transform drag
+        // latched while the view is being panned or pinched.
+        if (m_transformDragging) {
+            m_transformDragging = false;
+            m_transformDragHandle = transform::Handle::None;
+        }
         // Match first two active anchors with previous frame for pan + pinch + rotate.
         const TouchAnchor& aNow = nextAnchors[0];
         const TouchAnchor& bNow = nextAnchors[1];
@@ -1618,6 +1668,24 @@ void CanvasViewport::handleTouchNavigation(const QTouchEvent* e)
     m_touchAnchors = nextAnchors;
 }
 
+void CanvasViewport::keyPressEvent(QKeyEvent* e)
+{
+    if (!e) return;
+    if (m_transform && m_transform->isActive() && m_activeTool == QStringLiteral("transform")) {
+        if (e->key() == Qt::Key_Escape) {
+            cancelTransform();
+            e->accept();
+            return;
+        }
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+            commitTransform();
+            e->accept();
+            return;
+        }
+    }
+    QQuickPaintedItem::keyPressEvent(e);
+}
+
 void CanvasViewport::touchEvent(QTouchEvent* e)
 {
     if (!e) return;
@@ -1657,6 +1725,19 @@ void CanvasViewport::touchEvent(QTouchEvent* e)
     if (m_arbiter.config().palmRejection && m_arbiter.stylusRecentlyActive(m_touchScratch.front().timestampNs)) {
         m_arbiter.process(m_touchScratch.front(), 0.0, 0.0); // records palm rejection telemetry
         e->ignore();
+        return;
+    }
+
+    // One finger on the transform tool manipulates the box; two fingers always
+    // navigate. This keeps the default "finger = navigation" mode intact for
+    // painting tools without making transform impossible on a tablet.
+    if (m_activeTool == QStringLiteral("transform") && m_touchScratch.size() == 1) {
+        const auto& raw = m_touchScratch.front();
+        const QPointF docPt = viewportToDocument(raw.viewX, raw.viewY);
+        const auto res = m_arbiter.process(raw, docPt.x(), docPt.y());
+        processArbiterResult(res);
+        for (qsizetype i = 0; i < e->pointCount(); ++i) e->point(i).setAccepted(true);
+        e->accept();
         return;
     }
 
@@ -1833,6 +1914,7 @@ void CanvasViewport::refreshNow()
                 }
             }
             painter.restore();
+
         }
         painter.end();
     } catch (const std::bad_alloc&) { qWarning("Canvas viewport allocation failed"); return; }
@@ -2432,8 +2514,9 @@ void CanvasViewport::paintOverlays(QPainter* painter)
                            m_pendingRegionOverlay);
     }
 
-    // 3. Selection Marching Ants boundary
-    if (m_document->hasSelection()) {
+    // 3. Selection Marching Ants boundary. While the transform tool owns the
+    // canvas the transform boundary is the truthful selection outline.
+    if (m_document->hasSelection() && m_activeTool != QStringLiteral("transform")) {
         const auto b = m_document->selection().bounds();
         if (!m_selectionOutlineOverlay.isNull()) {
             painter->drawImage(QPointF(b.x, b.y), m_selectionOutlineOverlay);
@@ -2488,5 +2571,441 @@ void CanvasViewport::paintOverlays(QPainter* painter)
     }
 
     painter->restore();
+    paintTransformOverlay(painter);
 }
+
+bool CanvasViewport::transformActive() const
+{
+    return m_transform && m_transform->isActive();
+}
+
+bool CanvasViewport::transformPreviewing() const
+{
+    return m_transform && m_transform->isPreviewing();
+}
+
+bool CanvasViewport::transformCanCommit() const
+{
+    return m_transform && m_transform->canCommit();
+}
+
+QRectF CanvasViewport::transformSourceBounds() const
+{
+    if (!m_transform || !m_transform->isActive()) return {};
+    return m_transform->sourceBounds();
+}
+
+int CanvasViewport::transformX() const { return m_transform && m_transform->isActive() ? m_transform->x() : 0; }
+int CanvasViewport::transformY() const { return m_transform && m_transform->isActive() ? m_transform->y() : 0; }
+int CanvasViewport::transformWidth() const { return m_transform && m_transform->isActive() ? m_transform->width() : 0; }
+int CanvasViewport::transformHeight() const { return m_transform && m_transform->isActive() ? m_transform->height() : 0; }
+int CanvasViewport::transformRotation() const { return m_transform && m_transform->isActive() ? m_transform->rotation() : 0; }
+int CanvasViewport::transformPivotX() const { return m_transform && m_transform->isActive() ? m_transform->pivotX() : 0; }
+int CanvasViewport::transformPivotY() const { return m_transform && m_transform->isActive() ? m_transform->pivotY() : 0; }
+
+void CanvasViewport::beginTransformSession(bool reportErrors)
+{
+    if (!m_transform || !m_document || m_activeTool != QStringLiteral("transform")) return;
+    if (m_transform->isActive()) return;
+    QString error;
+    if (!m_transform->begin(m_document, m_history.data(), &error)) {
+        if (reportErrors) emit transformError(error);
+    }
+    update();
+    emit transformChanged();
+}
+
+bool CanvasViewport::beginTransform()
+{
+    if (!m_transform || !m_document) return false;
+    if (m_activeTool != QStringLiteral("transform")) setActiveTool(QStringLiteral("transform"));
+    if (m_transform->isActive()) return true;
+    QString error;
+    if (!m_transform->begin(m_document, m_history.data(), &error)) {
+        emit transformError(error);
+        return false;
+    }
+    update();
+    emit transformChanged();
+    return true;
+}
+
+bool CanvasViewport::finishTransform(bool commit)
+{
+    if (!m_transform || !m_transform->isActive()) return true;
+    if (!commit) {
+        m_transform->cancel();
+        m_transformDragging = false;
+        m_transformDragHandle = transform::Handle::None;
+        emit transformChanged();
+        update();
+        return true;
+    }
+    if (m_transform->isPreviewing() || !m_transform->state().isIdentity()) {
+        QString error;
+        if (!m_transform->commit(&error)) {
+            if (!error.isEmpty()) emit transformError(error);
+            return false;
+        }
+    } else {
+        m_transform->clear();
+    }
+    m_transformDragging = false;
+    m_transformDragHandle = transform::Handle::None;
+    emit transformChanged();
+    update();
+    return true;
+}
+
+bool CanvasViewport::commitTransform()
+{
+    if (!m_transform || !m_transform->isActive()) return false;
+    if (!finishTransform(true)) return false;
+    // The next click with the transform tool starts a fresh session around the
+    // result. Keeping the old box alive here would make an immediate undo show
+    // a boundary that no longer describes the pixels.
+    return true;
+}
+
+void CanvasViewport::cancelTransform()
+{
+    if (!m_transform) return;
+    finishTransform(false);
+    m_transformHover = transform::Handle::None;
+    unsetCursor();
+    update();
+}
+
+void CanvasViewport::resetTransform()
+{
+    if (!m_transform || !m_transform->isActive()) return;
+    QString error;
+    m_transform->reset(&error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+void CanvasViewport::flipTransformHorizontal()
+{
+    if (!m_transform || !m_transform->isActive()) return;
+    QString error;
+    m_transform->flipHorizontal(&error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+void CanvasViewport::flipTransformVertical()
+{
+    if (!m_transform || !m_transform->isActive()) return;
+    QString error;
+    m_transform->flipVertical(&error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+void CanvasViewport::setTransformPosition(int x, int y)
+{
+    if (!m_transform || !m_transform->isActive()) return;
+    QString error;
+    m_transform->setBoxPosition(x, y, &error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+void CanvasViewport::setTransformSize(int width, int height)
+{
+    if (!m_transform || !m_transform->isActive() || width <= 0 || height <= 0) return;
+    QString error;
+    m_transform->setBoxSize(width, height, &error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+void CanvasViewport::setTransformRotation(int degrees)
+{
+    if (!m_transform || !m_transform->isActive()) return;
+    QString error;
+    m_transform->setRotation(degrees, &error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+void CanvasViewport::setTransformPivot(int x, int y)
+{
+    if (!m_transform || !m_transform->isActive()) return;
+    QString error;
+    m_transform->setPivot(x, y, &error);
+    if (!error.isEmpty()) emit transformError(error);
+}
+
+transform::Handle CanvasViewport::transformHitTest(const QPointF& docPt,
+                                                   const input::PointerSample& sample) const
+{
+    if (!m_transform || !m_transform->isActive() || !m_transform->hasContent()) return transform::Handle::None;
+    const qreal scale = std::max<qreal>(0.05, m_zoom / 100.0);
+    const qreal radiusPx = sample.pointerType == input::PointerType::Touch ? 18.0 : 7.0;
+    const qreal radiusDoc = radiusPx / scale;
+    const QPointF view = documentToViewport(docPt.x(), docPt.y());
+    auto nearPoint = [&](const QPointF& doc) {
+        const QPointF p = documentToViewport(doc.x(), doc.y());
+        return QLineF(view, p).length() <= radiusPx;
+    };
+
+    const auto& state = m_transform->state();
+    // Edges and corners win over the pivot when a small box makes their hit
+    // areas overlap; the pivot is still reachable at the centre.
+    const std::array<transform::Handle, 4> corners{transform::Handle::TopLeft, transform::Handle::TopRight,
+                                                   transform::Handle::BottomRight, transform::Handle::BottomLeft};
+    for (const auto handle : corners) {
+        const auto p = state.corner(handle);
+        if (nearPoint(QPointF(p.x, p.y))) return handle;
+    }
+    const std::array<transform::Handle, 4> edges{transform::Handle::Top, transform::Handle::Right,
+                                                 transform::Handle::Bottom, transform::Handle::Left};
+    for (const auto handle : edges) {
+        const auto p = state.edgeMidpoint(handle);
+        if (nearPoint(QPointF(p.x, p.y))) return handle;
+    }
+    const auto rotationPoint = state.rotationHandle(26.0 / scale);
+    if (nearPoint(QPointF(rotationPoint.x, rotationPoint.y))) return transform::Handle::Rotation;
+    if (nearPoint(QPointF(state.pivot().x, state.pivot().y))) return transform::Handle::Pivot;
+
+    const auto local = state.inverseMapPoint({docPt.x(), docPt.y()});
+    const auto& source = state.source();
+    if (local.x >= source.x && local.x <= source.x + source.width &&
+        local.y >= source.y && local.y <= source.y + source.height) {
+        return transform::Handle::Move;
+    }
+    // A generous touch target just outside the boundary still moves the box,
+    // which matters on tablets where the finger covers the edge.
+    if (radiusDoc > 0.0) {
+        const double margin = 10.0 / scale;
+        if (local.x >= source.x - margin && local.x <= source.x + source.width + margin &&
+            local.y >= source.y - margin && local.y <= source.y + source.height + margin) {
+            return transform::Handle::Move;
+        }
+    }
+    return transform::Handle::None;
+}
+
+void CanvasViewport::updateTransformCursor(const QPointF& docPt, const input::PointerSample* sample)
+{
+    if (!m_transform || !m_transform->isActive()) {
+        unsetCursor();
+        return;
+    }
+    input::PointerSample fallback;
+    const auto handle = transformHitTest(docPt, sample ? *sample : fallback);
+    if (handle != m_transformHover) {
+        m_transformHover = handle;
+        update();
+    }
+    Qt::CursorShape shape = Qt::ArrowCursor;
+    switch (handle) {
+    case transform::Handle::Move:
+        shape = Qt::SizeAllCursor;
+        break;
+    case transform::Handle::Rotation:
+        shape = Qt::PointingHandCursor;
+        break;
+    case transform::Handle::Pivot:
+        shape = Qt::CrossCursor;
+        break;
+    case transform::Handle::TopLeft:
+    case transform::Handle::TopRight:
+    case transform::Handle::BottomRight:
+    case transform::Handle::BottomLeft:
+    case transform::Handle::Top:
+    case transform::Handle::Right:
+    case transform::Handle::Bottom:
+    case transform::Handle::Left: {
+        // Follow the rotated local axes so a rotated box still shows a
+        // meaningful resize cursor.
+        const auto corners = m_transform->state().corners();
+        const double angle = std::atan2(corners[1].y - corners[0].y,
+                                        corners[1].x - corners[0].x) * (180.0 / kPi);
+        double normalised = std::fmod(angle, 180.0);
+        if (normalised < 0.0) normalised += 180.0;
+        if (handle == transform::Handle::Top || handle == transform::Handle::Bottom)
+            shape = Qt::SizeVerCursor;
+        else if (handle == transform::Handle::Left || handle == transform::Handle::Right)
+            shape = Qt::SizeHorCursor;
+        else if (normalised < 22.5 || normalised >= 157.5)
+            shape = Qt::SizeHorCursor;
+        else if (normalised < 67.5)
+            shape = Qt::SizeFDiagCursor;
+        else if (normalised < 112.5)
+            shape = Qt::SizeVerCursor;
+        else
+            shape = Qt::SizeBDiagCursor;
+        break;
+    }
+    case transform::Handle::None:
+    default:
+        shape = Qt::ArrowCursor;
+        break;
+    }
+    if (cursor().shape() != shape) setCursor(shape);
+}
+
+void CanvasViewport::handleTransformPointer(const input::PointerSample& sample)
+{
+    if (!m_transform) return;
+    const QPointF docPt(sample.docX, sample.docY);
+    if (sample.phase == input::PointerPhase::Cancel || sample.phase == input::PointerPhase::Leave) {
+        m_transformDragging = false;
+        m_transformDragHandle = transform::Handle::None;
+        return;
+    }
+    if (!m_transform->isActive()) {
+        if (sample.phase != input::PointerPhase::Down) return;
+        beginTransformSession(false);
+        if (!m_transform->isActive()) return;
+    }
+
+    if (sample.phase == input::PointerPhase::Down) {
+        forceActiveFocus();
+        const auto handle = transformHitTest(docPt, sample);
+        if (handle == transform::Handle::None) {
+            if (m_transform->isPreviewing() || !m_transform->state().isIdentity()) {
+                finishTransform(true);
+            } else {
+                m_transform->clear();
+                emit transformChanged();
+            }
+            return;
+        }
+        QString error;
+        if (!m_transform->preparePreview(&error)) {
+            if (!error.isEmpty()) emit transformError(error);
+            return;
+        }
+        m_transformDragHandle = handle;
+        m_transformDragStart = m_transform->state();
+        m_transformDragStartPointer = docPt;
+        m_transformDragging = true;
+        updateTransformCursor(docPt, &sample);
+        return;
+    }
+
+    if ((sample.phase == input::PointerPhase::Move || sample.phase == input::PointerPhase::Up)
+        && m_transformDragging) {
+        transform::DragModifiers modifiers;
+        const Qt::KeyboardModifiers keys = QGuiApplication::keyboardModifiers();
+        modifiers.proportional = keys.testFlag(Qt::ShiftModifier);
+        modifiers.snapRotation = keys.testFlag(Qt::ShiftModifier);
+        const transform::Point dragStart{m_transformDragStartPointer.x(), m_transformDragStartPointer.y()};
+        const transform::Point dragNow{docPt.x(), docPt.y()};
+        const auto next = transform::TransformState::dragged(
+            m_transformDragStart, m_transformDragHandle, dragStart, dragNow, modifiers);
+        QString error;
+        m_transform->setState(next, &error);
+        if (!error.isEmpty()) emit transformError(error);
+        if (sample.phase == input::PointerPhase::Up) {
+            m_transformDragging = false;
+            m_transformDragHandle = transform::Handle::None;
+        }
+    }
+}
+
+void CanvasViewport::paintTransformOverlay(QPainter* painter)
+{
+    if (!painter || !m_transform || !m_transform->isActive() || !m_transform->hasContent()) return;
+    if (m_activeTool != QStringLiteral("transform")) return;
+
+    const qreal scale = std::max<qreal>(0.05, m_zoom / 100.0);
+    const auto& state = m_transform->state();
+
+    // Non-destructive preview: the one captured source image is drawn through
+    // the current matrix. It is never written to the layer before commit.
+    if (m_transform->isPreviewing() && !m_transform->sourceImage().isNull()) {
+        const transform::Matrix matrix = state.matrix();
+        painter->save();
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        if (m_viewRotation != 0.0) {
+            const QPointF centre(width() / 2.0, height() / 2.0);
+            painter->translate(centre);
+            painter->rotate(m_viewRotation);
+            painter->translate(-centre);
+        }
+        painter->translate(m_origin);
+        painter->scale(scale, scale);
+        painter->setTransform(QTransform(matrix.a, matrix.b, matrix.c, matrix.d,
+                                         matrix.e, matrix.f), true);
+        const QRectF source = m_transform->sourceBounds();
+        painter->drawImage(source.topLeft(), m_transform->sourceImage());
+        painter->restore();
+    }
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const auto cornersDoc = state.corners();
+    std::array<QPointF, 4> corners;
+    for (std::size_t i = 0; i < corners.size(); ++i)
+        corners[i] = documentToViewport(cornersDoc[i].x, cornersDoc[i].y);
+    QPolygonF box;
+    for (const auto& p : corners) box << p;
+
+    // Neutral boundary: a soft dark underlay keeps it legible on bright paper,
+    // the light grey line keeps it legible on the dark desk. No accent colour.
+    QPen under(QColor(18, 20, 24, 120), 2.4);
+    under.setCosmetic(true);
+    painter->setPen(under);
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPolygon(box);
+    QPen edge(QColor(154, 164, 176, 235), 1.0);
+    edge.setCosmetic(true);
+    painter->setPen(edge);
+    painter->drawPolygon(box);
+
+    const QPointF topMid((corners[0] + corners[1]) * 0.5);
+    QPointF axis = corners[1] - corners[0];
+    const qreal axisLength = std::hypot(axis.x(), axis.y());
+    if (axisLength > 1.0e-6) axis /= axisLength;
+    else axis = QPointF(1, 0);
+    const QPointF up(axis.y(), -axis.x());
+    const QPointF rotation = topMid + up * 26.0;
+
+    QPen stem(QColor(154, 164, 176, 170), 1.0, Qt::DashLine);
+    stem.setCosmetic(true);
+    painter->setPen(stem);
+    painter->drawLine(topMid, rotation);
+
+    auto drawHandle = [&](const QPointF& centre, qreal radius, bool hovered) {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(10, 12, 15, 90));
+        painter->drawEllipse(centre, radius + 1.1, radius + 1.1);
+        painter->setBrush(hovered ? QColor(255, 255, 255) : QColor(247, 247, 247));
+        QPen outline(QColor(30, 33, 38, 235), 1.0);
+        outline.setCosmetic(true);
+        painter->setPen(outline);
+        painter->drawEllipse(centre, radius, radius);
+    };
+
+    const std::array<transform::Handle, 4> cornerHandles{transform::Handle::TopLeft,
+        transform::Handle::TopRight, transform::Handle::BottomRight, transform::Handle::BottomLeft};
+    for (const auto handle : cornerHandles) {
+        const auto p = state.corner(handle);
+        drawHandle(documentToViewport(p.x, p.y), 4.2, m_transformHover == handle);
+    }
+    const std::array<transform::Handle, 4> edgeHandles{transform::Handle::Top, transform::Handle::Right,
+        transform::Handle::Bottom, transform::Handle::Left};
+    for (const auto handle : edgeHandles) {
+        const auto p = state.edgeMidpoint(handle);
+        drawHandle(documentToViewport(p.x, p.y), 3.8, m_transformHover == handle);
+    }
+    drawHandle(rotation, 4.6, m_transformHover == transform::Handle::Rotation);
+
+    // Pivot: a quiet ring with a cross, distinct from the resize handles.
+    const QPointF pivot = documentToViewport(state.pivot().x, state.pivot().y);
+    painter->setBrush(Qt::NoBrush);
+    QPen pivotUnder(QColor(12, 14, 18, 130), 3.2);
+    pivotUnder.setCosmetic(true);
+    painter->setPen(pivotUnder);
+    painter->drawEllipse(pivot, 5.4, 5.4);
+    QPen pivotPen(QColor(245, 245, 245, 245), 1.2);
+    pivotPen.setCosmetic(true);
+    painter->setPen(pivotPen);
+    painter->drawEllipse(pivot, 5.0, 5.0);
+    painter->drawLine(pivot + QPointF(-7, 0), pivot + QPointF(7, 0));
+    painter->drawLine(pivot + QPointF(0, -7), pivot + QPointF(0, 7));
+
+    painter->restore();
+}
+
 } // namespace komapaint

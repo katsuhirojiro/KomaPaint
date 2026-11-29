@@ -78,6 +78,10 @@ Rectangle {
         brushColor: Workspace.colors.foreground
         activeTool: Workspace.activeTool
         zoom: Workspace.zoom
+        // The transform tool owns Escape/Enter while it is active. Keyboard
+        // focus returns to the canvas on tool activation; a numeric field in
+        // the dock takes it back while the artist types.
+        focus: Workspace.activeTool === "transform"
         // The desk and the transparency checkerboard are part of the theme,
         // so a theme switch re-paints the canvas chrome as well.
         deskColour: KP.canvasBg
@@ -86,6 +90,9 @@ Rectangle {
         onZoomRequested: function(value) { if (canvas.document === Workspace.document) Workspace.zoom = value }
         onViewChanged: { ws.rememberView(); ws.refreshPaper() }
         onStrokeError: function(message) { brushError.text = message; brushErrorDialog.open() }
+        onTransformError: function(message) { transformError.text = message; transformErrorDialog.open() }
+        Component.onCompleted: Workspace.canvasViewport = canvas
+        Component.onDestruction: if (Workspace.canvasViewport === canvas) Workspace.canvasViewport = null
         onTextInputStateChanged: {
             if (canvas.textInputRequested) {
                 inlineTextInput.text = ""
@@ -105,6 +112,9 @@ Rectangle {
         Connections {
             target: Workspace
             function onFitRequested() { canvas.fit() }
+            function onActiveToolChanged() {
+                if (Workspace.activeTool === "transform") canvas.forceActiveFocus()
+            }
         }
         // Runs immediately after setDocument() has updated the canvas, so the
         // view is applied against the new document's dimensions.
@@ -500,6 +510,16 @@ Rectangle {
         title: qsTr("Unable to paint")
         standardButtons: Dialog.Ok
         contentItem: Label { id: brushError; objectName: "brushErrorLabel"; color: KP.text; wrapMode: Text.WordWrap }
+    }
+    Dialog {
+        id: transformErrorDialog
+        objectName: "transformErrorDialog"
+        anchors.centerIn: parent
+        width: Math.min(Math.max(280, ws.width - 48), 420)
+        modal: true
+        title: qsTr("Cannot transform")
+        standardButtons: Dialog.Ok
+        contentItem: Label { id: transformError; objectName: "transformErrorLabel"; color: KP.text; wrapMode: Text.WordWrap }
     }
     // ---- Navigation HUD ----------------------------------------------------
     // Zooming and fitting sit under the hand, at the corner of the canvas, with

@@ -1680,7 +1680,7 @@ ApplicationWindow {
             },
             Text {
                 Layout.fillWidth: true
-                text: "Professional 2D digital painting and animation.\n\nThis is an early alpha build. Brush painting, layers, project tabs, saving and automatic recovery work. Selection, transform, fill, text, shape and animation tools are not implemented yet."
+                text: "Professional 2D digital painting and animation.\n\nThis is an early alpha build. Brush painting, layers, image import, the raster transform tool, project tabs, saving and automatic recovery work. Multi-layer transforms, mesh warp, text and animation tools are not implemented yet."
                 color: KP.text
                 font.pixelSize: KP.fontS
                 wrapMode: Text.WordWrap

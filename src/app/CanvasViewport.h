@@ -8,6 +8,7 @@
 #include "../material/MaterialEngine.h"
 #include "../region/RegionEngine.h"
 #include "CanvasToolExecutor.h"
+#include "../transform/TransformGeometry.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -25,6 +26,7 @@
 #include <vector>
 
 class QHoverEvent;
+class QKeyEvent;
 class QMouseEvent;
 class QTabletEvent;
 class QTimer;
@@ -39,6 +41,7 @@ class CanvasDocument;
 class Layer;
 class PerformanceSettings;
 class ToolSettings;
+class TransformSession;
 class UndoStack;
 class CanvasViewport : public QQuickPaintedItem {
     Q_OBJECT
@@ -60,6 +63,20 @@ class CanvasViewport : public QQuickPaintedItem {
     Q_PROPERTY(QPointF textInputViewPos READ textInputViewPos NOTIFY textInputStateChanged)
     Q_PROPERTY(qreal zoom READ zoom WRITE setZoom NOTIFY zoomChanged)
     Q_PROPERTY(qreal viewRotation READ viewRotation WRITE setViewRotation NOTIFY viewRotationChanged)
+    // Shared transform tool state. The numeric fields let the docked property
+    // panel edit the same model the canvas handles edit; there is no second
+    // transform implementation behind them.
+    Q_PROPERTY(bool transformActive READ transformActive NOTIFY transformChanged)
+    Q_PROPERTY(bool transformPreviewing READ transformPreviewing NOTIFY transformChanged)
+    Q_PROPERTY(bool transformCanCommit READ transformCanCommit NOTIFY transformChanged)
+    Q_PROPERTY(QRectF transformSourceBounds READ transformSourceBounds NOTIFY transformChanged)
+    Q_PROPERTY(int transformX READ transformX NOTIFY transformChanged)
+    Q_PROPERTY(int transformY READ transformY NOTIFY transformChanged)
+    Q_PROPERTY(int transformWidth READ transformWidth NOTIFY transformChanged)
+    Q_PROPERTY(int transformHeight READ transformHeight NOTIFY transformChanged)
+    Q_PROPERTY(int transformRotation READ transformRotation NOTIFY transformChanged)
+    Q_PROPERTY(int transformPivotX READ transformPivotX NOTIFY transformChanged)
+    Q_PROPERTY(int transformPivotY READ transformPivotY NOTIFY transformChanged)
     // Document point shown at the centre of the viewport. Together with zoom
     // this is the view state each project keeps for itself.
     Q_PROPERTY(QPointF viewCenter READ viewCenter NOTIFY viewChanged)
@@ -102,6 +119,28 @@ public:
     qreal viewRotation() const { return m_viewRotation; }
     void setViewRotation(qreal degrees);
     Q_INVOKABLE void resetRotation();
+
+    bool transformActive() const;
+    bool transformPreviewing() const;
+    bool transformCanCommit() const;
+    QRectF transformSourceBounds() const;
+    int transformX() const;
+    int transformY() const;
+    int transformWidth() const;
+    int transformHeight() const;
+    int transformRotation() const;
+    int transformPivotX() const;
+    int transformPivotY() const;
+    Q_INVOKABLE bool beginTransform();
+    Q_INVOKABLE bool commitTransform();
+    Q_INVOKABLE void cancelTransform();
+    Q_INVOKABLE void resetTransform();
+    Q_INVOKABLE void flipTransformHorizontal();
+    Q_INVOKABLE void flipTransformVertical();
+    Q_INVOKABLE void setTransformPosition(int x, int y);
+    Q_INVOKABLE void setTransformSize(int width, int height);
+    Q_INVOKABLE void setTransformRotation(int degrees);
+    Q_INVOKABLE void setTransformPivot(int x, int y);
 
     bool cursorVisible() const { return m_cursorVisible; }
     QPointF cursorPos() const { return m_cursorPos; }
@@ -191,6 +230,8 @@ signals:
     void viewChanged();
     void cursorStateChanged();
     void strokeError(const QString& message);
+    void transformChanged();
+    void transformError(const QString& message);
     void eyedropperPicked(const QColor& color);
     void barrelActionRequested(const QString& action);
 protected:
@@ -206,6 +247,7 @@ protected:
     void hoverMoveEvent(QHoverEvent* e) override;
     void hoverLeaveEvent(QHoverEvent* e) override;
     void touchEvent(QTouchEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override;
     void touchUngrabEvent() override;
 private:
     struct CacheEntry { QImage image; std::size_t bytes; std::uint64_t used; };
@@ -230,6 +272,12 @@ private:
     bool activeToolUsesStrokeEngine() const;
     bool isBoundaryEraserActive() const;
     void handleInteractiveToolSample(const input::PointerSample& sample);
+    void handleTransformPointer(const input::PointerSample& sample);
+    transform::Handle transformHitTest(const QPointF& docPt, const input::PointerSample& sample) const;
+    void updateTransformCursor(const QPointF& docPt, const input::PointerSample* sample);
+    void paintTransformOverlay(QPainter* painter);
+    void beginTransformSession(bool reportErrors = false);
+    bool finishTransform(bool commit);
     void finalizePolygonLasso();
     void rebuildSelectionOverlayCache();
     void paintOverlays(QPainter* painter);
@@ -257,6 +305,12 @@ private:
     QColor m_brushColor = QColor(Qt::black);
     QString m_activeTool = QStringLiteral("brush");
     QPointer<Layer> m_strokeLayer;
+    std::unique_ptr<TransformSession> m_transform;
+    transform::Handle m_transformDragHandle = transform::Handle::None;
+    transform::TransformState m_transformDragStart;
+    QPointF m_transformDragStartPointer;
+    bool m_transformDragging = false;
+    transform::Handle m_transformHover = transform::Handle::None;
     // The digital engine paints through the brush document (see
     // BrushDocumentAdapter): one stroke, one document, N components.
     std::unique_ptr<drawing::DocumentStroke> m_stroke;

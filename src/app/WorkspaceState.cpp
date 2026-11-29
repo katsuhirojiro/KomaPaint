@@ -1102,6 +1102,13 @@ void WorkspaceState::setActiveTool(const QString& tool)
     emit activeToolChanged(m_activeTool);
 }
 
+void WorkspaceState::setCanvasViewport(QObject* viewport)
+{
+    if (m_canvasViewport == viewport) return;
+    m_canvasViewport = viewport;
+    emit canvasViewportChanged();
+}
+
 void WorkspaceState::setDefaultTool(const QString& tool)
 {
     const bool supported = m_subTools->usesSubTools(tool) || tool == QStringLiteral("zoom")

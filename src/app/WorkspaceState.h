@@ -64,6 +64,11 @@ class WorkspaceState : public QObject
     Q_PROPERTY(ShortcutManager* shortcuts READ shortcuts CONSTANT)
     Q_PROPERTY(SubToolLibrary* subTools READ subTools CONSTANT)
     Q_PROPERTY(CanvasDocument* document  READ document  NOTIFY documentChanged)
+    // The one active canvas item, registered by CanvasWorkspace.qml. Tool
+    // panels read the shared transform state through it; there is no second
+    // copy of the transform model in QML.
+    Q_PROPERTY(QObject* canvasViewport READ canvasViewport WRITE setCanvasViewport
+               NOTIFY canvasViewportChanged)
     Q_PROPERTY(LayerModel*     layers    READ layers    NOTIFY documentChanged)
     Q_PROPERTY(TimelineState*  timeline  READ timeline  CONSTANT)
     Q_PROPERTY(ColorPalette*   colors    READ colors    CONSTANT)
@@ -98,6 +103,8 @@ public:
     void bindAppSettings(Settings* settings);
     SubToolLibrary* subTools() const { return m_subTools; }
     CanvasDocument* document() const { return m_document; }
+    QObject* canvasViewport() const { return m_canvasViewport; }
+    void setCanvasViewport(QObject* viewport);
     LayerModel*     layers()   const { return m_document ? m_document->layers() : m_emptyLayers; }
     TimelineState*  timeline() const { return m_timeline; }
     ColorPalette*   colors()   const { return m_colors; }
@@ -282,6 +289,7 @@ public slots:
 
 signals:
     void documentChanged();
+    void canvasViewportChanged();
     void activeToolChanged(const QString& tool);
     void defaultToolChanged(const QString& tool);
     void brushEngineChanged(const QString& engine);
@@ -392,6 +400,7 @@ private:
     SubToolLibrary* m_subTools = nullptr;
     LayerModel* m_emptyLayers = nullptr; // empty compatibility model; never a document
     CanvasDocument* m_document = nullptr;
+    QPointer<QObject> m_canvasViewport;
     TimelineState*  m_timeline = nullptr;
     ColorPalette*   m_colors = nullptr;
     PaintMixerController* m_mixer = nullptr;
