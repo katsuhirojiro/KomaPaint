@@ -1457,10 +1457,31 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             visible: toolPropsCol.t === "transform" && !transformFields.ready
-                            text: qsTr("Select a visible raster layer with pixels, or make a selection.")
+                            text: qsTr("Select one or more visible raster layers with pixels, or make a selection.")
                             color: KP.textMuted
                             font.pixelSize: KP.fontXS
                             wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: transformFields.ready && transformFields.tf.transformLayerCount > 1
+                            text: transformFields.tf
+                                  ? qsTr("%1 layers: %2")
+                                        .arg(transformFields.tf.transformLayerCount)
+                                        .arg(transformFields.tf.transformLayerSummary)
+                                  : ""
+                            color: KP.textMuted
+                            font.pixelSize: KP.fontXS
+                            elide: Text.ElideRight
+                        }
+
+                        CheckBox {
+                            objectName: "transformIncludeHidden"
+                            visible: toolPropsCol.t === "transform"
+                            text: qsTr("Include hidden layers")
+                            checked: transformFields.tf ? transformFields.tf.transformIncludeHidden : false
+                            onToggled: if (transformFields.tf) transformFields.tf.transformIncludeHidden = checked
                         }
 
                         // Position

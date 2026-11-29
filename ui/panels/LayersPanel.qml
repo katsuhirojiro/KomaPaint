@@ -253,6 +253,10 @@ Rectangle {
                 background: Rectangle {
                     color: row.current || row.rowSelected ? KP.rowSelected
                          : row.hovered ? KP.hoverOverlay : (row.index % 2 === 0 ? "transparent" : KP.hoverOverlay)
+                    // Every row in the selected set gets a thin neutral outline,
+                    // so a multi-layer transform boundary is not a surprise.
+                    border.width: row.rowSelected ? 1 : 0
+                    border.color: row.current ? KP.ember : KP.borderLight
                     Rectangle {
                         visible: row.current
                         anchors.left: parent.left
