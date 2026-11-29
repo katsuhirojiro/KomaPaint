@@ -20,6 +20,7 @@
 #include <QMutexLocker>
 #include <QPainter>
 #include <QQuickWindow>
+#include <QRegion>
 #include <QTabletEvent>
 #include <QTimer>
 #include <QTouchEvent>
@@ -1914,6 +1915,91 @@ void CanvasViewport::refreshNow()
                 }
             }
             painter.restore();
+
+            // ---- Off-canvas artwork -------------------------------------
+            // Imported or transformed pixels may live in the per-layer storage
+            // beyond the document rectangle. They are shown over the desk, but
+            // the checkerboard and the document background stay inside the
+            // canvas. The canvas boundary is drawn last and never moves: the
+            // document size is not silently enlarged.
+            const QSize storage = m_document->layers()->storageSize();
+            const bool hasOverflow = storage.width() > m_document->width()
+                                  || storage.height() > m_document->height();
+            if (hasOverflow && !list.empty()) {
+                const QRectF storageRect(0, 0, storage.width(), storage.height());
+                QRectF storageDirty = dirty;
+                const auto& compositeGeometry = list.front().store->geometry();
+                painter.save();
+                if (m_viewRotation != 0.0) {
+                    const QPointF centre(width() / 2, height() / 2);
+                    painter.translate(centre);
+                    painter.rotate(m_viewRotation);
+                    painter.translate(-centre);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                }
+                painter.translate(m_origin);
+                painter.scale(scale, scale);
+                painter.setClipRect(storageRect, Qt::IntersectClip);
+                const QRegion outside = QRegion(storageRect.toAlignedRect())
+                                      - QRegion(documentRect.toAlignedRect());
+                painter.setClipRegion(outside, Qt::IntersectClip);
+
+                const QPointF s0 = viewportToDocument(storageDirty.left(), storageDirty.top());
+                const QPointF s1 = viewportToDocument(storageDirty.right(), storageDirty.top());
+                const QPointF s2 = viewportToDocument(storageDirty.left(), storageDirty.bottom());
+                const QPointF s3 = viewportToDocument(storageDirty.right(), storageDirty.bottom());
+                const double minDocX = std::min({s0.x(), s1.x(), s2.x(), s3.x()});
+                const double maxDocX = std::max({s0.x(), s1.x(), s2.x(), s3.x()});
+                const double minDocY = std::min({s0.y(), s1.y(), s2.y(), s3.y()});
+                const double maxDocY = std::max({s0.y(), s1.y(), s2.y(), s3.y()});
+                TileRect requested{
+                    static_cast<std::int64_t>(std::floor(qBound<qreal>(0, minDocX, storageRect.width()))),
+                    static_cast<std::int64_t>(std::floor(qBound<qreal>(0, minDocY, storageRect.height()))),
+                    static_cast<std::int64_t>(std::ceil(qBound<qreal>(0, maxDocX, storageRect.width()))),
+                    static_cast<std::int64_t>(std::ceil(qBound<qreal>(0, maxDocY, storageRect.height())))
+                };
+                auto overflowRange = compositeGeometry.tilesForRect(requested);
+                if (overflowRange) {
+                    for (auto ty = overflowRange->first.y; ty <= overflowRange->last.y; ++ty) {
+                        for (auto tx = overflowRange->first.x; tx <= overflowRange->last.x; ++tx) {
+                            const TilePoint tile{tx, ty};
+                            const auto bounds = compositeGeometry.tileBounds(tile);
+                            if (!bounds) continue;
+                            // Compose with a transparent background so only
+                            // artwork, never the document colour, appears on
+                            // the desk. The clip selects the part outside the
+                            // canvas for tiles straddling the edge.
+                            auto composed = CpuTileCompositor::compose(compositeGeometry, tile, list, 0U);
+                            if (!composed) continue;
+                            QImage image(static_cast<int>(composed->width), static_cast<int>(composed->height),
+                                         QImage::Format_ARGB32_Premultiplied);
+                            if (image.isNull()) continue;
+                            const std::size_t rowBytes = static_cast<std::size_t>(image.width()) * sizeof(std::uint32_t);
+                            for (int row = 0; row < image.height(); ++row)
+                                std::memcpy(image.scanLine(row),
+                                            composed->pixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(image.width()),
+                                            rowBytes);
+                            painter.drawImage(QPointF(bounds->left, bounds->top), image);
+                            ++m_compositeCount;
+                        }
+                    }
+                }
+                painter.restore();
+
+                // Canvas boundary, drawn in view space so it stays 1 px.
+                const QPointF topLeft = documentToViewport(0, 0);
+                const QPointF bottomRight = documentToViewport(m_document->width(), m_document->height());
+                const QRectF viewRect = QRectF(topLeft, bottomRight).normalized();
+                QPen boundaryUnder(QColor(16, 18, 22, 140), 2.0);
+                boundaryUnder.setCosmetic(true);
+                painter.setPen(boundaryUnder);
+                painter.setBrush(Qt::NoBrush);
+                painter.drawRect(viewRect);
+                QPen boundary(QColor(226, 229, 233, 190), 1.0);
+                boundary.setCosmetic(true);
+                painter.setPen(boundary);
+                painter.drawRect(viewRect);
+            }
 
         }
         painter.end();
