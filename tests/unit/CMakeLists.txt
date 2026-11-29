@@ -273,10 +273,8 @@ target_sources(test_shots PRIVATE ${CMAKE_SOURCE_DIR}/resources/qml.qrc)
 target_link_libraries(test_shots PRIVATE komapaint::app Qt6::Widgets Qt6::Quick)
 
 # Transform geometry is pure C++: one shared model for every content type.
-add_executable(test_transform TestTransform.cpp)
+komapaint_add_test(test_transform TestTransform.cpp)
 target_link_libraries(test_transform PRIVATE komapaint_transform)
-set_target_properties(test_transform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
-add_test(NAME test_transform COMMAND test_transform)
 
 # The document half: preview clearing, one undo command, cancel and off-canvas.
 komapaint_add_test(test_transform_session TestTransformSession.cpp)
