@@ -270,9 +270,9 @@ them.
    fully-off-canvas moves (complete: signed storage, compositor, viewport,
    persistence and undo are covered by tests; navigation polish follows).
 5. **Selection and multi-layer** — feathered selection commits as one undo step,
-   selected-layer relative transforms (selection domain outside the canvas
-   complete; multi-layer model, shared boundary and per-layer capture in
-   progress).
+   selected-layer relative transforms (complete: shared boundary, per-layer
+   capture and replay, hidden-layer opt-in, locked/material refusal, save and
+   reopen).
 6. **Advanced** — skew, perspective, corner distortion, mesh warp; only after
    the core is reliable.
 7. **Hardening** — undo/redo/persistence/performance/regression and the human
@@ -280,3 +280,28 @@ them.
 
 Phase 6 is not started before phases 2–5 are reliable. Every phase has its own
 commit and CI run.
+
+
+## Multi-layer operation
+
+The layer panel's selected set is the transform target. The active row remains
+the anchor used by the property panel; every other selected visible raster layer
+joins the same `TransformSession`. One source rectangle spans the combined
+artwork, one matrix is applied to every layer image, and one destination pass
+writes each layer's own tiles. Preview clears each captured contribution and
+draws the captured images bottom-to-top through the matrix; the layers are only
+modified on commit.
+
+`UndoStack::beginStroke(std::vector<Layer*>, label)` records one command with a
+per-tile owner. Commit, cancel, undo and redo address each layer's own store, so
+a multi-layer transform is a single logical history step. The single-layer path
+keeps its allocation-free rollback and replay behaviour; multi-layer capture
+reserves all history vectors before publishing snapshots, and hidden selected
+layers are simply not captured unless the artist enables *Include hidden
+layers*.
+
+Unsupported participants are refused with an explanation: locked layers stop
+the operation before any pixel changes, and layers containing realistic paint
+are left untouched because the raster transform cannot preserve their material
+data. Empty selected layers cost no artwork and are harmless. No layer count or
+artwork dimension is capped by the transform itself.

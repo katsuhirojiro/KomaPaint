@@ -1,12 +1,15 @@
 #include <QtTest/QtTest>
 #include "app/TransformSession.h"
 #include "canvas/CanvasDocument.h"
+#include "files/DocumentFile.h"
 #include "history/UndoStack.h"
 #include "layers/Layer.h"
 #include "layers/LayerModel.h"
 #include "region/SelectionMask.h"
 
+#include <QTemporaryDir>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 using namespace komapaint;
@@ -25,6 +28,10 @@ private slots:
     void rotationCommitKeepsSourcePivot();
     void selectedLayersTransformTogetherAndUndoEverywhere();
     void hiddenLayerIgnoredUnlessRequested();
+    void multiLayerTransformPersistsAcrossSaveReopen();
+    void multiLayerCancelRestoresEveryLayer();
+    void lockedSelectedLayerIsRefusedWithoutChangingAnything();
+    void multiLayerSelectionMovesOnlySelectedArtwork();
 };
 
 namespace {
@@ -397,4 +404,134 @@ void TestTransformSession::hiddenLayerIgnoredUnlessRequested()
     TransformSession hiddenSession;
     QVERIFY(hiddenSession.begin(&doc, nullptr, nullptr, true));
     QCOMPARE(hiddenSession.layerCount(), 2);
+}
+
+
+void TestTransformSession::multiLayerTransformPersistsAcrossSaveReopen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("multi-transform.kb"));
+    {
+        CanvasDocument doc;
+        Layer* bottom = nullptr;
+        setup(doc, bottom, QSize(64, 64));
+        doc.layers()->addLayer();
+        Layer* top = doc.layers()->layerAt(1);
+        bottom->setName(QStringLiteral("Ink"));
+        top->setName(QStringLiteral("Colour"));
+        top->setOpacity(0.5);
+        top->setBlendMode(2);
+        bottom->tiles().setPixel({10, 10}, 0xffff0000U);
+        top->tiles().setPixel({30, 30}, 0x80008000U);
+        doc.layers()->setSelectedLayerRows({0, 1});
+        TransformSession session;
+        QVERIFY(session.begin(&doc, nullptr, nullptr));
+        QVERIFY(session.preparePreview());
+        transform::TransformState next = session.state();
+        next.setTranslation(-20, -10);
+        session.setState(next);
+        QVERIFY(session.commit());
+        QVERIFY(bottom->tiles().geometry().left() < 0);
+        QString error;
+        QVERIFY2(DocumentFile::save(doc, path, &error), qPrintable(error));
+    }
+    QString error;
+    std::unique_ptr<CanvasDocument> loaded(DocumentFile::open(path, &error));
+    QVERIFY2(loaded, qPrintable(error));
+    QCOMPARE(loaded->layers()->rowCount(), 2);
+    Layer* loadedTop = nullptr;
+    Layer* loadedBottom = nullptr;
+    for (int row = 0; row < loaded->layers()->rowCount(); ++row) {
+        Layer* layer = loaded->layers()->layerAt(row);
+        if (!layer) continue;
+        if (layer->name() == QStringLiteral("Colour")) loadedTop = layer;
+        else if (layer->name() == QStringLiteral("Ink")) loadedBottom = layer;
+    }
+    QVERIFY(loadedTop && loadedBottom);
+    QCOMPARE(loadedTop->opacity(), 0.5);
+    QCOMPARE(loadedTop->blendMode(), 2);
+    QCOMPARE(loadedTop->tiles().pixel({10, 20}).value_or(0U), 0x80008000U);
+    QCOMPARE(loadedBottom->tiles().pixel({-10, 0}).value_or(0U), 0xffff0000U);
+    QCOMPARE(loaded->width(), 64);
+}
+
+
+void TestTransformSession::multiLayerCancelRestoresEveryLayer()
+{
+    CanvasDocument doc;
+    Layer* bottom = nullptr;
+    setup(doc, bottom, QSize(64, 64));
+    doc.layers()->addLayer();
+    Layer* top = doc.layers()->layerAt(1);
+    bottom->tiles().setPixel({12, 12}, 0xffff0000U);
+    top->tiles().setPixel({32, 32}, 0x80008000U);
+    doc.layers()->setSelectedLayerRows({0, 1});
+    doc.setModified(false);
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setRotationDegrees(30.0);
+    next.setTranslation(7, -3);
+    session.setState(next);
+    session.cancel();
+    QCOMPARE(bottom->tiles().pixel({12, 12}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({32, 32}).value_or(0U), 0x80008000U);
+    QCOMPARE(bottom->tiles().allocatedTiles(), std::size_t(1));
+    QCOMPARE(top->tiles().allocatedTiles(), std::size_t(1));
+    QCOMPARE(doc.isModified(), false);
+}
+
+void TestTransformSession::lockedSelectedLayerIsRefusedWithoutChangingAnything()
+{
+    CanvasDocument doc;
+    Layer* bottom = nullptr;
+    setup(doc, bottom, QSize(64, 64));
+    doc.layers()->addLayer();
+    Layer* top = doc.layers()->layerAt(1);
+    bottom->tiles().setPixel({10, 10}, 0xffff0000U);
+    top->tiles().setPixel({30, 30}, 0xff00ff00U);
+    top->setLocked(true);
+    doc.layers()->setSelectedLayerRows({0, 1});
+    TransformSession session;
+    QString error;
+    QVERIFY(!session.begin(&doc, nullptr, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!session.isActive());
+    QCOMPARE(bottom->tiles().pixel({10, 10}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({30, 30}).value_or(0U), 0xff00ff00U);
+}
+
+
+void TestTransformSession::multiLayerSelectionMovesOnlySelectedArtwork()
+{
+    CanvasDocument doc;
+    Layer* bottom = nullptr;
+    setup(doc, bottom, QSize(64, 64));
+    doc.layers()->addLayer();
+    Layer* top = doc.layers()->layerAt(1);
+    bottom->tiles().setPixel({10, 10}, 0xffff0000U);
+    bottom->tiles().setPixel({50, 50}, 0xff00ff00U);
+    top->tiles().setPixel({30, 30}, 0xff0000ffU);
+    top->tiles().setPixel({55, 55}, 0xffffff00U);
+    doc.selection().applyRectMask(0, 0, 40, 40,
+                                  std::vector<std::uint8_t>(1600, 255),
+                                  region::SelectionOp::Replace);
+    doc.notifySelectionChanged();
+    doc.layers()->setSelectedLayerRows({0, 1});
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(5, 5);
+    session.setState(next);
+    QVERIFY(session.commit());
+    QCOMPARE(bottom->tiles().pixel({15, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({35, 35}).value_or(0U), 0xff0000ffU);
+    QCOMPARE(bottom->tiles().pixel({10, 10}).value_or(0U), 0U);
+    QCOMPARE(top->tiles().pixel({30, 30}).value_or(0U), 0U);
+    QCOMPARE(bottom->tiles().pixel({50, 50}).value_or(0U), 0xff00ff00U);
+    QCOMPARE(top->tiles().pixel({55, 55}).value_or(0U), 0xffffff00U);
+    QVERIFY(doc.hasSelection());
 }

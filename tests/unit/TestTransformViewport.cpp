@@ -18,6 +18,7 @@ private slots:
     void offCanvasContentIsPaintedOutsideTheDocument();
     void dragIntoNegativeStorageCommitsAndPaints();
     void fourOffCanvasDirectionsRenderAtAnyZoomAndPan();
+    void selectedLayersShareOneViewportBoundary();
 };
 
 namespace {
@@ -205,3 +206,39 @@ void TestTransformViewport::dragIntoNegativeStorageCommitsAndPaints()
 
 QTEST_MAIN(TestTransformViewport)
 #include "TestTransformViewport.moc"
+
+
+void TestTransformViewport::selectedLayersShareOneViewportBoundary()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(64, 64));
+    doc.layers()->addLayer();
+    Layer* top = doc.layers()->layerAt(0);
+    Layer* bottom = doc.layers()->layerAt(1);
+    bottom->tiles().setPixel({10, 10}, 0xffff0000U);
+    top->tiles().setPixel({50, 50}, 0xff0000ffU);
+    doc.layers()->setSelectedLayerRows({0, 1});
+    UndoStack history;
+    CanvasViewport view;
+    view.setWidth(400);
+    view.setHeight(400);
+    view.setHistory(&history);
+    view.setDocument(&doc);
+    view.fit();
+    view.setZoom(200);
+    view.setActiveTool(QStringLiteral("transform"));
+    QVERIFY(view.transformActive());
+    QCOMPARE(view.transformLayerCount(), 2);
+    std::uint64_t ts = 1;
+    // Away from the shared pivot and the edge/corner handles.
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(20, 20), input::PointerPhase::Down, ts));
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(25, 25), input::PointerPhase::Move, ts));
+    view.injectRawPointerEvent(mouseEvent(view.documentToViewport(25, 25), input::PointerPhase::Up, ts));
+    QVERIFY(view.commitTransform());
+    QCOMPARE(bottom->tiles().pixel({15, 15}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({55, 55}).value_or(0U), 0xff0000ffU);
+    QCOMPARE(history.undoText(), QStringLiteral("Transform"));
+    history.undo();
+    QCOMPARE(bottom->tiles().pixel({10, 10}).value_or(0U), 0xffff0000U);
+    QCOMPARE(top->tiles().pixel({50, 50}).value_or(0U), 0xff0000ffU);
+}
