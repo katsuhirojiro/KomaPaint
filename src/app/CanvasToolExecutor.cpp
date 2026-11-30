@@ -85,9 +85,16 @@ Layer* activeEditableLayer(CanvasDocument* doc, QString* outError)
         if (outError) *outError = QStringLiteral("No active document.");
         return nullptr;
     }
-    auto* layer = doc->layers()->layerAt(doc->layers()->activeLayerIndex());
-    if (!layer || layer->isLocked() || !layer->isVisible()) {
-        if (outError) *outError = QStringLiteral("Select a visible, unlocked layer to edit.");
+    auto* model = doc->layers();
+    const int row = model->activeLayerIndex();
+    auto* layer = model->layerAt(row);
+    if (!layer || !model->isLayerEditable(row)) {
+        if (outError) {
+            if (layer && model->isLayerEffectivelyReference(row))
+                *outError = QStringLiteral("Layer \"%1\" is a reference layer. Reference pixels are never changed; turn off its reference status to edit it.").arg(layer->name());
+            else
+                *outError = QStringLiteral("Select a visible, unlocked layer to edit.");
+        }
         return nullptr;
     }
     return layer;
@@ -195,7 +202,7 @@ region::ReferenceSet CanvasToolExecutor::buildReferenceSet(CanvasDocument* doc, 
         desc.revision = layer->tiles().dirtyVersion() + layer->materialTiles().dirtyVersion() * 1315423911ULL;
         desc.opacity = layer->opacity();
         desc.blendMode = static_cast<BlendMode>(layer->blendMode());
-        desc.visible = layer->isVisible();
+        desc.visible = model->isLayerEffectivelyVisible(i);
         desc.selected = (i == activeIdx);
         desc.active = (i == activeIdx);
         if (layer->materialTiles().allocatedTiles() > 0) {

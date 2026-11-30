@@ -108,7 +108,7 @@ std::vector<CompositeLayer> layersFor(const CanvasDocument& document, const Requ
     auto add = [&](int row) {
         Layer* layer = model->layerAt(row);
         if (!layer) return;
-        layers.push_back(CompositeLayer{&layer->tiles(), layer->isVisible(), layer->opacity(),
+        layers.push_back(CompositeLayer{&layer->tiles(), model->isLayerEffectivelyVisible(row), layer->opacity(),
                                         static_cast<BlendMode>(layer->blendMode()), layer});
     };
     if (request.source == Source::MergedVisible) {
@@ -184,7 +184,7 @@ Availability availability(const CanvasDocument& document, const std::vector<int>
     int visibleWithArtwork = 0;
     for (int row = 0; row < model->rowCount(); ++row) {
         Layer* layer = model->layerAt(row);
-        if (!layer || !layer->isVisible()) continue;
+        if (!layer || !model->isLayerEffectivelyVisible(row)) continue;
         if (!layer->tiles().allocatedTilePoints().empty() ||
             !layer->materialTiles().allocatedTilePoints().empty()) ++visibleWithArtwork;
     }

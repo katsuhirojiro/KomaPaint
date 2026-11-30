@@ -142,6 +142,18 @@ void Layer::setColorLabel(int label)
     m_colorLabel = label;
     emit colorLabelChanged();
 }
+void Layer::setReference(bool reference)
+{
+    if (m_reference == reference) return;
+    m_reference = reference;
+    emit referenceChanged();
+}
+void Layer::setGroupId(quint64 groupId)
+{
+    if (m_groupId == groupId) return;
+    m_groupId = groupId;
+    emit groupIdChanged();
+}
 void Layer::setIndex(int i)
 {
     if (m_index == i) return;

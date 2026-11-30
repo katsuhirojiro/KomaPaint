@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include "DocumentExtension.h"
 #include "../layers/LayerModel.h"
 #include "../material/MaterialEngine.h"
 #include "../region/SelectionMask.h"
@@ -8,6 +9,7 @@
 #include <QRectF>
 #include <QSize>
 #include <QString>
+#include <utility>
 #include <vector>
 
 namespace komapaint {
@@ -56,6 +58,12 @@ public:
     // written into the .koma file, so the file format stays unchanged.
     QString documentType() const { return m_documentType; }
     void setDocumentType(const QString& type) { m_documentType = type; }
+
+    // Envelope extension blocks this build did not understand when the file
+    // was opened. They are kept byte-for-byte and written back on the next
+    // save so opening and resaving a newer project cannot discard data.
+    const QVector<DocumentExtensionBlock>& opaqueExtensions() const { return m_opaqueExtensions; }
+    void setOpaqueExtensions(QVector<DocumentExtensionBlock> blocks) { m_opaqueExtensions = std::move(blocks); }
 
     bool isModified() const { return m_modified; }
     // Marks the document as unmodified (after saving) or modified. Not
@@ -151,6 +159,7 @@ private:
     bool    m_transparent = true;
     QString m_documentType = QString::fromLatin1(IllustrationTypeId);
     material::SurfaceProfile m_surface = material::coldPressedPaper();
+    QVector<DocumentExtensionBlock> m_opaqueExtensions;
 };
 
 }  // namespace komapaint

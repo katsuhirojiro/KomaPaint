@@ -70,6 +70,8 @@ class WorkspaceState : public QObject
     Q_PROPERTY(QObject* canvasViewport READ canvasViewport WRITE setCanvasViewport
                NOTIFY canvasViewportChanged)
     Q_PROPERTY(LayerModel*     layers    READ layers    NOTIFY documentChanged)
+    // The Layers panel's folder-aware display model (LayerModel stays flat).
+    Q_PROPERTY(QObject*        layerTree READ layerTree NOTIFY documentChanged)
     Q_PROPERTY(TimelineState*  timeline  READ timeline  CONSTANT)
     Q_PROPERTY(ColorPalette*   colors    READ colors    CONSTANT)
     Q_PROPERTY(PaintMixerController* mixer READ mixer   CONSTANT)
@@ -106,6 +108,7 @@ public:
     QObject* canvasViewport() const { return m_canvasViewport; }
     void setCanvasViewport(QObject* viewport);
     LayerModel*     layers()   const { return m_document ? m_document->layers() : m_emptyLayers; }
+    QObject*        layerTree() const { return layers() ? layers()->layerTreeObject() : nullptr; }
     TimelineState*  timeline() const { return m_timeline; }
     ColorPalette*   colors()   const { return m_colors; }
     PaintMixerController* mixer() const { return m_mixer; }

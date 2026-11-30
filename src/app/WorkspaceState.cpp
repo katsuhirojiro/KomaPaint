@@ -965,7 +965,21 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
         return false;
     }
     const int active = model->activeLayerIndex();
-    const int row = active >= 0 ? std::min(active, model->rowCount()) : 0;
+    int row = active >= 0 ? std::min(active, model->rowCount()) : 0;
+    quint64 groupId = 0;
+    if (const Layer* activeLayer = model->layerAt(active)) {
+        const quint64 candidate = activeLayer->groupId();
+        // A normal folder receives the import at the active row. A reference
+        // folder cannot: the imported artwork must remain editable, so the new
+        // layer goes to the root and is appended where it cannot split a
+        // folder's contiguous block.
+        if (candidate != 0 && !model->groupEffectivelyReference(candidate)) {
+            groupId = candidate;
+        } else if (candidate != 0) {
+            row = model->rowCount();
+        }
+    }
+    layer->setGroupId(groupId);
     if (!model->insertLayer(row, layer)) {
         delete layer;
         if (error) *error = QStringLiteral("\"%1\" could not be added to the layer list. No artwork was changed.")

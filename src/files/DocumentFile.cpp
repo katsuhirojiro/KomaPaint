@@ -1,15 +1,18 @@
 #include "DocumentFile.h"
 
 #include "../canvas/CanvasDocument.h"
+#include "../canvas/DocumentExtension.h"
 #include "../canvas/TileGeometry.h"
 #include "../canvas/SparseTileStore.h"
 #include "../canvas/DirtyTileTracker.h"
 #include "../layers/Layer.h"
+#include "../layers/LayerGroup.h"
 #include "../layers/LayerModel.h"
 
 #include <QColor>
 #include <QFile>
 #include <QSaveFile>
+#include <QSet>
 #include <QSize>
 
 #include <algorithm>
@@ -291,7 +294,16 @@ struct IllustrationPayload {
     std::vector<LayerRecord> records;
     bool hasSurface = false;
     material::SurfaceProfile surface = material::coldPressedPaper();
+    // Version 9 extension data. `layerGroupIds` and `layerReferences` always
+    // have one entry per record when `hasOrganization` is true.
+    bool hasOrganization = false;
+    QVector<LayerGroup> groups;
+    QVector<quint64> layerGroupIds;
+    QVector<bool> layerReferences;
+    QVector<DocumentExtensionBlock> opaqueExtensions;
 };
+
+constexpr char LayerOrganizationTag[] = "LGRP";
 
 // Fully validates an illustration document payload stored in data[begin,end).
 // On success, *payload is filled (records borrow pointers into data, so data
@@ -546,6 +558,116 @@ bool parseIllustrationPayload(const QByteArray& data, qsizetype begin, qsizetype
     payload->title = title;
     payload->activeLayer = activeLayer;
     payload->records = std::move(records);
+    return true;
+}
+
+bool parseLayerOrganizationBlock(const char* data, qsizetype size,
+                                 IllustrationPayload* payload, const QString& path, QString* error)
+{
+    const auto fail = [&](const QString& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!payload) return fail(QStringLiteral("Internal error: no illustration payload."));
+    const QByteArray bytes = QByteArray::fromRawData(data, size);
+    Reader reader(bytes, 0, size);
+    quint32 groupCount = 0;
+    if (!reader.readU32(groupCount) || groupCount > static_cast<quint32>(reader.remaining() / 26))
+        return fail(QStringLiteral("\"%1\" has an invalid layer folder table.").arg(path));
+    payload->groups.clear();
+    payload->groups.reserve(static_cast<int>(groupCount));
+    QSet<quint64> ids;
+    for (quint32 i = 0; i < groupCount; ++i) {
+        LayerGroup group;
+        quint64 id = 0, parentId = 0;
+        quint8 visible = 0, reference = 0;
+        if (!reader.readU64(id) || !reader.readU64(parentId) || !reader.readU32(group.order)
+            || !reader.readU8(visible) || visible > 1 || !reader.readU8(reference) || reference > 1
+            || !reader.readUtf8(DocumentFile::MaxNameBytes, group.name))
+            return fail(QStringLiteral("\"%1\" has a truncated layer folder record.").arg(path));
+        if (id == 0 || ids.contains(id) || group.name.trimmed().isEmpty())
+            return fail(QStringLiteral("\"%1\" has an invalid layer folder record.").arg(path));
+        ids.insert(id);
+        group.id = id;
+        group.parentId = parentId;
+        group.visible = visible != 0;
+        group.isReference = reference != 0;
+        payload->groups.push_back(group);
+    }
+    for (const LayerGroup& group : payload->groups) {
+        if (group.parentId != 0 && !ids.contains(group.parentId))
+            return fail(QStringLiteral("\"%1\" has a layer folder with a missing parent.").arg(path));
+        quint64 parent = group.parentId;
+        int guard = 0;
+        while (parent != 0) {
+            if (parent == group.id || guard++ > payload->groups.size())
+                return fail(QStringLiteral("\"%1\" contains a cycle in its layer folders.").arg(path));
+            const LayerGroup* found = nullptr;
+            for (const LayerGroup& candidate : payload->groups)
+                if (candidate.id == parent) { found = &candidate; break; }
+            if (!found) break;
+            parent = found->parentId;
+        }
+    }
+    quint32 layerCount = 0;
+    if (!reader.readU32(layerCount) || static_cast<std::size_t>(layerCount) != payload->records.size())
+        return fail(QStringLiteral("\"%1\" has a layer folder table that does not match its layers.").arg(path));
+    payload->layerGroupIds.clear();
+    payload->layerReferences.clear();
+    payload->layerGroupIds.reserve(static_cast<int>(layerCount));
+    payload->layerReferences.reserve(static_cast<int>(layerCount));
+    for (quint32 i = 0; i < layerCount; ++i) {
+        quint64 groupId = 0;
+        quint8 reference = 0;
+        if (!reader.readU64(groupId) || !reader.readU8(reference) || reference > 1)
+            return fail(QStringLiteral("\"%1\" has a truncated layer folder assignment.").arg(path));
+        if (groupId != 0 && !ids.contains(groupId))
+            return fail(QStringLiteral("\"%1\" assigns a layer to a missing folder.").arg(path));
+        payload->layerGroupIds.push_back(groupId);
+        payload->layerReferences.push_back(reference != 0);
+    }
+    if (reader.remaining() != 0)
+        return fail(QStringLiteral("\"%1\" has trailing layer folder data.").arg(path));
+    payload->hasOrganization = true;
+    return true;
+}
+
+bool buildLayerOrganizationBlock(const LayerModel& layers, QByteArray* out, QString* error)
+{
+    const auto fail = [&](const QString& message) {
+        if (error) *error = message;
+        return false;
+    };
+    QString organizationError;
+    if (!layers.organizationValid(&organizationError))
+        return fail(organizationError + QStringLiteral(" The file was not changed."));
+    QByteArray& buffer = *out;
+    buffer.clear();
+    if (static_cast<quint64>(layers.groups().size()) > std::numeric_limits<quint32>::max())
+        return fail(QStringLiteral("The document has too many layer folders for the file format. The file was not changed."));
+    putU32(buffer, static_cast<quint32>(layers.groups().size()));
+    for (const LayerGroup& group : layers.groups()) {
+        if (group.id == 0 || group.parentId == group.id)
+            return fail(QStringLiteral("A layer folder has an invalid identity. The file was not changed."));
+        putU64(buffer, group.id);
+        putU64(buffer, group.parentId);
+        putU32(buffer, group.order);
+        putU8(buffer, group.visible ? 1 : 0);
+        putU8(buffer, group.isReference ? 1 : 0);
+        if (!putUtf8(buffer, group.name, DocumentFile::MaxNameBytes))
+            return fail(QStringLiteral("A layer folder name is too long or contains invalid Unicode. The file was not changed."));
+    }
+    if (static_cast<quint64>(layers.rowCount()) > std::numeric_limits<quint32>::max())
+        return fail(QStringLiteral("The document has too many layers for the file format. The file was not changed."));
+    putU32(buffer, static_cast<quint32>(layers.rowCount()));
+    for (int row = 0; row < layers.rowCount(); ++row) {
+        const Layer* layer = layers.layerAt(row);
+        if (!layer) return fail(QStringLiteral("Internal error: a missing layer. The file was not changed."));
+        putU64(buffer, layer->groupId());
+        putU8(buffer, layer->isReference() ? 1 : 0);
+    }
+    if (static_cast<quint64>(buffer.size()) > DocumentFile::MaxFileBytes - 64)
+        return fail(QStringLiteral("The layer folder data is too large for the file format. The file was not changed."));
     return true;
 }
 
@@ -977,6 +1099,18 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
                 return fail(QStringLiteral("The material content in \"%1\" exceeds available memory or cannot be restored.").arg(path));
         }
     }
+    if (payload.hasOrganization) {
+        if (payload.layerReferences.size() != static_cast<int>(layerCount))
+            return fail(QStringLiteral("\"%1\" has no reference status for some layers.").arg(path));
+        for (quint32 li = 0; li < layerCount; ++li) {
+            if (Layer* layer = document->layers()->layerAt(static_cast<int>(li)))
+                layer->setReference(payload.layerReferences[static_cast<int>(li)]);
+        }
+        QString organizationError;
+        if (!document->layers()->setOrganization(payload.groups, payload.layerGroupIds, &organizationError))
+            return fail(QStringLiteral("\"%1\" has invalid layer folders: %2").arg(path, organizationError));
+    }
+    document->setOpaqueExtensions(payload.opaqueExtensions);
     document->layers()->setActiveLayerIndex(static_cast<int>(payload.activeLayer));
     document->syncSelectionToStorage();
     document->setTitle(payload.title);
@@ -1027,6 +1161,17 @@ bool DocumentFile::save(const CanvasDocument& document, const QString& path, QSt
     }
     if (document.hasCustomSurfaceSettings())
         writeVersion = std::max(writeVersion, SurfaceVersion);
+    bool hasOrganization = !document.layers()->groups().isEmpty();
+    for (int row = 0; row < document.layers()->rowCount(); ++row) {
+        const auto* layer = document.layers()->layerAt(row);
+        if (layer && (layer->isReference() || layer->groupId() != 0)) hasOrganization = true;
+    }
+    if (hasOrganization || !document.opaqueExtensions().isEmpty())
+        writeVersion = std::max(writeVersion, LayerOrganizationVersion);
+    QByteArray organizationPayload;
+    if (hasOrganization
+        && !buildLayerOrganizationBlock(*document.layers(), &organizationPayload, error))
+        return false;
     QByteArray payload;
     payload.reserve(1024 * 1024);
     if (!buildIllustrationPayload(document, writeVersion, &payload, error)) return false;
@@ -1060,6 +1205,27 @@ bool DocumentFile::save(const CanvasDocument& document, const QString& path, QSt
     if (!writeChunk(payload)) return failAndCancel(QStringLiteral("Could not write \"%1\" (disk full?).").arg(path));
     QByteArray tail;
     putU32(tail, 0);                   // assetCount (shared assets reserved, unused in this version)
+    if (writeVersion >= LayerOrganizationVersion) {
+        QVector<DocumentExtensionBlock> blocks;
+        if (hasOrganization)
+            blocks.push_back(DocumentExtensionBlock{QByteArray(LayerOrganizationTag, 4), 0, organizationPayload});
+        for (const DocumentExtensionBlock& opaque : document.opaqueExtensions()) {
+            if (opaque.tag.size() != 4)
+                return failAndCancel(QStringLiteral("A preserved extension block has an invalid tag. The file was not changed."));
+            blocks.push_back(opaque);
+        }
+        if (blocks.size() > static_cast<int>(MaxExtensionBlocks))
+            return failAndCancel(QStringLiteral("The document has too many extension blocks for the file format. The file was not changed."));
+        putU32(tail, static_cast<quint32>(blocks.size()));
+        for (const DocumentExtensionBlock& block : blocks) {
+            tail.append(block.tag);
+            putU32(tail, block.flags);
+            putU64(tail, static_cast<quint64>(block.payload.size()));
+            tail.append(block.payload);
+            if (static_cast<quint64>(tail.size()) > MaxFileBytes - 32)
+                return failAndCancel(QStringLiteral("The extension data is too large for the native file format. The file was not changed."));
+        }
+    }
     if (!writeChunk(tail)) return failAndCancel(QStringLiteral("Could not write \"%1\" (disk full?).").arg(path));
     QByteArray trailer;
     putU32(trailer, crc.value());
@@ -1148,6 +1314,35 @@ CanvasDocument* DocumentFile::open(const QString& path, QString* error) try
         if (!tail.readU32(assetCount)) return fail(QStringLiteral("\"%1\" is truncated.").arg(path));
         if (assetCount != 0)
             return fail(QStringLiteral("\"%1\" uses shared assets, which this version of KomaPaint does not support yet.").arg(path));
+        if (version >= LayerOrganizationVersion) {
+            quint32 extensionCount = 0;
+            if (!tail.readU32(extensionCount) || extensionCount > MaxExtensionBlocks)
+                return fail(QStringLiteral("\"%1\" has an invalid extension table.").arg(path));
+            bool sawOrganization = false;
+            for (quint32 i = 0; i < extensionCount; ++i) {
+                const char* tagBytes = nullptr;
+                quint32 flags = 0;
+                quint64 length = 0;
+                if (!tail.readBytes(4, tagBytes) || !tail.readU32(flags) || !tail.readU64(length))
+                    return fail(QStringLiteral("\"%1\" has a truncated extension block.").arg(path));
+                if (length > static_cast<quint64>(tail.remaining()))
+                    return fail(QStringLiteral("\"%1\" has a truncated extension block.").arg(path));
+                const char* blockBytes = nullptr;
+                if (!tail.readBytes(static_cast<qsizetype>(length), blockBytes))
+                    return fail(QStringLiteral("\"%1\" has a truncated extension block.").arg(path));
+                const QByteArray tag(tagBytes, 4);
+                if (tag == QByteArray(LayerOrganizationTag, 4)) {
+                    if (sawOrganization || flags != 0)
+                        return fail(QStringLiteral("\"%1\" has an invalid layer folder extension.").arg(path));
+                    sawOrganization = true;
+                    if (!parseLayerOrganizationBlock(blockBytes, static_cast<qsizetype>(length), &payload, path, error))
+                        return nullptr;
+                } else {
+                    payload.opaqueExtensions.push_back(DocumentExtensionBlock{
+                        tag, flags, QByteArray(blockBytes, static_cast<qsizetype>(length))});
+                }
+            }
+        }
         if (tail.remaining() != 0)
             return fail(QStringLiteral("\"%1\" has trailing data.").arg(path));
     } else {

@@ -473,6 +473,7 @@ private slots:
     void subToolsLoadAndKeepTheirSettings();
     void viewToolsZoomPanAndPickColour();
     void layerIconsAct();
+    void layerFoldersAndReference();
     void thumbnailWheelResizesWithoutChangingSelection();
     void colorSelectorShapeDefaultsFollowTheme();
     void spectralMixerProducesPaintLikeColours();
@@ -2394,6 +2395,54 @@ void TestBrushUi::layerIconsAct()
     click(app, remove);
     QTRY_COMPARE(layers->rowCount(), 1);
     QTRY_VERIFY(!remove->isEnabled());
+    QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join(QLatin1Char('\n'))));
+}
+
+
+void TestBrushUi::layerFoldersAndReference()
+{
+    Running app;
+    QVERIFY(start(app, QStringLiteral("BrushUiLayerFolders")));
+    auto* layers = app.workspace.layers();
+    auto* folderButton = item(app, QStringLiteral("addFolderButton"));
+    auto* remove = item(app, QStringLiteral("deleteLayerButton"));
+    QVERIFY(folderButton && remove);
+    QVERIFY(clickNamed(app, QStringLiteral("addFolderButton")));
+    QTRY_COMPARE(layers->groups().size(), 1);
+    const quint64 folder = layers->groups().first().id;
+    QCOMPARE(layers->activeGroupId(), folder);
+    QVERIFY(item(app, QStringLiteral("groupRow%1").arg(folder)) != nullptr);
+    // A new layer created while a folder is active joins that folder.
+    QVERIFY(clickNamed(app, QStringLiteral("addLayerButton")));
+    QTRY_COMPARE(layers->rowCount(), 2);
+    int row = -1;
+    for (int i = 0; i < layers->rowCount(); ++i)
+        if (layers->layerAt(i)->groupId() == folder) row = i;
+    QVERIFY(row >= 0);
+    layers->setActiveLayerIndex(row);
+    auto* reference = item(app, QStringLiteral("layerReference%1").arg(row));
+    QVERIFY(reference && reference->isVisible());
+    QVERIFY(clickNamed(app, QStringLiteral("layerReference%1").arg(row)));
+    QTRY_VERIFY(layers->layerAt(row)->isReference());
+    QTRY_VERIFY(!remove->isEnabled());
+    QVERIFY(clickNamed(app, QStringLiteral("layerReference%1").arg(row)));
+    QTRY_VERIFY(!layers->layerAt(row)->isReference());
+    QTRY_VERIFY(remove->isEnabled());
+    // Folder reference is inherited without setting the layer's own flag.
+    auto* groupReference = item(app, QStringLiteral("groupReference%1").arg(folder));
+    QVERIFY(groupReference);
+    QVERIFY(clickNamed(app, QStringLiteral("groupReference%1").arg(folder)));
+    QTRY_VERIFY(layers->groupById(folder)->isReference);
+    QVERIFY(layers->isLayerEffectivelyReference(row));
+    QVERIFY(!layers->layerAt(row)->isReference());
+    QTRY_VERIFY(!remove->isEnabled());
+    QVERIFY(clickNamed(app, QStringLiteral("groupReference%1").arg(folder)));
+    QTRY_VERIFY(!layers->groupById(folder)->isReference);
+    QVERIFY(!layers->isLayerEffectivelyReference(row));
+    // Deleting the folder reparents the layer; it never deletes artwork.
+    layers->removeGroup(folder);
+    QCOMPARE(layers->rowCount(), 2);
+    QVERIFY(layers->layerAt(row)->groupId() == 0);
     QVERIFY2(app.warnings.isEmpty(), qPrintable(app.warnings.join(QLatin1Char('\n'))));
 }
 

@@ -20,6 +20,8 @@ class Layer : public QObject
     Q_PROPERTY(qreal   opacity     READ opacity     WRITE setOpacity     NOTIFY opacityChanged)
     Q_PROPERTY(int     blendMode   READ blendMode   WRITE setBlendMode   NOTIFY blendModeChanged)
     Q_PROPERTY(int     colorLabel  READ colorLabel  WRITE setColorLabel  NOTIFY colorLabelChanged)
+    Q_PROPERTY(bool    reference   READ isReference WRITE setReference   NOTIFY referenceChanged)
+    Q_PROPERTY(qulonglong groupId  READ groupId     WRITE setGroupId     NOTIFY groupIdChanged)
     Q_PROPERTY(int     index       READ index       WRITE setIndex       NOTIFY indexChanged)
 
 public:
@@ -37,6 +39,11 @@ public:
     qreal   opacity()   const { return m_opacity; }
     int     blendMode() const { return m_blendMode; }
     int     colorLabel() const { return m_colorLabel; }
+    // Explicit reference status. A layer can also be a reference because an
+    // ancestor folder is one; that inherited status lives in LayerModel. Only
+    // an explicit user action clears this flag.
+    bool    isReference() const { return m_reference; }
+    quint64 groupId() const { return m_groupId; }
     int     index()     const { return m_index; }
 
     // Document-fit pixels for a small, transparent per-layer UI thumbnail.
@@ -50,6 +57,8 @@ public slots:
     void setOpacity(qreal opacity);
     void setBlendMode(int mode);
     void setColorLabel(int label);
+    void setReference(bool reference);
+    void setGroupId(quint64 groupId);
     void setIndex(int index);
 
 signals:
@@ -60,6 +69,8 @@ signals:
     void opacityChanged();
     void blendModeChanged();
     void colorLabelChanged();
+    void referenceChanged();
+    void groupIdChanged();
     void indexChanged();
 
 private:
@@ -71,6 +82,8 @@ private:
     qreal   m_opacity = 1.0;
     int     m_blendMode = 0;
     int     m_colorLabel = 0;
+    bool    m_reference = false;
+    quint64 m_groupId = 0;
     int     m_index   = 0;
 };
 

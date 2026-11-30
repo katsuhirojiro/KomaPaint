@@ -82,6 +82,57 @@ static QByteArray minimalValidV2()
     return toVersion2Envelope(illustrationPayload());
 }
 
+
+static quint16 fileVersion(const QByteArray& bytes)
+{
+    if (bytes.size() < 11) return 0;
+    return static_cast<quint16>(static_cast<quint8>(bytes[9]))
+        | (static_cast<quint16>(static_cast<quint8>(bytes[10])) << 8);
+}
+
+static quint32 readU32At(const QByteArray& bytes, qsizetype offset)
+{
+    if (offset < 0 || offset + 4 > bytes.size()) return 0;
+    return static_cast<quint32>(static_cast<quint8>(bytes[offset]))
+        | (static_cast<quint32>(static_cast<quint8>(bytes[offset + 1])) << 8)
+        | (static_cast<quint32>(static_cast<quint8>(bytes[offset + 2])) << 16)
+        | (static_cast<quint32>(static_cast<quint8>(bytes[offset + 3])) << 24);
+}
+
+static void writeU32At(QByteArray& bytes, qsizetype offset, quint32 value)
+{
+    for (int i = 0; i < 4; ++i)
+        bytes[offset + i] = static_cast<char>((value >> (8 * i)) & 0xff);
+}
+
+static QByteArray withCrc(QByteArray content)
+{
+    const quint32 crc = DocumentFile::crc32(content);
+    for (int i = 0; i < 4; ++i)
+        content.append(static_cast<char>((crc >> (8 * i)) & 0xff));
+    return content;
+}
+
+static QByteArray appendUnknownExtension(const QByteArray& file, const QByteArray& tag,
+                                         const QByteArray& payload)
+{
+    Q_ASSERT(file.size() > 32);
+    const quint64 payloadLength = static_cast<quint64>(readU32At(file, 16))
+        | (static_cast<quint64>(readU32At(file, 20)) << 32);
+    const qsizetype payloadEnd = 24 + static_cast<qsizetype>(payloadLength);
+    const qsizetype extensionCountOffset = payloadEnd + 4;
+    QByteArray content = file.left(file.size() - 4);
+    const quint32 count = readU32At(content, extensionCountOffset);
+    writeU32At(content, extensionCountOffset, count + 1);
+    content.append(tag);
+    FileBuilder length;
+    length.u32(0);                 // flags
+    length.u64(static_cast<quint64>(payload.size()));
+    content.append(length.bytes);
+    content.append(payload);
+    return withCrc(content);
+}
+
 static bool writeFile(const QString& path, const QByteArray& bytes)
 {
     QFile f(path);
@@ -109,6 +160,9 @@ private slots:
     void saveRejectsUnrepresentableDocumentsWithoutChangingFile();
     void transparentBackgroundPreservesHiddenColor();
     void openRejectsSparseTileAmplification();
+    void v9FoldersReferencesAndUnknownExtensionsRoundTrip();
+    void v9SaveFailureLeavesPreviousFileUntouched();
+    void v9RejectsInvalidExtensionTable();
 };
 
 void TestDocumentFile::negativeStorageOriginRoundTrips()
@@ -844,6 +898,138 @@ void TestDocumentFile::legacyVersion1CorruptionRejected()
     badVersion[9] = static_cast<char>(7);
     // (CRC will no longer match either, but version rejection must also be safe.)
     tryBytes(QStringLiteral("legacy-unknown-version.koma"), badVersion);
+}
+
+
+void TestDocumentFile::v9FoldersReferencesAndUnknownExtensionsRoundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("v9.koma"));
+    quint64 folderId = 0;
+    {
+        CanvasDocument doc;
+        doc.setSize(QSize(64, 64));
+        doc.setTransparentBackground(true);
+        auto* first = doc.layers()->layerAt(0);
+        QVERIFY(first);
+        QCOMPARE(first->tiles().setPixel({4, 5}, 0x80402010U), SparseTileStore::WriteResult::Changed);
+        first->setReference(true);
+        folderId = doc.layers()->addGroup(QStringLiteral("Ink"), 0);
+        doc.layers()->addLayer();
+        QCOMPARE(doc.layers()->layerAt(1)->groupId(), folderId);
+        QString error;
+        QVERIFY2(DocumentFile::save(doc, path, &error), qPrintable(error));
+    }
+    QFile saved(path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    const QByteArray v9 = saved.readAll();
+    QCOMPARE(fileVersion(v9), quint16(DocumentFile::FormatVersion));
+    QCOMPARE(quint16(DocumentFile::FormatVersion), quint16(9));
+
+    const QByteArray tag("XTRA", 4);
+    const QByteArray future("future-extension-payload");
+    const QByteArray withExtension = appendUnknownExtension(v9, tag, future);
+    const QString extendedPath = dir.filePath(QStringLiteral("v9-unknown.koma"));
+    QVERIFY(writeFile(extendedPath, withExtension));
+
+    QString error;
+    std::unique_ptr<CanvasDocument> loaded(DocumentFile::open(extendedPath, &error));
+    QVERIFY2(loaded != nullptr, qPrintable(error));
+    QCOMPARE(loaded->layers()->groups().size(), 1);
+    QCOMPARE(loaded->layers()->groups().first().name, QStringLiteral("Ink"));
+    QCOMPARE(loaded->opaqueExtensions().size(), 1);
+    QCOMPARE(loaded->opaqueExtensions().first().tag, tag);
+    QCOMPARE(loaded->opaqueExtensions().first().payload, future);
+    QVERIFY(loaded->layers()->layerAt(0)->isReference());
+    QVERIFY(loaded->layers()->isLayerEffectivelyReference(0));
+    QCOMPARE(loaded->layers()->layerAt(0)->tiles().pixel({4, 5}).value(), 0x80402010U);
+    QCOMPARE(loaded->layers()->layerAt(1)->groupId(), folderId);
+
+    const QString resavedPath = dir.filePath(QStringLiteral("v9-resaved.koma"));
+    QVERIFY2(DocumentFile::save(*loaded, resavedPath, &error), qPrintable(error));
+    QFile resaved(resavedPath);
+    QVERIFY(resaved.open(QIODevice::ReadOnly));
+    const QByteArray bytes = resaved.readAll();
+    QCOMPARE(fileVersion(bytes), quint16(9));
+    const quint64 payloadLength = static_cast<quint64>(readU32At(bytes, 16))
+        | (static_cast<quint64>(readU32At(bytes, 20)) << 32);
+    const qsizetype extensionCountOffset = 24 + static_cast<qsizetype>(payloadLength) + 4;
+    QCOMPARE(readU32At(bytes, extensionCountOffset), quint32(2));
+    QVERIFY(bytes.contains(tag));
+    QVERIFY(bytes.contains(future));
+
+    std::unique_ptr<CanvasDocument> reopened(DocumentFile::open(resavedPath, &error));
+    QVERIFY2(reopened != nullptr, qPrintable(error));
+    QCOMPARE(reopened->opaqueExtensions().size(), 1);
+    QCOMPARE(reopened->opaqueExtensions().first().payload, future);
+    QCOMPARE(reopened->layers()->groups().size(), 1);
+    QVERIFY(reopened->layers()->layerAt(0)->isReference());
+}
+
+void TestDocumentFile::v9SaveFailureLeavesPreviousFileUntouched()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("existing.koma"));
+    {
+        CanvasDocument doc;
+        doc.setSize(QSize(32, 32));
+        doc.layers()->layerAt(0)->tiles().setPixel({1, 1}, 0xff112233U);
+        QString error;
+        QVERIFY2(DocumentFile::save(doc, path, &error), qPrintable(error));
+    }
+    QFile before(path);
+    QVERIFY(before.open(QIODevice::ReadOnly));
+    const QByteArray original = before.readAll();
+    before.close();
+
+    CanvasDocument invalid;
+    invalid.setSize(QSize(32, 32));
+    invalid.layers()->addLayer();
+    invalid.layers()->addLayer();
+    const quint64 folder = invalid.layers()->addGroup(QStringLiteral("Broken"), 0);
+    // A folder's layers must be one contiguous block. Creating this state
+    // directly (as a corrupt or future writer might) must fail the save rather
+    // than write a file this build cannot reopen.
+    invalid.layers()->layerAt(0)->setGroupId(folder);
+    invalid.layers()->layerAt(2)->setGroupId(folder);
+    QString error;
+    QVERIFY(!DocumentFile::save(invalid, path, &error));
+    QVERIFY(!error.isEmpty());
+    QFile after(path);
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    QCOMPARE(after.readAll(), original);
+}
+
+void TestDocumentFile::v9RejectsInvalidExtensionTable()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString goodPath = dir.filePath(QStringLiteral("good-v9.koma"));
+    {
+        CanvasDocument doc;
+        doc.setSize(QSize(32, 32));
+        doc.layers()->addGroup(QStringLiteral("Folder"), 0);
+        QString error;
+        QVERIFY2(DocumentFile::save(doc, goodPath, &error), qPrintable(error));
+    }
+    QFile good(goodPath);
+    QVERIFY(good.open(QIODevice::ReadOnly));
+    const QByteArray bytes = good.readAll();
+    QCOMPARE(fileVersion(bytes), quint16(9));
+    const quint64 payloadLength = static_cast<quint64>(readU32At(bytes, 16))
+        | (static_cast<quint64>(readU32At(bytes, 20)) << 32);
+    const qsizetype extensionCountOffset = 24 + static_cast<qsizetype>(payloadLength) + 4;
+    QByteArray content = bytes.left(bytes.size() - 4);
+    writeU32At(content, extensionCountOffset, 1000); // above the protocol bound
+    const QByteArray corrupted = withCrc(content);
+    const QString badPath = dir.filePath(QStringLiteral("bad-v9.koma"));
+    QVERIFY(writeFile(badPath, corrupted));
+    QString error;
+    std::unique_ptr<CanvasDocument> rejected(DocumentFile::open(badPath, &error));
+    QVERIFY(rejected == nullptr);
+    QVERIFY(!error.isEmpty());
 }
 
 QTEST_APPLESS_MAIN(TestDocumentFile)

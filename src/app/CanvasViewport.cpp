@@ -785,7 +785,8 @@ std::vector<CompositeLayer> CanvasViewport::layers() const
     result.reserve(static_cast<std::size_t>(model->rowCount()));
     for (int i = 0; i < model->rowCount(); ++i) {
         auto* l = model->layerAt(i);
-        result.push_back({&l->tiles(), l->isVisible(), l->opacity(), static_cast<BlendMode>(l->blendMode()), l});
+        result.push_back({&l->tiles(), model->isLayerEffectivelyVisible(i), l->opacity(),
+                          static_cast<BlendMode>(l->blendMode()), l});
     }
     return result;
 }
@@ -911,10 +912,14 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
         return false;
 
     auto* model = m_document->layers();
-    auto* layer = model->layerAt(model->activeLayerIndex());
+    const int activeRow = model->activeLayerIndex();
+    auto* layer = model->layerAt(activeRow);
 
-    if (!layer || layer->isLocked() || !layer->isVisible()) {
-        emit strokeError(QStringLiteral("Select a visible, unlocked layer to paint."));
+    if (!layer || !model->isLayerEditable(activeRow)) {
+        if (layer && model->isLayerEffectivelyReference(activeRow))
+            emit strokeError(QStringLiteral("Layer \"%1\" is a reference layer. Reference pixels are never changed; turn off its reference status to paint on it.").arg(layer->name()));
+        else
+            emit strokeError(QStringLiteral("Select a visible, unlocked layer to paint."));
         return false;
     }
     if (!brush->nativeBrushIssue().isEmpty()) {
@@ -1164,8 +1169,10 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
 void CanvasViewport::continueStrokeSample(const input::PointerSample& sample)
 {
     if ((!m_stroke && !m_materialStroke) || !m_strokeLayer || !m_document) { cancelStroke(); return; }
-    if (m_strokeLayer->isLocked() || !m_strokeLayer->isVisible() ||
-        m_document->layers()->layerAt(m_document->layers()->activeLayerIndex()) != m_strokeLayer) {
+    const int activeRow = m_document->layers()->activeLayerIndex();
+    if (m_strokeLayer->isLocked() || !m_document->layers()->isLayerEffectivelyVisible(activeRow)
+        || m_document->layers()->isLayerEffectivelyReference(activeRow)
+        || m_document->layers()->layerAt(activeRow) != m_strokeLayer) {
         cancelStroke(); return;
     }
     const InputSample filtered = m_stabilizer.filter({
@@ -1202,8 +1209,10 @@ void CanvasViewport::continueStrokeSample(const input::PointerSample& sample)
 void CanvasViewport::endStrokeSample(const input::PointerSample& sample)
 {
     if ((!m_stroke && !m_materialStroke) || !m_strokeLayer || !m_document) { cancelStroke(); return; }
-    if (m_strokeLayer->isLocked() || !m_strokeLayer->isVisible() ||
-        m_document->layers()->layerAt(m_document->layers()->activeLayerIndex()) != m_strokeLayer) {
+    const int activeRow = m_document->layers()->activeLayerIndex();
+    if (m_strokeLayer->isLocked() || !m_document->layers()->isLayerEffectivelyVisible(activeRow)
+        || m_document->layers()->isLayerEffectivelyReference(activeRow)
+        || m_document->layers()->layerAt(activeRow) != m_strokeLayer) {
         cancelStroke(); return;
     }
     const bool materialStroke = bool(m_materialStroke);

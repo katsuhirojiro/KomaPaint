@@ -287,6 +287,11 @@ bool LevelsController::beginDocument(CanvasDocument* document, Layer* layer, Und
         setError(tr("The active layer is locked. Unlock it in the Layers panel first."));
         return false;
     }
+    const int activeRow = document->layers()->rowCount() > 0 ? document->layers()->activeLayerIndex() : -1;
+    if (document->layers()->isLayerEffectivelyReference(activeRow)) {
+        setError(tr("The active layer is a reference layer. Reference pixels are never changed; turn off its reference status first."));
+        return false;
+    }
     if (!layer->materialTiles().allocatedTilePoints().empty()) {
         setError(tr("This layer contains Realistic painting, which is stored as pigment rather than RGB. "
                     "Levels adjusts raster colour; paint on a raster layer or flatten the material first."));

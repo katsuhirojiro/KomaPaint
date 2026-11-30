@@ -41,6 +41,7 @@ Design goals, in order:
 | 6 | read/write | Adds the document substrate profile at the end of the illustration payload. Written when custom surface settings or material content exists. |
 | 7 | read/write | Adds per-layer storage width/height before the tile-rectangle count. Written when any layer storage is larger than the document canvas, so a full-resolution import is not resampled or clipped. |
 | 8 | read/write | Adds the signed per-layer storage origin after width/height. Tile-rectangle and material-pixel coordinates are signed, so artwork may extend left and above the canvas as well as right and below. Written whenever any layer origin is non-zero. |
+| 9 | read/write | Adds an extension section after the shared-asset count. The known `LGRP` block stores nested layer folders and explicit reference-layer flags. Unknown blocks are retained byte-for-byte and written back on save. Written whenever folders, reference layers, or preserved extension data exist. |
 
 **Extension rule.** Only `.koma` is ever used. The extension is purely a
 convention for the operating system and the file dialogs — serialization
@@ -135,6 +136,51 @@ and is never used to silently grow the canvas. On import, KomaPaint grows every
 layer's storage to hold an image at original resolution rather than resampling
 it.
 
+### Version 9 extension section and layer folders
+
+Version 9 keeps the version 8 illustration payload unchanged. After the
+shared-asset count it adds:
+
+```
+quint32 extensionCount                 (at most 64)
+repeat extensionCount times:
+    4 bytes tag                        (ASCII, exactly four bytes)
+    quint32 flags                      (0 for tags defined here)
+    quint64 payloadLength
+    payloadLength bytes
+```
+
+The known tag `LGRP` payload is:
+
+```
+quint32 groupCount
+repeat groupCount times:
+    quint64 id                         (non-zero, unique)
+    quint64 parentId                   (0 = root)
+    quint32 order                      (sibling order for empty folders)
+    quint8  visible                    (0 or 1)
+    quint8  reference                  (0 or 1)
+    UTF-8 name                         (quint32 byte length + bytes)
+quint32 layerCount                     (must equal the payload layer count)
+repeat layerCount times:
+    quint64 groupId                    (0 = root)
+    quint8  explicitReference          (0 or 1)
+```
+
+Folder ids and parent links are validated (unique, existing parent, no
+cycles) before the document is built. A folder's layers must occupy one
+contiguous block of flat layer rows; a file that interleaves a folder's layers
+with unrelated layers is rejected. Nested depth and folder count are limited
+only by the file-size and extension-count bounds, not by a fixed UI depth.
+Deleting a folder reparents its children; it never deletes artwork. A
+reference folder makes every descendant effectively read-only without
+changing each layer's explicit reference flag.
+
+Unknown extension blocks are preserved exactly, including `flags` and payload,
+and written after the regenerated `LGRP` block. Opening and resaving a newer
+file therefore cannot discard data this build does not understand. Version 8
+files have no extension section and load exactly as before.
+
 ### Version 4 material data
 
 Version 4 retains the version 3 envelope, layer metadata and digital ARGB
@@ -185,21 +231,22 @@ offset  size    field
 
 ## Compatibility and migration
 
-* **Opening.** This build reads version 1 through 7 files
+* **Opening.** This build reads version 1 through 9 files
   transparently. Version 1 files were produced by earlier KomaPaint builds
   and use the same extension, the same magic and the same illustration
   payload; opening them is lossless and changes nothing on disk.
 * **Saving.** Default digital-only layer metadata is written as version 2;
   non-default blend or label metadata requires version 3; material-painted
   content requires version 5; a layer storage extent larger than the canvas
-  requires version 7. Saving an older file migrates it to the required
+  requires version 7; folders, reference layers or preserved extension blocks
+  require version 9. Saving an older file migrates it to the required
   version **in place** —
   the file is never renamed or left in a half-written state (see *Save
   safety* below), and the artwork round-trips exactly.
 * **No competing extensions.** There is no legacy/temporary extension to
   support: `.koma` has been the only native extension since the first
   persisted build. Older files are the version 1 files described here.
-* **Unknown versions.** A file with a version other than 1 through 7 is
+* **Unknown versions.** A file with a version other than 1 through 9 is
   rejected with a clear error before any construction happens. A file that
   uses reserved document kinds (comic page / comic project) or declares a
   non-empty shared asset section is rejected as *"uses features this
@@ -263,6 +310,8 @@ are out of scope for the current milestone.
 ## What is intentionally absent
 
 * Comic pages, multi-page projects and shared assets (reserved only).
+* Layer folders are persisted through the version 9 `LGRP` extension block,
+  not by changing the version 8 layer record layout.
 * Undo history (never serialized).
 * Layer selection state is kept (`active layer index`); masks and groups do
   not exist yet and therefore cannot appear.

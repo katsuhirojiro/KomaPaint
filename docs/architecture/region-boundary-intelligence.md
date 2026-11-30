@@ -167,25 +167,31 @@ the new eraser.
   choice does not select the selected-layer mode.
 * The reference chooser also reads `"selected_and_below"`, a value the setter
   never stores.
-* `Layer` has no reference flag. A repository-wide search for reference-layer
-  concepts in `src/layers`, `src/files` and the workspace state found only these
-  region modes and incidental text.
-* `LayerModel` is a flat list. There is no folder/group node; the Layers panel’s
-  folder button is deliberately disabled.
+* At the Part 0 audit, `Layer` had no reference flag and a repository-wide
+  search for reference-layer concepts found only the region modes and
+  incidental text. **Part 1 has since implemented `Layer::isReference` and
+  `LayerModel::isLayerEffectivelyReference`** (inheritance from folders
+  included); this section records the audit, not the current capability.
+* At the Part 0 audit, `LayerModel` was a flat list with no folder node and the
+  Layers panel’s folder button was deliberately disabled. **Part 1 has since
+  added the `LayerGroup` registry and a folder-aware `LayerTreeModel` display
+  proxy**, while keeping `LayerModel`’s flat rows as the paint/history order.
 * Colour labels are real: eight labels, a swatch menu, multi-selection outline
   and persistence in `DocumentFile` v3+.
-* `.koma` v8 therefore preserves colour labels and signed extents but cannot
-  preserve reference status or folders. Saving a reference layer today would
-  lose that status.
+* At the audit, `.koma` v8 preserved colour labels and signed extents but could
+  not preserve reference status or folders. **Part 1 adds v9**, with the
+  compatibility and extension-preservation contract described in §3.5.
 
 ### 1.4 Selection, history and cancellation
 
 * `SelectionMask` has already been migrated to signed sparse tiles and is a good
   output target for the wand. Existing rectangle/lasso/transform code uses it.
-* There is no undo entry for a selection change. Magic Wand currently mutates
-  the selection outside history. The programme must decide to add selection
-  history (recommended) or explicitly document that wand selection is not
-  undoable. Section 7 recommends a compact selection command.
+* Selection history now exists: `CanvasDocument::pushSelectionSnapshot`,
+  `undoSelection` and `redoSelection` keep compact `SelectionMask::Snapshot`
+  entries separate from `UndoStack`. Magic Wand can therefore push one
+  selection snapshot per wand gesture without inventing a second history.
+  Pixel tools still own `UndoStack` transactions; selection history never
+  rewrites layer pixels, and a pixel undo never rewrites the selection.
 * `UndoStack::beginStroke(const std::vector<Layer*>&)` supports one command
   spanning several target layers, which is exactly what Smart Eraser needs for
   a multi-layer selected target.
@@ -815,22 +821,26 @@ first locking every interior region.
 `Layer` gains:
 
 ```cpp
-Q_PROPERTY(bool isReference READ isReference WRITE setReference NOTIFY referenceChanged)
-Q_PROPERTY(quint64 groupId READ groupId ...)
+Q_PROPERTY(bool reference READ isReference WRITE setReference NOTIFY referenceChanged)
+Q_PROPERTY(qulonglong groupId READ groupId WRITE setGroupId NOTIFY groupIdChanged)
 ```
 
-and effective read-only state:
+The explicit flag lives on `Layer`; inherited status and the editability
+predicate live on `LayerModel` so there is one authority for folder ancestry:
 
 ```cpp
-bool isReference() const;
-bool isEffectivelyReadOnly() const; // locked || reference
+bool Layer::isReference() const;                 // explicit only
+bool LayerModel::groupEffectivelyReference(quint64 groupId) const;
+bool LayerModel::isLayerEffectivelyReference(int row) const;
+bool LayerModel::isLayerEditable(int row) const; // visible && !locked && !reference
 ```
 
 Reference is not lock. A reference layer keeps its own visibility and can be
 selected for sampling; it cannot be painted, erased, filled, transformed,
-cleared or resized by an edit command. The UI offers an explicit “Allow editing
-of this reference layer” action that turns the reference flag off after a clear
-confirmation; it never silently ignores the flag.
+level-adjusted, cleared or deleted by an edit command. The UI offers an explicit
+reference toggle on the layer and folder rows; turning the flag/folder off is
+the only way to release protection, and moving out of a reference folder keeps
+the layer explicitly referenced rather than silently unreferencing it.
 
 Colour label and reference status are displayed separately: a colour swatch and
 a lighthouse-like reference marker. Their menus are separate.
@@ -867,33 +877,45 @@ semantics work; advanced group compositing is out of scope.
 
 #### File format v9
 
-`DocumentFile` v9 adds to the v8 layout:
+Version 9 keeps the version 8 layer-record layout unchanged. It appends an
+extension table after the shared-asset count:
 
-* `u8 flags`: bit 0 = reference layer;
-* `u64 groupId`;
-* a group table: count, then each group's id, parent id, name, visible,
-  reference flag and order.
+```
+u32 extensionCount
+each: 4-byte tag, u32 flags, u64 length, length bytes
+```
+
+The known `LGRP` block stores the folder table and the per-layer organisation:
+
+```
+u32 groupCount
+each: u64 id, u64 parentId, u32 order, u8 visible, u8 reference, UTF-8 name
+u32 layerCount
+each: u64 groupId, u8 explicitReference
+```
+
+This choice keeps the v8 parser and every existing pixel/material record
+unambiguous. Unknown extension tags, their `flags` and their payloads are
+retained verbatim in `CanvasDocument::opaqueExtensions()` and written back
+after the regenerated `LGRP` block, so opening and resaving a newer project
+cannot discard data this build does not understand.
 
 Validation:
 
-* unknown flag bits are rejected;
-* group ids are unique and nonzero;
-* parent ids exist or are root;
-* cycles are rejected;
+* group ids are unique and nonzero, names are valid UTF-8 within the existing
+  name cap;
+* parent ids exist or are root, and cycles are rejected;
 * layer group ids exist or are root;
-* names honour the existing length cap;
+* a folder’s layers occupy one contiguous run of flat layer rows (a corrupt or
+  interleaved assignment is rejected rather than silently reordered);
+* unknown extension tags are preserved but never interpreted;
 * v8 and earlier open with no groups and reference off;
-* v9 is never written by a build that cannot read it.
+* v9 is written only when folders, reference flags or preserved extension data
+  exist; a build that cannot read v9 therefore never creates one by accident.
 
-The fields above are a semantic contract; the exact byte order is documented in
-`docs/architecture/file-format.md` as part of Part 1. The group table is written
-once per document, after all layer records and before the surface section. The
-new layer flags and group id are read immediately after the existing colour
-label in v9. Pre-v9 files do not contain those bytes and default to reference off
-and root group, so v8 records remain unambiguous.
-
+The exact byte order is documented in `docs/architecture/file-format.md`.
 The format stays strict and atomic. A failed save does not replace the previous
-file.
+file; organisation is validated before the destination is opened.
 
 ### 3.6 UI contract
 
@@ -1581,13 +1603,16 @@ old extent. If expansion cannot be allocated, the operation fails atomically.
 
 ### 8.7 Persistence and compatibility
 
-* v8 already stores signed origins and extents; v9 adds reference/group fields.
-* A v8 file opens with reference off and root group.
-* A v9 file cannot be read by an older build; the older build rejects it
-  explicitly rather than discarding fields.
+* v8 stores signed origins and extents; v9 adds the `LGRP` extension block for
+  folders and reference flags, plus verbatim retention of unknown blocks.
+* A v8 file opens with reference off and root group. A v9 file cannot be read
+  by an older build; the older build rejects it explicitly rather than
+  discarding fields.
 * Colour labels and reference status survive save/reopen. Undoing a pixel edit
   does not alter layer metadata; metadata changes are separate actions.
 * Reference folders with cycles or missing parents are rejected on load.
+* Unknown extension blocks (including their flags) survive load/resave and are
+  covered by a round-trip test.
 
 ---
 
@@ -1770,6 +1795,13 @@ Part 1 Reference/folder metadata
 
 ### Part 1 — Reference and layer-label infrastructure
 
+**Status:** implemented in this branch, pending final CI and review. Actual
+files: `Layer.{h,cpp}`, `LayerModel.{h,cpp}`, new `LayerGroup.h`, new
+`LayerTreeModel.{h,cpp}`, `DocumentFile.{h,cpp}`, `CanvasDocument.h`, every
+pixel-editing entry point, `LayersPanel.qml`, `TestLayers`, `TestDocumentFile`,
+`TestCanvasViewport`, `TestBrushUi`, and both architecture documents. The
+remaining bullets below are the approved scope and are all present.
+
 **Deliverable**
 
 * `Layer::isReference`, reference-aware read-only guards in every edit path;
@@ -1783,9 +1815,11 @@ Part 1 Reference/folder metadata
   parent rather than deleting artwork;
 * remove the broken `selected_and_below` QML mapping.
 
-**Files**: `src/layers/Layer.*`, `LayerModel.*`, new `LayerGroups.*`,
-`src/files/DocumentFile.*`, `src/app/CanvasToolExecutor.*`, Layers panel QML,
-format tests.
+**Files**: `src/layers/Layer.*`, `LayerModel.*`, `LayerGroup.h`,
+`LayerTreeModel.*`, `ReferencePolicy.*`, `src/files/DocumentFile.*`,
+`src/canvas/DocumentExtension.h`, `src/app/CanvasToolExecutor.*`,
+`CanvasViewport.*`, `LevelsController.*`, `TransformSession.*`,
+`WorkspaceState.*`, Layers panel QML, format and UI tests.
 
 **Acceptance**: metadata round-trip, reference layers cannot be painted even by
 a normal brush, v8 fixtures open, v9 rejects cycles, selected multi-layer set is

@@ -4,6 +4,11 @@ add_library(komapaint_layers STATIC
     Layer.cpp
     LayerModel.h
     LayerModel.cpp
+    LayerGroup.h
+    LayerTreeModel.h
+    LayerTreeModel.cpp
+    ReferencePolicy.h
+    ReferencePolicy.cpp
 )
 target_include_directories(komapaint_layers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..)

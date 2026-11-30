@@ -126,13 +126,13 @@ originals are kept in `originals/layers/` and the corrected files are here.
 |--------------------------------|------------------------|--------------------------------------------------------------------------------------|-----------------|
 | `layers/lock.png`              | `Alphalock.png`        | Lock / unlock the layer: attribute bar button and row toggle (dimmed while unlocked) | Works           |
 | `layers/lock-transparency.png` | `Transparencylock.png` | Lock transparent pixels (attribute bar)                                              | No function yet |
-| `layers/reference.png`         | `Referencelayer.png`   | Set as reference layer (attribute bar)                                               | No function yet |
+| `layers/reference.png`         | `Referencelayer.png`   | Set / clear a layer or folder as a reference (layer row and folder row)              | Works           |
 | `layers/mask.png`              | `Mask.png`             | Layer mask (attribute bar)                                                           | No function yet |
 | `layers/merge-down.png`        | `Merge.png`            | Merge with the layer below (attribute bar)                                           | No function yet |
 | `layers/visible.png`           | `Layervis.png`         | Row toggle: show / hide the layer (dimmed while hidden)                              | Works           |
 | `layers/new-raster.png`        | `Raster.png`           | New raster layer (command bar)                                                       | Works           |
 | `layers/new-vector.png`        | `Vector.png`           | New vector layer (command bar)                                                       | No function yet |
-| `layers/folder.png`            | `Folder.png`           | New layer folder (command bar)                                                       | No function yet |
+| `layers/folder.png`            | `Folder.png`           | New layer folder; folder headers use it for nested groups (command bar)              | Works           |
 | `layers/adjustment-layer.png`  | `Adjlayer.png`         | New adjustment layer (command bar)                                                   | No function yet |
 | `layers/move.png`              | `Layermove.png`        | Label of the "move layer up / down" pair (command bar)                               | Works           |
 | `layers/delete.png`            | `Layerdelete.png`      | Delete the selected layer (command bar)                                              | Works           |

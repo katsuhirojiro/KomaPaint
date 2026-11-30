@@ -1,5 +1,6 @@
 #include <QtTest/QtTest>
 #include "app/CanvasViewport.h"
+#include "app/CanvasToolExecutor.h"
 #include "app/MixerSurfaceItem.h"
 #include "app/WorkspaceState.h"
 #include "app/DockModel.h"
@@ -185,6 +186,18 @@ void TestCanvasViewport::brushInputAndLayerRules()
     layer->setLocked(false); layer->setVisible(false);
     QVERIFY(!view.beginStroke(point.x(), point.y(), 1, &brush, Qt::blue));
     layer->setVisible(true);
+    // Reference status protects every edit path, not only the brush.
+    const quint32 beforeReference = layer->tiles().pixel({300, 200}).value();
+    layer->setReference(true);
+    QVERIFY(!view.beginStroke(point.x(), point.y(), 1, &brush, Qt::blue));
+    QCOMPARE(layer->tiles().pixel({300, 200}).value(), beforeReference);
+    doc.selectAll();
+    QString referenceError;
+    QVERIFY(!CanvasToolExecutor::clearSelectionContent(&doc, &history, &brush, &referenceError));
+    QVERIFY(referenceError.contains(QStringLiteral("reference"), Qt::CaseInsensitive));
+    QCOMPARE(layer->tiles().pixel({300, 200}).value(), beforeReference);
+    doc.deselect();
+    layer->setReference(false);
     view.zoomAt(point.x(), point.y(), 2);
     auto target = view.documentToViewport(310, 210);
     QVERIFY(view.beginStroke(target.x(), target.y(), 0.5, &brush, Qt::blue));

@@ -137,9 +137,13 @@ bool TransformSession::collectLayers(bool includeHidden, QString* error)
     for (int row : candidates) {
         Layer* layer = model->layerAt(row);
         if (!layer) continue;
-        if (!layer->isVisible() && !includeHidden) continue; // hidden layers stay untouched
+        if (!model->isLayerEffectivelyVisible(row) && !includeHidden) continue; // hidden layers stay untouched
         if (layer->isLocked()) {
             setError(error, QStringLiteral("Layer \"%1\" is locked. Unlock it or deselect it before transforming.").arg(layer->name()));
+            return false;
+        }
+        if (model->isLayerEffectivelyReference(row)) {
+            setError(error, QStringLiteral("Layer \"%1\" is a reference layer. Reference pixels are never changed; turn off its reference status or deselect it before transforming.").arg(layer->name()));
             return false;
         }
         if (layer->materialTiles().allocatedTiles() > 0) {

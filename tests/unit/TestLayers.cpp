@@ -2,6 +2,9 @@
 
 #include "layers/LayerModel.h"
 #include "layers/Layer.h"
+#include "layers/LayerTreeModel.h"
+#include "layers/ReferencePolicy.h"
+#include <QSignalSpy>
 
 using namespace komapaint;
 
@@ -19,6 +22,13 @@ private slots:
     void movingAndRemovingPreservesActiveLayer();
     void removingSelectedLayerNotifiesEvenWhenIndexUnchanged();
     void childIndexesHaveNoRows();
+    void foldersNestAndVisibilityFollowsAncestors();
+    void folderReferencePropagatesAndProtectsLayers();
+    void deletingFolderReparentsWithoutDeletingArtwork();
+    void movingFoldersRejectsCyclesAndKeepsDescendants();
+    void folderDepthHasNoFixedLimit();
+    void organizationRejectsNonContiguousMembership();
+    void referenceResolverScopesAndExclusions();
 };
 
 void TestLayers::startsWithOneLayer()
@@ -162,6 +172,200 @@ void TestLayers::thumbnailsFollowIndividualLayerPixels()
     QCOMPARE(first->thumbnailPixels(32).at(8 * 32 + 8).toUInt(), 0U);
     QCOMPARE(first->thumbnailPixels(-1).size(), 16 * 16);
     QCOMPARE(first->thumbnailPixels(1000).size(), 64 * 64);
+}
+
+void TestLayers::foldersNestAndVisibilityFollowsAncestors()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    QCOMPARE(model.rowCount(), 3);
+    const quint64 outer = model.addGroup(QStringLiteral("Outer"), 0);
+    const quint64 inner = model.addGroup(QStringLiteral("Inner"), outer);
+    QVERIFY(outer != 0 && inner != 0 && outer != inner);
+    QCOMPARE(model.groupDepth(inner), 2);
+    Layer* moved = model.layerAt(2);
+    model.setLayerGroup(model.rowOf(moved), inner);
+    const int movedRow = model.rowOf(moved);
+    QCOMPARE(moved->groupId(), inner);
+    QVERIFY(model.isLayerEffectivelyVisible(movedRow));
+    model.setGroupVisible(outer, false);
+    QVERIFY(!model.isLayerEffectivelyVisible(movedRow));
+    QVERIFY(moved->isVisible());
+    model.setGroupVisible(outer, true);
+    QVERIFY(model.isLayerEffectivelyVisible(movedRow));
+    // The tree shows both headers and indents the nested layer.
+    QVERIFY(model.layerTree() != nullptr);
+    QVERIFY(model.layerTree()->rowCount() >= 3);
+}
+
+void TestLayers::folderReferencePropagatesAndProtectsLayers()
+{
+    LayerModel model;
+    model.addLayer();
+    const quint64 folder = model.addGroup(QStringLiteral("Ink"), 0);
+    Layer* ink = model.layerAt(1);
+    model.setLayerGroup(model.rowOf(ink), folder);
+    int targetRow = model.rowOf(ink);
+    QVERIFY(targetRow >= 0);
+    model.setGroupReference(folder, true);
+    QVERIFY(model.isLayerEffectivelyReference(targetRow));
+    QVERIFY(!model.isLayerEditable(targetRow));
+    QVERIFY(!model.canRemoveLayer(targetRow));
+    QSignalSpy rejected(&model, &LayerModel::operationRejected);
+    const int count = model.rowCount();
+    model.removeLayer(targetRow);
+    QCOMPARE(model.rowCount(), count);
+    QCOMPARE(rejected.count(), 1);
+    QVERIFY(model.isLayerEffectivelyReference(targetRow));
+    QVERIFY(!model.canRemoveGroup(folder));
+    // Explicitly clearing the folder's status is the only way to release the
+    // inherited protection; the layer's own flag was never set.
+    model.setGroupReference(folder, false);
+    QVERIFY(!model.isLayerEffectivelyReference(targetRow));
+    QVERIFY(!model.layerAt(targetRow)->isReference());
+    QVERIFY(model.canRemoveLayer(targetRow));
+    // A layer's own flag is likewise explicit and survives folder changes.
+    model.setLayerReference(targetRow, true);
+    QVERIFY(model.isLayerEffectivelyReference(targetRow));
+    model.setLayerGroup(model.rowOf(ink), 0);
+    QVERIFY(model.isLayerEffectivelyReference(model.rowOf(ink)));
+    model.setLayerReference(model.rowOf(ink), false);
+    QVERIFY(!model.isLayerEffectivelyReference(model.rowOf(ink)));
+}
+
+void TestLayers::deletingFolderReparentsWithoutDeletingArtwork()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    const quint64 outer = model.addGroup(QStringLiteral("Outer"), 0);
+    const quint64 inner = model.addGroup(QStringLiteral("Inner"), outer);
+    Layer* movedLayer = model.layerAt(1);
+    model.setLayerGroup(model.rowOf(movedLayer), inner);
+    QVERIFY(model.rowOf(movedLayer) >= 0);
+    model.removeGroup(outer);
+    QCOMPARE(model.groups().size(), 1);
+    QCOMPARE(model.groupById(inner)->parentId, quint64{0});
+    QCOMPARE(model.rowOf(movedLayer) >= 0, true);
+    QCOMPARE(movedLayer->groupId(), inner);
+}
+
+void TestLayers::movingFoldersRejectsCyclesAndKeepsDescendants()
+{
+    LayerModel model;
+    model.addLayer();
+    const quint64 a = model.addGroup(QStringLiteral("A"), 0);
+    const quint64 b = model.addGroup(QStringLiteral("B"), a);
+    const quint64 c = model.addGroup(QStringLiteral("C"), b);
+    QSignalSpy rejected(&model, &LayerModel::operationRejected);
+    model.setGroupParent(a, c);
+    QCOMPARE(rejected.count(), 1);
+    QCOMPARE(model.groupById(a)->parentId, quint64{0});
+    model.setGroupParent(c, 0);
+    QCOMPARE(model.groupById(c)->parentId, quint64{0});
+    QCOMPARE(model.groupDepth(b), 2);
+}
+
+void TestLayers::folderDepthHasNoFixedLimit()
+{
+    LayerModel model;
+    quint64 parent = 0;
+    for (int i = 0; i < 200; ++i)
+        parent = model.addGroup(QStringLiteral("Depth %1").arg(i), parent);
+    QCOMPARE(model.groupDepth(parent), 200);
+    QVERIFY(model.groupById(parent) != nullptr);
+    QVERIFY(model.organizationValid());
+}
+
+void TestLayers::organizationRejectsNonContiguousMembership()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    const quint64 folder = model.addGroup(QStringLiteral("Folder"), 0);
+    QVector<LayerGroup> groups;
+    groups.push_back(LayerGroup{folder, 0, QStringLiteral("Folder"), true, false, 0});
+    QVector<quint64> assignment(model.rowCount(), 0);
+    assignment[0] = folder;
+    assignment[2] = folder;
+    QString error;
+    QVERIFY(!model.setOrganization(groups, assignment, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(model.groups().size(), 1); // unchanged
+    QVERIFY(model.layerAt(0)->groupId() != folder || model.layerAt(2)->groupId() != folder);
+    // A contiguous assignment is accepted.
+    assignment[2] = 0;
+    QVERIFY(model.setOrganization(groups, assignment, &error));
+    QCOMPARE(model.layerAt(0)->groupId(), folder);
+    QCOMPARE(model.layerAt(1)->groupId(), quint64{0});
+}
+
+void TestLayers::referenceResolverScopesAndExclusions()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    const quint64 folder = model.addGroup(QStringLiteral("Reference"), 0);
+    Layer* folderLayer = model.layerAt(1);
+    model.setLayerGroup(model.rowOf(folderLayer), folder);
+    Layer* hiddenLayer = model.layerAt(model.rowOf(folderLayer) == 0 ? 2 : 0);
+    hiddenLayer->setVisible(false);
+    hiddenLayer->setColorLabel(3);
+
+    ReferencePolicy visible;
+    visible.scope = ReferenceScope::AllVisible;
+    auto resolved = ReferenceResolver::resolve(model, visible);
+    QVERIFY(resolved.ok());
+    QCOMPARE(resolved.layerRows.size(), 2);
+    QVERIFY(!resolved.layerRows.contains(model.rowOf(hiddenLayer)));
+
+    ReferencePolicy includeHidden = visible;
+    includeHidden.includeHidden = true;
+    resolved = ReferenceResolver::resolve(model, includeHidden);
+    QCOMPARE(resolved.layerRows.size(), 3);
+
+    ReferencePolicy current;
+    current.scope = ReferenceScope::CurrentLayer;
+    model.setActiveLayerIndex(model.rowOf(folderLayer));
+    resolved = ReferenceResolver::resolve(model, current);
+    QCOMPARE(resolved.layerRows, QVector<int>{model.rowOf(folderLayer)});
+
+    ReferencePolicy selected;
+    selected.scope = ReferenceScope::SelectedLayers;
+    selected.selectedRows = {model.rowOf(hiddenLayer)};
+    selected.includeHidden = true;
+    resolved = ReferenceResolver::resolve(model, selected);
+    QCOMPARE(resolved.layerRows, QVector<int>{model.rowOf(hiddenLayer)});
+    selected.selectedRows.clear();
+    QVERIFY(!ReferenceResolver::resolve(model, selected).ok());
+
+    ReferencePolicy labels;
+    labels.scope = ReferenceScope::ColorLabels;
+    labels.includeHidden = true;
+    labels.labelMask = 1u << 3;
+    resolved = ReferenceResolver::resolve(model, labels);
+    QCOMPARE(resolved.layerRows, QVector<int>{model.rowOf(hiddenLayer)});
+
+    ReferencePolicy folderPolicy;
+    folderPolicy.scope = ReferenceScope::ReferenceFolder;
+    folderPolicy.referenceFolderIds = {folder};
+    resolved = ReferenceResolver::resolve(model, folderPolicy);
+    QCOMPARE(resolved.layerRows, QVector<int>{model.rowOf(folderLayer)});
+    folderPolicy.excludedRows = {model.rowOf(folderLayer)};
+    QVERIFY(ReferenceResolver::resolve(model, folderPolicy).layerRows.isEmpty());
+
+    ReferencePolicy referenceLayers;
+    referenceLayers.scope = ReferenceScope::ReferenceLayers;
+    model.setGroupReference(folder, true);
+    resolved = ReferenceResolver::resolve(model, referenceLayers);
+    QCOMPARE(resolved.layerRows, QVector<int>{model.rowOf(folderLayer)});
+    referenceLayers.excludeEditingLayer = true;
+    model.setActiveLayerIndex(model.rowOf(folderLayer));
+    QVERIFY(ReferenceResolver::resolve(model, referenceLayers).layerRows.isEmpty());
+    referenceLayers.excludeEditingLayer = false;
+    referenceLayers.excludedGroupIds = {folder};
+    QVERIFY(ReferenceResolver::resolve(model, referenceLayers).layerRows.isEmpty());
 }
 
 QTEST_APPLESS_MAIN(TestLayers)
