@@ -31,6 +31,7 @@ private slots:
     void emptyNestedFolderInsertsInsideAncestorBlock();
     void leavingReferenceFolderKeepsProtectionAtEveryLevel();
     void reorderingNestedFoldersKeepsFlatOrderValid();
+    void movingFolderUnderEmptyNestedParentStaysInsideAncestorBlock();
     void referenceResolverScopesAndExclusions();
 };
 
@@ -415,6 +416,44 @@ void TestLayers::reorderingNestedFoldersKeepsFlatOrderValid()
     QVERIFY(model.organizationValid());
     QVERIFY(model.firstLayerRowInGroup(b) <= model.rowOf(l0));
     QVERIFY(model.lastLayerRowInGroup(a) >= model.rowOf(l0));
+}
+
+void TestLayers::movingFolderUnderEmptyNestedParentStaysInsideAncestorBlock()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    model.addLayer();
+    model.addLayer();
+    model.addLayer();
+    const quint64 a = model.addGroup(QStringLiteral("A"), 0);
+    const quint64 emptyChild = model.addGroup(QStringLiteral("Empty child"), a);
+    const quint64 c = model.addGroup(QStringLiteral("C"), 0);
+    Layer* aLayer = model.layerAt(0);
+    Layer* cLayer = model.layerAt(4);
+    model.setLayerGroup(model.rowOf(aLayer), a);
+    model.setLayerGroup(model.rowOf(cLayer), c);
+    // Put a root layer after C so the old "append at the end" behaviour would
+    // separate C from A's block.
+    model.setActiveGroupId(0);
+    model.addLayer();
+    QVERIFY(model.organizationValid());
+    QCOMPARE(model.groupLayerCount(emptyChild), 0);
+
+    // The moved folder must join A's block because its new parent lives inside
+    // A, even though that parent has no layers of its own yet.
+    QVERIFY(model.canMoveGroup(c, emptyChild));
+    model.setGroupParent(c, emptyChild);
+    QCOMPARE(model.groupById(c)->parentId, emptyChild);
+    QVERIFY(model.organizationValid());
+    QVERIFY(model.firstLayerRowInGroup(c) >= model.firstLayerRowInGroup(a));
+    QVERIFY(model.lastLayerRowInGroup(c) <= model.lastLayerRowInGroup(a));
+
+    // And back out to the root without corrupting the remaining blocks.
+    QVERIFY(model.canMoveGroup(c, 0));
+    model.setGroupParent(c, 0);
+    QCOMPARE(model.groupById(c)->parentId, quint64{0});
+    QVERIFY(model.organizationValid());
 }
 
 void TestLayers::referenceResolverScopesAndExclusions()

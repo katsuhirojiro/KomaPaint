@@ -744,11 +744,12 @@ void LayerModel::setGroupParent(quint64 groupId, quint64 parentId)
     const int end = groupBlockEnd(groupId);
     const int count = end >= start ? end - start + 1 : 0;
     if (count > 0) {
-        int target = m_layers.size() - count;
-        if (parentId != 0) {
-            const int parentStart = groupBlockStart(parentId);
-            if (parentStart >= 0) target = start < parentStart ? parentStart - count : parentStart;
-        }
+        // Place the block after the new parent's last descendant. Using the
+        // parent's insertion row (rather than its first row) keeps an empty
+        // nested parent anchored inside its own ancestor's block instead of
+        // appending the moved folder at the end of the document.
+        const int insertAfter = insertionRowForGroup(parentId);
+        int target = insertAfter - (start < insertAfter ? count : 0);
         target = std::clamp(target, 0, static_cast<int>(m_layers.size()) - count);
         if (target != start) {
             // Preserve reference status when leaving a reference ancestor.
