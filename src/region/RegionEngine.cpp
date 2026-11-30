@@ -22,9 +22,11 @@ inline bool layerIncluded(const ReferenceLayerDesc& layer, ReferenceMode mode) n
     case ReferenceMode::AllVisible:
         return layer.visible;
     case ReferenceMode::SelectedLayers:
-        return layer.visible && (layer.selected || layer.active);
+        // Exact selection. The active row is carried separately for actions
+        // that need an anchor, but it is not a substitute for selection here.
+        return layer.visible && layer.selected;
     case ReferenceMode::ExcludeSelected:
-        return layer.visible && !layer.selected && !layer.active;
+        return layer.visible && !layer.selected;
     }
     return layer.visible;
 }

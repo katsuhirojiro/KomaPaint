@@ -414,9 +414,34 @@ void LevelsController::rebuildImagePreview()
     emit previewChanged();
 }
 
+bool LevelsController::targetEditable(QString* message) const
+{
+    const auto fail = [message](const QString& text) {
+        if (message) *message = text;
+        return false;
+    };
+    if (!m_document || !m_layer)
+        return fail(tr("The document or the target layer was closed while Levels was open."));
+    const int row = m_document->layers()->rowOf(m_layer);
+    if (row < 0)
+        return fail(tr("The target layer was removed while Levels was open."));
+    if (m_layer->isLocked())
+        return fail(tr("This layer is locked. Unlock it before applying Levels."));
+    if (m_document->layers()->isLayerEffectivelyReference(row))
+        return fail(tr("\"%1\" is a reference layer. Reference pixels are never changed; turn off its reference status first.")
+                        .arg(m_layer->name()));
+    return true;
+}
+
 bool LevelsController::restoreDocumentOriginals()
 {
     if (!m_layer || m_tiles.empty()) return true;
+    if (!m_document || m_document->layers()->rowOf(m_layer) < 0) {
+        // The target layer was deleted while the dialog was open. There is
+        // nothing left to restore, and dereferencing it would be unsafe.
+        m_tiles.clear();
+        return true;
+    }
     std::vector<SparseTileStore::TileSnapshot> snapshots;
     snapshots.reserve(m_tiles.size());
     for (const auto& original : m_tiles)
@@ -432,6 +457,11 @@ bool LevelsController::restoreDocumentOriginals()
 bool LevelsController::writeDocumentFromOriginals()
 {
     if (!m_layer) return false;
+    QString reason;
+    if (!targetEditable(&reason)) {
+        setError(reason);
+        return false;
+    }
     auto& store = m_layer->tiles();
     const auto tileSize = store.geometry().tileSize();
     m_lastWriteChanged = false;
@@ -487,8 +517,9 @@ void LevelsController::applyDocumentPreview()
         return;
     }
     if (!writeDocumentFromOriginals()) {
-        // A failed preview must never leave half-adjusted pixels behind.
-        restoreDocumentOriginals();
+        // A failed preview must never leave half-adjusted pixels behind. Do not
+        // touch a layer that was deleted out from under the dialog.
+        if (m_document->layers()->rowOf(m_layer) >= 0) restoreDocumentOriginals();
     }
 }
 
@@ -539,6 +570,14 @@ bool LevelsController::apply()
     }
     if (m_history->strokeActive()) {
         setError(tr("Another edit is still using the history. Finish it before applying Levels."));
+        return false;
+    }
+    QString reason;
+    if (!targetEditable(&reason)) {
+        // Put the previewed pixels back before refusing.
+        restoreDocumentOriginals();
+        m_document->setModified(m_wasModified);
+        setError(reason);
         return false;
     }
 

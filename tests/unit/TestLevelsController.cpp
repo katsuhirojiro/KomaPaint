@@ -21,6 +21,7 @@ private slots:
     void documentPreviewCancelAndApply();
     void selectionLimitsTheEdit();
     void lockedAndEmptyLayersAreRejected();
+    void referenceToggleDuringPreviewRestoresAndRefusesApply();
     void imageTargetKeepsAlphaAndDoesNotTouchTheDocument();
     void gammaAndMidpointStayInStep();
 };
@@ -133,6 +134,35 @@ void TestLevelsController::lockedAndEmptyLayersAreRejected()
 
     layer->setLocked(false);
     QVERIFY(levels.beginDocument(&document, layer, &history));
+    levels.cancel();
+}
+
+void TestLevelsController::referenceToggleDuringPreviewRestoresAndRefusesApply()
+{
+    CanvasDocument document;
+    auto* layer = firstLayer(document);
+    QVERIFY(layer);
+    QCOMPARE(layer->tiles().setPixel({0, 0}, 0xff404040U), SparseTileStore::WriteResult::Changed);
+    const bool wasModified = document.isModified();
+    UndoStack history;
+    LevelsController levels;
+    QVERIFY(levels.beginDocument(&document, layer, &history));
+
+    levels.setInputWhite(128);
+    levels.previewNow();
+    QCOMPARE(layer->tiles().pixel({0, 0}).value(), 0xff808080U);
+
+    // Protected while the dialog is open: the preview must be rolled back and
+    // Apply must refuse instead of recording a Levels edit.
+    document.layers()->setLayerReference(0, true);
+    levels.previewNow();
+    QCOMPARE(layer->tiles().pixel({0, 0}).value(), 0xff404040U);
+    QVERIFY(levels.error().contains(QStringLiteral("reference"), Qt::CaseInsensitive));
+    QVERIFY(!levels.apply());
+    QVERIFY(levels.error().contains(QStringLiteral("reference"), Qt::CaseInsensitive));
+    QCOMPARE(layer->tiles().pixel({0, 0}).value(), 0xff404040U);
+    QCOMPARE(document.isModified(), wasModified);
+    QVERIFY(!history.canUndo());
     levels.cancel();
 }
 

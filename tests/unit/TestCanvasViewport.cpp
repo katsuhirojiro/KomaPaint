@@ -18,6 +18,7 @@
 #include "canvas/CanvasDocument.h"
 #include "files/DocumentFile.h"
 #include "layers/Layer.h"
+#include "region/RegionEngine.h"
 #include <QTemporaryDir>
 #include <cmath>
 
@@ -45,6 +46,7 @@ private slots:
     void blendModeChangesInvalidateComposite();
     void brushInputAndLayerRules();
     void regionReferenceSetUsesExactSelection();
+    void referenceProtectsAllExecutorPaths();
     void traditionalMediaStrokeRendersAndUsesMaterialHistory();
     void brushEngineBoundaryAndNonDestructiveSwitching();
     void watercolourCleanWaterAndPaintLiftingInViewport();
@@ -144,17 +146,27 @@ void TestCanvasViewport::regionReferenceSetUsesExactSelection()
 {
     CanvasDocument doc;
     doc.setSize(QSize(64, 64));
+    doc.setTransparentBackground(true);
     doc.layers()->addLayer();
     doc.layers()->addLayer();
-    QCOMPARE(doc.layers()->rowCount(), 3);
+    doc.layers()->addLayer();
+    doc.layers()->addLayer();
+    QCOMPARE(doc.layers()->rowCount(), 5);
+    QCOMPARE(doc.layers()->layerAt(0)->tiles().setPixel({1, 1}, 0xffff0000U),
+             SparseTileStore::WriteResult::Changed);
+    QCOMPARE(doc.layers()->layerAt(2)->tiles().setPixel({2, 2}, 0xff00ff00U),
+             SparseTileStore::WriteResult::Changed);
+    QCOMPARE(doc.layers()->layerAt(4)->tiles().setPixel({3, 3}, 0xff0000ffU),
+             SparseTileStore::WriteResult::Changed);
+    // Active row 2 is deliberately NOT part of the non-adjacent selection.
     doc.layers()->setActiveLayerIndex(2);
-    doc.layers()->setSelectedLayerRows({0, 2});
+    doc.layers()->setSelectedLayerRows({0, 4});
 
     const auto selected = CanvasToolExecutor::buildReferenceSet(&doc, 2);
     QCOMPARE(selected.mode, region::ReferenceMode::SelectedLayers);
-    QCOMPARE(selected.layersTopFirst.size(), std::size_t{3});
+    QCOMPARE(selected.layersTopFirst.size(), std::size_t{5});
     for (std::size_t i = 0; i < selected.layersTopFirst.size(); ++i) {
-        QCOMPARE(selected.layersTopFirst[i].selected, i == 0 || i == 2);
+        QCOMPARE(selected.layersTopFirst[i].selected, i == 0 || i == 4);
         QCOMPARE(selected.layersTopFirst[i].active, i == 2);
     }
 
@@ -163,7 +175,67 @@ void TestCanvasViewport::regionReferenceSetUsesExactSelection()
     const auto excluded = CanvasToolExecutor::buildReferenceSet(&doc, 3);
     QCOMPARE(excluded.mode, region::ReferenceMode::ExcludeSelected);
     for (std::size_t i = 0; i < excluded.layersTopFirst.size(); ++i)
-        QCOMPARE(excluded.layersTopFirst[i].selected, i == 0 || i == 2);
+        QCOMPARE(excluded.layersTopFirst[i].selected, i == 0 || i == 4);
+
+    // End-to-end: an unselected active row must not leak into either mode.
+    region::RegionCache cache;
+    QCOMPARE(cache.pixelAt(selected, 1, 1), 0xffff0000U);
+    QCOMPARE(cache.pixelAt(selected, 3, 3), 0xff0000ffU);
+    QCOMPARE(cache.pixelAt(selected, 2, 2), 0U);
+    QCOMPARE(cache.pixelAt(excluded, 2, 2), 0xff00ff00U);
+    QCOMPARE(cache.pixelAt(excluded, 1, 1), 0U);
+    QCOMPARE(cache.pixelAt(excluded, 3, 3), 0U);
+}
+
+void TestCanvasViewport::referenceProtectsAllExecutorPaths()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(32, 32));
+    doc.setTransparentBackground(true);
+    auto* layer = doc.layers()->layerAt(0);
+    QVERIFY(layer);
+    QCOMPARE(layer->tiles().setPixel({5, 5}, 0xff204060U), SparseTileStore::WriteResult::Changed);
+    layer->setReference(true);
+    BrushSettings brush;
+    brush.setSize(4);
+    UndoStack history;
+
+    const auto refused = [&](const QString& label, const QString& error) {
+        QVERIFY2(!error.isEmpty(), qPrintable(label + QStringLiteral(" reported no reason")));
+        QVERIFY2(error.contains(QStringLiteral("reference"), Qt::CaseInsensitive),
+                 qPrintable(label + QStringLiteral(": ") + error));
+        QCOMPARE(layer->tiles().pixel({5, 5}).value(), 0xff204060U);
+        QCOMPARE(layer->tiles().allocatedTiles(), std::size_t{1});
+        QVERIFY(!history.canUndo());
+    };
+
+    QString error;
+    region::RegionResult region;
+    region.bounds = region::PixelBounds{5, 5, 1, 1};
+    region.coverage = {255};
+    region.filledPixels = 1;
+    QVERIFY(!CanvasToolExecutor::applyRegionFill(&doc, &history, &brush, Qt::red, region, &error));
+    refused(QStringLiteral("fill"), error);
+
+    error.clear();
+    QVERIFY(!CanvasToolExecutor::applyGradient(&doc, &history, &brush, Qt::red,
+                                               0, 0, 10, 10, QStringLiteral("linear"), &error));
+    refused(QStringLiteral("gradient"), error);
+
+    error.clear();
+    QVERIFY(!CanvasToolExecutor::applyShape(&doc, &history, &brush, Qt::red,
+                                            QStringLiteral("rectangle"), QStringLiteral("fill"),
+                                            2, 2, 2, 12, 12, 0, 0, &error));
+    refused(QStringLiteral("shape"), error);
+
+    error.clear();
+    QVERIFY(!CanvasToolExecutor::applyText(&doc, &history, &brush, Qt::red,
+                                           2, 12, QStringLiteral("Protected"), 8, &error));
+    refused(QStringLiteral("text"), error);
+
+    error.clear();
+    QVERIFY(!CanvasToolExecutor::moveOrTransform(&doc, &history, &brush, 4, 0, 1, 1, 0, &error));
+    refused(QStringLiteral("transform"), error);
 }
 
 void TestCanvasViewport::blendModeChangesInvalidateComposite()

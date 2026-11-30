@@ -31,6 +31,7 @@ private slots:
     void multiLayerTransformPersistsAcrossSaveReopen();
     void multiLayerCancelRestoresEveryLayer();
     void lockedSelectedLayerIsRefusedWithoutChangingAnything();
+    void referenceToggleDuringPreviewRefusesCommit();
     void multiLayerSelectionMovesOnlySelectedArtwork();
 };
 
@@ -503,6 +504,35 @@ void TestTransformSession::lockedSelectedLayerIsRefusedWithoutChangingAnything()
     QCOMPARE(top->tiles().pixel({30, 30}).value_or(0U), 0xff00ff00U);
 }
 
+
+void TestTransformSession::referenceToggleDuringPreviewRefusesCommit()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer);
+    QCOMPARE(layer->tiles().setPixel({10, 10}, 0xffff0000U), SparseTileStore::WriteResult::Changed);
+    doc.setModified(false);
+
+    UndoStack history;
+    TransformSession session;
+    QString error;
+    QVERIFY2(session.begin(&doc, &history, &error), qPrintable(error));
+    QVERIFY(session.preparePreview(&error));
+    transform::TransformState next = session.state();
+    next.setTranslation(20, 5);
+    session.setState(next);
+
+    // The layer becomes a reference after the session began. Commit must
+    // restore the captured source instead of writing transformed pixels.
+    doc.layers()->setLayerReference(0, true);
+    QVERIFY(!session.commit(&error));
+    QVERIFY2(error.contains(QStringLiteral("reference"), Qt::CaseInsensitive), qPrintable(error));
+    QCOMPARE(layer->tiles().pixel({10, 10}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({30, 15}).value_or(1U), 0U);
+    QVERIFY(!history.canUndo());
+    QVERIFY(!doc.isModified());
+    QVERIFY(!session.isActive());
+}
 
 void TestTransformSession::multiLayerSelectionMovesOnlySelectedArtwork()
 {

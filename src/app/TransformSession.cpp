@@ -305,6 +305,31 @@ int TransformSession::rotation() const { return static_cast<int>(std::lround(m_s
 int TransformSession::pivotX() const { return static_cast<int>(std::lround(m_state.pivot().x)); }
 int TransformSession::pivotY() const { return static_cast<int>(std::lround(m_state.pivot().y)); }
 
+bool TransformSession::targetsEditable(QString* message) const
+{
+    const auto fail = [message](const QString& text) {
+        if (message) *message = text;
+        return false;
+    };
+    if (!m_document || m_layers.empty())
+        return fail(QStringLiteral("The document or its layers are no longer available."));
+    for (const auto& layerPtr : m_layers) {
+        Layer* layer = layerPtr;
+        if (!layer)
+            return fail(QStringLiteral("A transformed layer was removed during the transform."));
+        const int row = m_document->layers()->rowOf(layer);
+        if (row < 0)
+            return fail(QStringLiteral("A transformed layer was removed during the transform."));
+        if (layer->isLocked())
+            return fail(QStringLiteral("\"%1\" is locked. Unlock it before committing the transform.")
+                            .arg(layer->name()));
+        if (m_document->layers()->isLayerEffectivelyReference(row))
+            return fail(QStringLiteral("\"%1\" is a reference layer. Turn off its reference status or deselect it before transforming.")
+                            .arg(layer->name()));
+    }
+    return true;
+}
+
 bool TransformSession::captureSource(QString* error)
 {
     if (!m_document || m_layers.empty() || m_sourceBounds.empty()) return false;
@@ -714,6 +739,15 @@ bool TransformSession::commit(QString* error)
         if (m_previewActive) restoreSource(nullptr);
         clear();
         return true;
+    }
+
+    QString guardReason;
+    if (!targetsEditable(&guardReason)) {
+        restoreSource(nullptr);
+        if (m_document) m_document->setModified(m_documentWasModified);
+        setError(error, guardReason);
+        clear();
+        return false;
     }
 
     const PixelBounds destination = destinationBounds();

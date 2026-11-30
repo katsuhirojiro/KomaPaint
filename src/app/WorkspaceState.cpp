@@ -975,6 +975,10 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
         // folder's contiguous block.
         if (candidate != 0 && !model->groupEffectivelyReference(candidate)) {
             groupId = candidate;
+            // Insert after the folder's last descendant; an empty nested folder
+            // resolves to its nearest non-empty ancestor instead of the
+            // document end, which would split the ancestor's block.
+            row = model->insertionRowForGroup(candidate);
         } else if (candidate != 0) {
             row = model->rowCount();
         }

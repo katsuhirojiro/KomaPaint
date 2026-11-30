@@ -82,6 +82,58 @@ static QByteArray minimalValidV2()
     return toVersion2Envelope(illustrationPayload());
 }
 
+// A minimal, well-formed illustration at any legacy envelope version. Later
+// fields are added exactly where the loader gates them, so this also exercises
+// the v4 material sentinel, the v5/v6 lifecycle table and v7/v8 layer geometry.
+static QByteArray minimalValidVersion(quint16 version)
+{
+    FileBuilder payload;
+    payload.u32(4); payload.u32(4);
+    payload.dbl(300.0);
+    payload.u8(1);
+    payload.u32(0xffffffffU);
+    payload.utf8(QStringLiteral(""));
+    payload.u32(0);
+    payload.u32(1);
+    payload.utf8(QStringLiteral("Layer 1"));
+    payload.u8(1); payload.u8(0);
+    payload.dbl(1.0);
+    if (version >= DocumentFile::LayerMetadataVersion) {
+        payload.u8(0);           // blend mode
+        payload.u8(0);           // colour label
+    }
+    if (version >= DocumentFile::LayerExtentVersion) {
+        payload.u32(4); payload.u32(4);
+    }
+    if (version >= DocumentFile::LayerOriginVersion) {
+        payload.u64(0); payload.u64(0);
+    }
+    payload.u32(0);              // no tile rectangles
+    if (version >= DocumentFile::MaterialVersion) {
+        payload.u64(1);          // composition table: sentinel only
+        payload.utf8(QStringLiteral(""));
+        payload.u64(0);
+        payload.u64(0);          // no material pixels
+    }
+    if (version >= DocumentFile::SurfaceVersion) {
+        payload.utf8(QStringLiteral("paper"));
+        payload.utf8(QStringLiteral("Paper"));
+        for (int i = 0; i < 9; ++i) payload.dbl(0.5);
+        payload.dbl(1.0);        // drying acceleration
+        for (int i = 0; i < 4; ++i) payload.dbl(0.5);
+    }
+
+    FileBuilder file;
+    file.raw("KOMAPAINT", 9);
+    file.u16(version);
+    file.u32(1);
+    file.u8(1);
+    file.u64(static_cast<quint64>(payload.bytes.size()));
+    file.raw(payload.bytes.constData(), payload.bytes.size());
+    file.u32(0);                 // asset count
+    return file.finish();
+}
+
 
 static quint16 fileVersion(const QByteArray& bytes)
 {
@@ -160,7 +212,9 @@ private slots:
     void saveRejectsUnrepresentableDocumentsWithoutChangingFile();
     void transparentBackgroundPreservesHiddenColor();
     void openRejectsSparseTileAmplification();
+    void legacyVersions2Through8Open();
     void v9FoldersReferencesAndUnknownExtensionsRoundTrip();
+    void v9NestedHierarchyAndReferenceFlagsRoundTrip();
     void v9SaveFailureLeavesPreviousFileUntouched();
     void v9RejectsInvalidExtensionTable();
 };
@@ -901,6 +955,26 @@ void TestDocumentFile::legacyVersion1CorruptionRejected()
 }
 
 
+void TestDocumentFile::legacyVersions2Through8Open()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    for (quint16 version = 2; version <= 8; ++version) {
+        const QString path = dir.filePath(QStringLiteral("legacy-v%1.koma").arg(version));
+        QVERIFY(writeFile(path, minimalValidVersion(version)));
+        QString error;
+        std::unique_ptr<CanvasDocument> loaded(DocumentFile::open(path, &error));
+        QVERIFY2(loaded != nullptr, qPrintable(QStringLiteral("v%1: %2").arg(version).arg(error)));
+        QCOMPARE(loaded->size(), QSize(4, 4));
+        QCOMPARE(loaded->layers()->rowCount(), 1);
+        QCOMPARE(loaded->layers()->layerAt(0)->name(), QStringLiteral("Layer 1"));
+        QVERIFY(loaded->layers()->layerAt(0)->isVisible());
+        QVERIFY(!loaded->isModified());
+        if (version >= DocumentFile::SurfaceVersion)
+            QCOMPARE(QString::fromStdString(loaded->surfaceProfile().id), QStringLiteral("paper"));
+    }
+}
+
 void TestDocumentFile::v9FoldersReferencesAndUnknownExtensionsRoundTrip()
 {
     QTemporaryDir dir;
@@ -965,6 +1039,89 @@ void TestDocumentFile::v9FoldersReferencesAndUnknownExtensionsRoundTrip()
     QCOMPARE(reopened->opaqueExtensions().first().payload, future);
     QCOMPARE(reopened->layers()->groups().size(), 1);
     QVERIFY(reopened->layers()->layerAt(0)->isReference());
+}
+
+void TestDocumentFile::v9NestedHierarchyAndReferenceFlagsRoundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("v9-nested.koma"));
+    quint64 outerId = 0, innerId = 0;
+    {
+        CanvasDocument doc;
+        doc.setSize(QSize(64, 64));
+        doc.setTransparentBackground(true);
+        auto* base = doc.layers()->layerAt(0);
+        QVERIFY(base);
+        base->setName(QStringLiteral("Base"));
+        QCOMPARE(base->tiles().setPixel({4, 5}, 0xff102030U), SparseTileStore::WriteResult::Changed);
+        outerId = doc.layers()->addGroup(QStringLiteral("Outer"), 0);
+        innerId = doc.layers()->addGroup(QStringLiteral("Inner"), outerId);
+        doc.layers()->setLayerGroup(doc.layers()->rowOf(base), innerId);
+        doc.layers()->setActiveGroupId(innerId);
+        doc.layers()->addLayer();
+        auto* innerLayer = doc.layers()->layerAt(doc.layers()->rowOf(base) + 1);
+        QVERIFY(innerLayer);
+        innerLayer->setName(QStringLiteral("Inner 2"));
+        doc.layers()->setActiveGroupId(0);
+        doc.layers()->addLayer();
+        auto* rootRef = doc.layers()->layerAt(doc.layers()->rowCount() - 1);
+        QVERIFY(rootRef);
+        rootRef->setName(QStringLiteral("Root Reference"));
+        doc.layers()->setLayerReference(doc.layers()->rowOf(rootRef), true);
+        doc.layers()->setGroupReference(outerId, true);
+        doc.layers()->setGroupVisible(innerId, false);
+        QVERIFY(doc.layers()->organizationValid());
+        QString error;
+        QVERIFY2(DocumentFile::save(doc, path, &error), qPrintable(error));
+    }
+
+    QString error;
+    std::unique_ptr<CanvasDocument> loaded(DocumentFile::open(path, &error));
+    QVERIFY2(loaded != nullptr, qPrintable(error));
+    QCOMPARE(loaded->layers()->groups().size(), 2);
+    const LayerGroup* outer = loaded->layers()->groupById(outerId);
+    const LayerGroup* inner = loaded->layers()->groupById(innerId);
+    QVERIFY(outer && inner);
+    QCOMPARE(outer->name, QStringLiteral("Outer"));
+    QCOMPARE(inner->name, QStringLiteral("Inner"));
+    QCOMPARE(outer->parentId, quint64{0});
+    QCOMPARE(inner->parentId, outerId);
+    QCOMPARE(loaded->layers()->groupDepth(innerId), 2);
+    QVERIFY(outer->isReference);
+    QVERIFY(!inner->visible);
+    QVERIFY(loaded->layers()->organizationValid());
+
+    const auto findLayer = [&](const QString& name) -> Layer* {
+        for (int row = 0; row < loaded->layers()->rowCount(); ++row) {
+            auto* layer = loaded->layers()->layerAt(row);
+            if (layer && layer->name() == name) return layer;
+        }
+        return nullptr;
+    };
+    Layer* base = findLayer(QStringLiteral("Base"));
+    Layer* innerLayer = findLayer(QStringLiteral("Inner 2"));
+    Layer* rootRef = findLayer(QStringLiteral("Root Reference"));
+    QVERIFY(base && innerLayer && rootRef);
+    QCOMPARE(base->groupId(), innerId);
+    QCOMPARE(innerLayer->groupId(), innerId);
+    QCOMPARE(rootRef->groupId(), quint64{0});
+    QCOMPARE(base->tiles().pixel({4, 5}).value(), 0xff102030U);
+    QVERIFY(loaded->layers()->isLayerEffectivelyReference(loaded->layers()->rowOf(base)));
+    QVERIFY(loaded->layers()->isLayerEffectivelyReference(loaded->layers()->rowOf(innerLayer)));
+    QVERIFY(!loaded->layers()->isLayerEffectivelyVisible(loaded->layers()->rowOf(base)));
+    QVERIFY(rootRef->isReference());
+    QVERIFY(loaded->layers()->isLayerEffectivelyReference(loaded->layers()->rowOf(rootRef)));
+
+    // A second save of the loaded hierarchy stays v9 and keeps the same shape.
+    const QString resaved = dir.filePath(QStringLiteral("v9-nested-resaved.koma"));
+    QVERIFY2(DocumentFile::save(*loaded, resaved, &error), qPrintable(error));
+    std::unique_ptr<CanvasDocument> again(DocumentFile::open(resaved, &error));
+    QVERIFY2(again != nullptr, qPrintable(error));
+    QCOMPARE(again->layers()->groups().size(), 2);
+    QCOMPARE(again->layers()->groupById(innerId)->parentId, outerId);
+    QVERIFY(again->layers()->groupById(outerId)->isReference);
+    QVERIFY(!again->layers()->groupById(innerId)->visible);
 }
 
 void TestDocumentFile::v9SaveFailureLeavesPreviousFileUntouched()

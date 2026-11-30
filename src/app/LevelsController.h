@@ -127,6 +127,9 @@ private:
     void finishSession();
     bool restoreDocumentOriginals();
     bool writeDocumentFromOriginals();
+    // Re-checked because a layer can gain reference protection (or be locked)
+    // while the Levels dialog is open; the beginDocument guard is not enough.
+    bool targetEditable(QString* message) const;
     std::uint8_t coverageAt(std::int64_t x, std::int64_t y) const;
     QVariantList buildHistogram(const adjustments::Histogram& histogram) const;
     void calculateDocumentHistogram();

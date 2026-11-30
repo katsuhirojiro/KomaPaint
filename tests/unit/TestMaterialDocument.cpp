@@ -115,7 +115,7 @@ void TestMaterialDocument::nativeSaveOpenRetainsMaterialAndDigitalPlane()
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QByteArray bytes = file.readAll();
     QVERIFY(bytes.size() > 12);
-    QCOMPARE(static_cast<quint8>(bytes[9]), quint8(DocumentFile::FormatVersion));
+    QCOMPARE(static_cast<quint8>(bytes[9]), quint8(DocumentFile::SurfaceVersion));
     file.close();
 
     std::unique_ptr<CanvasDocument> reopened(DocumentFile::open(path, &error));

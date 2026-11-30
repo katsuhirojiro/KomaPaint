@@ -781,11 +781,12 @@ void LayerModel::setLayerGroup(int row, quint64 groupId)
         // Moving out of a reference folder is not an implicit unreference.
         layer->setReference(true);
     }
-    int target = m_layers.size() - 1;
-    if (groupId != 0) {
-        const int blockStart = groupBlockStart(groupId);
-        if (blockStart >= 0) target = row < blockStart ? blockStart - 1 : blockStart;
-    }
+    // Insert after the target group's last descendant, not at the end of the
+    // whole stack. An empty nested folder inherits its parent's insertion row;
+    // appending to the document end would interleave unrelated layers and
+    // break the parent's contiguous block.
+    const int insertAfter = insertionRowForGroup(groupId);
+    int target = insertAfter - (row < insertAfter ? 1 : 0);
     target = std::clamp(target, 0, static_cast<int>(m_layers.size()) - 1);
     layer->setGroupId(groupId);
     if (m_active == row && m_activeGroupId != groupId) {

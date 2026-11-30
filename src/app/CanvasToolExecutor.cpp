@@ -192,6 +192,10 @@ region::ReferenceSet CanvasToolExecutor::buildReferenceSet(CanvasDocument* doc, 
     // LayerModel stores layers bottom-to-top or top-to-bottom? Let's match CanvasViewport::layers():
     // CanvasViewport::layers() iterates 0 .. rowCount()-1 directly as topFirst!
     const int count = model->rowCount();
+    // The selected-layer modes use the explicit multi-layer selection, not the
+    // active row. The active row is only a fallback when nothing is selected
+    // (for example right after a document is created).
+    const bool hasExplicitSelection = !model->selectedLayerRows().isEmpty();
     refs.layersTopFirst.reserve(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
         auto* layer = model->layerAt(i);
@@ -203,7 +207,8 @@ region::ReferenceSet CanvasToolExecutor::buildReferenceSet(CanvasDocument* doc, 
         desc.opacity = layer->opacity();
         desc.blendMode = static_cast<BlendMode>(layer->blendMode());
         desc.visible = model->isLayerEffectivelyVisible(i);
-        desc.selected = model->isLayerRowSelected(i);
+        desc.selected = model->isLayerRowSelected(i)
+            || (!hasExplicitSelection && i == activeIdx);
         desc.active = (i == activeIdx);
         if (layer->materialTiles().allocatedTiles() > 0) {
             desc.renderMaterialTile = [layer, surface](TilePoint tile, std::vector<std::uint32_t>& outBuf) -> bool {

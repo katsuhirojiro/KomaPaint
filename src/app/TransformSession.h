@@ -133,6 +133,9 @@ private:
 
     PixelBounds computeSourceBounds() const;
     bool collectLayers(bool includeHidden, QString* error);
+    // A layer can gain reference protection or be locked after begin(); the
+    // commit path re-checks so a live preview can never modify those pixels.
+    bool targetsEditable(QString* message) const;
     bool captureSource(QString* error);
     bool clearSourceContribution(QString* error);
     bool renderDestination(QString* error);

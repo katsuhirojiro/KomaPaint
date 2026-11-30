@@ -93,6 +93,10 @@ public:
     int groupLayerCount(quint64 groupId) const; // descendants, not the header
     int firstLayerRowInGroup(quint64 groupId) const;
     int lastLayerRowInGroup(quint64 groupId) const;
+    // Where a new member of this folder (or its nearest non-empty ancestor)
+    // belongs so the folder's flat block stays contiguous. With no members the
+    // document end is returned.
+    int insertionRowForGroup(quint64 groupId) const;
     bool isLayerEffectivelyVisible(int row) const;
     bool isLayerEffectivelyReference(int row) const;
     // The only layers any pixel-editing path may modify.
@@ -142,7 +146,6 @@ private:
     bool moveLayerBlock(int start, int count, int target);
     int groupBlockStart(quint64 groupId) const;
     int groupBlockEnd(quint64 groupId) const;
-    int insertionRowForGroup(quint64 groupId) const;
     bool isDescendantGroup(quint64 groupId, quint64 possibleAncestor) const;
     quint64 nextGroupId();
 

@@ -1147,7 +1147,7 @@ bool DocumentFile::save(const CanvasDocument& document, const QString& path, QSt
         if (layer->blendMode() != 0 || layer->colorLabel() != 0)
             writeVersion = std::max(writeVersion, LayerMetadataVersion);
         if (layer->materialTiles().allocatedTiles() != 0)
-            writeVersion = FormatVersion;
+            writeVersion = std::max(writeVersion, SurfaceVersion);
         if (layer->tiles().geometry().width() != size.width()
             || layer->tiles().geometry().height() != size.height())
             writeVersion = std::max(writeVersion, LayerExtentVersion);

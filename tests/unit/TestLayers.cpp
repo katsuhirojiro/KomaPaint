@@ -28,6 +28,9 @@ private slots:
     void movingFoldersRejectsCyclesAndKeepsDescendants();
     void folderDepthHasNoFixedLimit();
     void organizationRejectsNonContiguousMembership();
+    void emptyNestedFolderInsertsInsideAncestorBlock();
+    void leavingReferenceFolderKeepsProtectionAtEveryLevel();
+    void reorderingNestedFoldersKeepsFlatOrderValid();
     void referenceResolverScopesAndExclusions();
 };
 
@@ -305,6 +308,113 @@ void TestLayers::organizationRejectsNonContiguousMembership()
     QVERIFY(model.setOrganization(groups, assignment, &error));
     QCOMPARE(model.layerAt(0)->groupId(), folder);
     QCOMPARE(model.layerAt(1)->groupId(), quint64{0});
+}
+
+void TestLayers::emptyNestedFolderInsertsInsideAncestorBlock()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    model.addLayer();
+    const quint64 outer = model.addGroup(QStringLiteral("Outer"), 0);
+    const quint64 inner = model.addGroup(QStringLiteral("Inner"), outer);
+
+    // Put one layer in Outer so it has a block; Inner is still empty.
+    Layer* first = model.layerAt(0);
+    model.setLayerGroup(model.rowOf(first), outer);
+    QVERIFY(model.organizationValid());
+
+    const int expected = model.insertionRowForGroup(inner);
+    QCOMPARE(expected, model.lastLayerRowInGroup(outer) + 1);
+
+    // Moving a root layer into the empty nested folder must land inside Outer's
+    // block, not at the end of the whole stack.
+    Layer* second = model.layerAt(1);
+    QVERIFY(second != first);
+    model.setLayerGroup(model.rowOf(second), inner);
+    QCOMPARE(second->groupId(), inner);
+    QCOMPARE(model.rowOf(second), model.firstLayerRowInGroup(inner));
+    QVERIFY(model.firstLayerRowInGroup(inner) >= model.firstLayerRowInGroup(outer));
+    QVERIFY(model.lastLayerRowInGroup(inner) <= model.lastLayerRowInGroup(outer));
+    QVERIFY(model.organizationValid());
+
+    // The same insertion row is used when adding a layer while Inner is active.
+    model.setActiveGroupId(inner);
+    const int before = model.rowCount();
+    const int insertRow = model.insertionRowForGroup(inner);
+    model.addLayer();
+    QCOMPARE(model.rowCount(), before + 1);
+    Layer* added = model.layerAt(insertRow);
+    QVERIFY(added);
+    QCOMPARE(added->groupId(), inner);
+    QVERIFY(model.organizationValid());
+}
+
+void TestLayers::leavingReferenceFolderKeepsProtectionAtEveryLevel()
+{
+    LayerModel model;
+    model.addLayer();
+    const quint64 outer = model.addGroup(QStringLiteral("Outer"), 0);
+    const quint64 inner = model.addGroup(QStringLiteral("Inner"), outer);
+    Layer* layer = model.layerAt(0);
+    model.setLayerGroup(model.rowOf(layer), inner);
+    model.setGroupReference(outer, true);
+    QVERIFY(model.isLayerEffectivelyReference(model.rowOf(layer)));
+
+    // Leaving the inner folder directly makes the layer explicitly protected.
+    model.setLayerGroup(model.rowOf(layer), 0);
+    QVERIFY(layer->isReference());
+    QVERIFY(model.isLayerEffectivelyReference(model.rowOf(layer)));
+    QVERIFY(!model.canRemoveLayer(model.rowOf(layer)));
+
+    // Moving the nested folder out of the reference ancestor makes the folder
+    // explicitly protected, so its layer stays protected after Outer is turned
+    // off. Only an explicit change to Inner may release it.
+    model.setLayerGroup(model.rowOf(layer), inner);
+    QVERIFY(model.canMoveGroup(inner, 0));
+    model.setGroupParent(inner, 0);
+    QVERIFY(model.groupById(inner)->isReference);
+    model.setGroupReference(outer, false);
+    QVERIFY(model.isLayerEffectivelyReference(model.rowOf(layer)));
+    QVERIFY(!model.isLayerEditable(model.rowOf(layer)));
+    model.setGroupReference(inner, false);
+    QVERIFY(!model.isLayerEffectivelyReference(model.rowOf(layer)) || layer->isReference());
+    if (layer->isReference()) model.setLayerReference(model.rowOf(layer), false);
+    QVERIFY(!model.isLayerEffectivelyReference(model.rowOf(layer)));
+    QVERIFY(model.isLayerEditable(model.rowOf(layer)));
+}
+
+void TestLayers::reorderingNestedFoldersKeepsFlatOrderValid()
+{
+    LayerModel model;
+    model.addLayer();
+    model.addLayer();
+    model.addLayer();
+    const quint64 a = model.addGroup(QStringLiteral("A"), 0);
+    const quint64 b = model.addGroup(QStringLiteral("B"), a);
+    const quint64 c = model.addGroup(QStringLiteral("C"), 0);
+    Layer* l0 = model.layerAt(0);
+    Layer* l1 = model.layerAt(1);
+    Layer* l2 = model.layerAt(2);
+    model.setLayerGroup(model.rowOf(l0), b);
+    model.setLayerGroup(model.rowOf(l1), c);
+    model.setLayerGroup(model.rowOf(l2), a);
+    QVERIFY(model.organizationValid());
+
+    // Move the whole nested folder to the root and back again; descendants stay
+    // together and the flat order remains saveable.
+    QVERIFY(model.canMoveGroup(b, 0));
+    model.setGroupParent(b, 0);
+    QCOMPARE(model.groupById(b)->parentId, quint64{0});
+    QVERIFY(model.organizationValid());
+    QCOMPARE(model.rowOf(l0), model.firstLayerRowInGroup(b));
+
+    QVERIFY(model.canMoveGroup(b, a));
+    model.setGroupParent(b, a);
+    QCOMPARE(model.groupById(b)->parentId, a);
+    QVERIFY(model.organizationValid());
+    QVERIFY(model.firstLayerRowInGroup(b) <= model.rowOf(l0));
+    QVERIFY(model.lastLayerRowInGroup(a) >= model.rowOf(l0));
 }
 
 void TestLayers::referenceResolverScopesAndExclusions()
