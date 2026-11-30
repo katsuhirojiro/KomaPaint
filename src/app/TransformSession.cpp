@@ -158,10 +158,10 @@ TransformSession::PixelBounds TransformSession::computeSourceBounds() const
     if (m_document->hasSelection()) {
         const auto b = m_document->selection().bounds();
         if (b.empty()) return result;
-        left = std::max<std::int64_t>(0, b.x);
-        top = std::max<std::int64_t>(0, b.y);
-        right = std::min<std::int64_t>(geometry.width(), b.x + b.width);
-        bottom = std::min<std::int64_t>(geometry.height(), b.y + b.height);
+        left = std::max(geometry.left(), b.x);
+        top = std::max(geometry.top(), b.y);
+        right = std::min(geometry.right(), b.x + b.width);
+        bottom = std::min(geometry.bottom(), b.y + b.height);
         hasCandidate = left < right && top < bottom;
     } else {
         for (const TilePoint tile : store.allocatedTilePoints()) {
@@ -216,13 +216,7 @@ TransformSession::PixelBounds TransformSession::computeSourceBounds() const
 std::uint8_t TransformSession::coverageAt(std::int64_t x, std::int64_t y) const
 {
     if (!m_document || !m_document->hasSelection()) return 255;
-    if (!insideDocument(x, y)) return 0;
     return m_document->selection().at(x, y);
-}
-
-bool TransformSession::insideDocument(std::int64_t x, std::int64_t y) const
-{
-    return m_document && x >= 0 && y >= 0 && x < m_document->width() && y < m_document->height();
 }
 
 transform::Rect TransformSession::sourceRect() const
@@ -549,20 +543,19 @@ bool TransformSession::renderDestination(QString* error)
 bool TransformSession::updateSelectionAfterCommit(QString* error)
 {
     if (!m_document || !m_document->hasSelection() || m_coverage.empty()) return true;
-    const std::int64_t docW = m_document->width();
-    const std::int64_t docH = m_document->height();
-    if (docW <= 0 || docH <= 0) return true;
+    const TileRect storage = m_document->layers()->storageBounds();
+    if (storage.empty()) return true;
     const transform::Matrix inverse = m_state.matrix().inverted();
     if (!inverse.invertible()) {
         setError(error, QStringLiteral("The transform has no invertible mapping."));
         return false;
     }
-    region::SelectionMask next(docW, docH);
+    region::SelectionMask next(storage.left, storage.top, storage.width(), storage.height());
     const auto b = m_destinationAtCommit;
-    const std::int64_t x0 = std::max<std::int64_t>(0, b.x);
-    const std::int64_t y0 = std::max<std::int64_t>(0, b.y);
-    const std::int64_t x1 = std::min<std::int64_t>(docW, b.x + b.width);
-    const std::int64_t y1 = std::min<std::int64_t>(docH, b.y + b.height);
+    const std::int64_t x0 = std::max(storage.left, b.x);
+    const std::int64_t y0 = std::max(storage.top, b.y);
+    const std::int64_t x1 = std::min(storage.right, b.x + b.width);
+    const std::int64_t y1 = std::min(storage.bottom, b.y + b.height);
     for (std::int64_t y = y0; y < y1; ++y) {
         for (std::int64_t x = x0; x < x1; ++x) {
             const transform::Point source = inverse.map({static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5});

@@ -146,6 +146,16 @@ int main() {
     for (int x = 3; x <= 110; ++x) CHECK(fragmented.extend({static_cast<double>(x), 20, 1}));
     CHECK(fragmented.end({110, 20, 1}));
     for (int x = 2; x < 110; ++x) CHECK((slow.pixel({x, 20}).value() >> 24) > 0);
+    // Off-canvas storage is a normal paint target: a stroke left of and above
+    // document zero must land in the layer's negative tiles.
+    SparseTileStore offCanvas(-40, -40, 80, 80, 16);
+    BrushStroke offStroke(offCanvas, brush);
+    CHECK(offStroke.begin({-30, -30, 1}));
+    CHECK(offStroke.extend({-10, -30, 1}));
+    CHECK(offStroke.end({-10, -30, 1}));
+    CHECK((offCanvas.pixel({-20, -30}).value() >> 24) > 0);
+    CHECK((offCanvas.pixel({-10, -30}).value() >> 24) > 0);
+    CHECK(offCanvas.pixel({5, 5}).value() == 0U);
     SparseTileStore clipped(32, 32, 8);
     BrushStroke cross(clipped, brush);
     CHECK(cross.begin({-1000000, 16, 1})); CHECK(cross.end({1000000, 16, 1}));

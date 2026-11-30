@@ -122,7 +122,7 @@ private:
     bool updateSelectionAfterCommit(QString* error);
     bool expandStorageForDestination(const PixelBounds& destination, QString* error);
     PixelBounds destinationBounds(double* rotationDegrees = nullptr) const;
-    bool insideDocument(std::int64_t x, std::int64_t y) const;
+
     std::uint8_t coverageAt(std::int64_t x, std::int64_t y) const;
     void setError(QString* out, const QString& message);
 

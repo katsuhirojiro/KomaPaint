@@ -213,9 +213,17 @@ neutral outline marks the canvas boundary, which never changes size. The
 transform boundary follows the content bounds, not the canvas rectangle.
 
 The structural part is enabling positions above/left of the document origin.
-The current storage geometry is origin-at-zero. The options are audited in
-phase 4 and the chosen representation must be shared by rendering, painting,
-save/reopen and transform commit — not bolted onto the transform tool only.
+Storage geometry is signed, and one representation is shared by rendering,
+painting, save/reopen and transform commit — it is not bolted onto the
+transform tool only.
+
+The selection mask now has the same signed domain. Its addressable rectangle
+tracks the union of layer storage (grown only, never resampled), so rectangle,
+lasso, ellipse and polygon selections work on artwork outside the canvas and the
+marching ants follow the actual selected content. Brush strokes clip to layer
+storage, not the document rectangle, so existing off-canvas pixels can be
+painted over. The canvas boundary is always drawn, whether or not artwork
+overflows it, so the document edge stays unambiguous at every pan position.
 
 ### Interaction contract
 
@@ -262,7 +270,8 @@ them.
    fully-off-canvas moves (complete: signed storage, compositor, viewport,
    persistence and undo are covered by tests; navigation polish follows).
 5. **Selection and multi-layer** — feathered selection commits as one undo step,
-   selected-layer relative transforms.
+   selected-layer relative transforms (selection domain outside the canvas
+   complete; multi-layer transform in progress).
 6. **Advanced** — skew, perspective, corner distortion, mesh warp; only after
    the core is reliable.
 7. **Hardening** — undo/redo/persistence/performance/regression and the human

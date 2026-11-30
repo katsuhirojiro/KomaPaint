@@ -19,8 +19,19 @@ CanvasDocument::CanvasDocument(QObject* parent) : QObject(parent), m_layers(new 
     connect(m_layers, &QAbstractItemModel::rowsRemoved, this, markModified);
     connect(m_layers, &QAbstractItemModel::rowsMoved, this, markModified);
     connect(m_layers, &QAbstractItemModel::dataChanged, this, markModified);
+    connect(m_layers, &LayerModel::storageChanged, this, [this] {
+        syncSelectionToStorage();
+        emit selectionChanged();
+    });
     connect(m_layers, &LayerModel::storageChanged, this, markModified);
 }
+void CanvasDocument::syncSelectionToStorage()
+{
+    const TileRect bounds = m_layers->storageBounds();
+    if (bounds.empty()) return;
+    m_selection.expandTo(bounds.left, bounds.top, bounds.width(), bounds.height());
+}
+
 void CanvasDocument::connectArtworkSignals()
 {
     for (int i = 0; i < m_layers->rowCount(); ++i) {

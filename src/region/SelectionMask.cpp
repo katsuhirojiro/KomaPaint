@@ -7,6 +7,19 @@
 namespace komapaint::region {
 namespace {
 
+std::int64_t floorDiv(std::int64_t value, std::int64_t divisor) noexcept
+{
+    std::int64_t quotient = value / divisor;
+    if (value % divisor < 0) --quotient;
+    return quotient;
+}
+
+std::int64_t floorMod(std::int64_t value, std::int64_t divisor) noexcept
+{
+    const std::int64_t remainder = value % divisor;
+    return remainder < 0 ? remainder + divisor : remainder;
+}
+
 std::uint8_t combineOp(std::uint8_t existing, std::uint8_t incoming, SelectionOp op) noexcept
 {
     switch (op) {
@@ -88,17 +101,52 @@ void featherBuffer(std::vector<std::uint8_t>& buf, std::int64_t w, std::int64_t 
 } // namespace
 
 SelectionMask::SelectionMask(std::int64_t docWidth, std::int64_t docHeight)
-    : m_width(std::max<std::int64_t>(0, docWidth))
+    : SelectionMask(0, 0, docWidth, docHeight) {}
+
+SelectionMask::SelectionMask(std::int64_t left, std::int64_t top,
+                             std::int64_t docWidth, std::int64_t docHeight)
+    : m_left(left)
+    , m_top(top)
+    , m_width(std::max<std::int64_t>(0, docWidth))
     , m_height(std::max<std::int64_t>(0, docHeight))
 {
 }
 
 void SelectionMask::reset(std::int64_t docWidth, std::int64_t docHeight)
 {
+    reset(0, 0, docWidth, docHeight);
+}
+
+void SelectionMask::reset(std::int64_t left, std::int64_t top,
+                          std::int64_t docWidth, std::int64_t docHeight)
+{
+    m_left = left;
+    m_top = top;
     m_width = std::max<std::int64_t>(0, docWidth);
     m_height = std::max<std::int64_t>(0, docHeight);
     m_defaultCoverage = 0;
     m_tiles.clear();
+    m_cachedRevision = 0;
+    m_cachedTilePtr = nullptr;
+    ++m_revision;
+}
+
+void SelectionMask::expandTo(std::int64_t left, std::int64_t top,
+                             std::int64_t docWidth, std::int64_t docHeight)
+{
+    if (docWidth <= 0 || docHeight <= 0) return;
+    const std::int64_t requestedRight = left + docWidth;
+    const std::int64_t requestedBottom = top + docHeight;
+    const std::int64_t nextLeft = std::min(m_left, left);
+    const std::int64_t nextTop = std::min(m_top, top);
+    const std::int64_t nextRight = std::max(right(), requestedRight);
+    const std::int64_t nextBottom = std::max(bottom(), requestedBottom);
+    if (nextLeft == m_left && nextTop == m_top
+        && nextRight - nextLeft == m_width && nextBottom - nextTop == m_height) return;
+    m_left = nextLeft;
+    m_top = nextTop;
+    m_width = nextRight - nextLeft;
+    m_height = nextBottom - nextTop;
     m_cachedRevision = 0;
     m_cachedTilePtr = nullptr;
     ++m_revision;
@@ -121,7 +169,7 @@ PixelBounds SelectionMask::bounds() const noexcept
 {
     if (m_width <= 0 || m_height <= 0) return {};
     if (m_defaultCoverage > 0) {
-        return {0, 0, m_width, m_height};
+        return {m_left, m_top, m_width, m_height};
     }
     std::int64_t minX = std::numeric_limits<std::int64_t>::max();
     std::int64_t minY = std::numeric_limits<std::int64_t>::max();
@@ -132,10 +180,10 @@ PixelBounds SelectionMask::bounds() const noexcept
         const std::int64_t baseY = tp.y * kTileSize;
         for (std::int64_t ly = 0; ly < kTileSize; ++ly) {
             const std::int64_t gy = baseY + ly;
-            if (gy < 0 || gy >= m_height) continue;
+            if (gy < m_top || gy >= bottom()) continue;
             for (std::int64_t lx = 0; lx < kTileSize; ++lx) {
                 const std::int64_t gx = baseX + lx;
-                if (gx < 0 || gx >= m_width) continue;
+                if (gx < m_left || gx >= right()) continue;
                 if (data[static_cast<std::size_t>(ly * kTileSize + lx)] > 0) {
                     minX = std::min(minX, gx);
                     minY = std::min(minY, gy);
@@ -151,7 +199,7 @@ PixelBounds SelectionMask::bounds() const noexcept
 
 TilePoint SelectionMask::tileFor(std::int64_t x, std::int64_t y) const noexcept
 {
-    return {x / kTileSize, y / kTileSize};
+    return {floorDiv(x, kTileSize), floorDiv(y, kTileSize)};
 }
 
 std::vector<std::uint8_t>& SelectionMask::ensureTile(TilePoint tile)
@@ -186,7 +234,7 @@ void SelectionMask::pruneUniformTiles()
 
 std::uint8_t SelectionMask::at(std::int64_t x, std::int64_t y) const noexcept
 {
-    if (x < 0 || y < 0 || x >= m_width || y >= m_height) return 0;
+    if (x < m_left || y < m_top || x >= right() || y >= bottom()) return 0;
     if (m_tiles.empty()) return m_defaultCoverage;
     const TilePoint tp = tileFor(x, y);
     const std::uint8_t* ptr = nullptr;
@@ -200,19 +248,19 @@ std::uint8_t SelectionMask::at(std::int64_t x, std::int64_t y) const noexcept
         m_cachedRevision = m_revision;
     }
     if (!ptr) return m_defaultCoverage;
-    const std::int64_t lx = x % kTileSize;
-    const std::int64_t ly = y % kTileSize;
+    const std::int64_t lx = floorMod(x, kTileSize);
+    const std::int64_t ly = floorMod(y, kTileSize);
     return ptr[static_cast<std::size_t>(ly * kTileSize + lx)];
 }
 
 void SelectionMask::setPixel(std::int64_t x, std::int64_t y, std::uint8_t value)
 {
-    if (x < 0 || y < 0 || x >= m_width || y >= m_height) return;
+    if (x < m_left || y < m_top || x >= right() || y >= bottom()) return;
     const TilePoint tp = tileFor(x, y);
     if (m_tiles.find(tp) == m_tiles.end() && value == m_defaultCoverage) return;
     auto& tile = ensureTile(tp);
-    const std::int64_t lx = x % kTileSize;
-    const std::int64_t ly = y % kTileSize;
+    const std::int64_t lx = floorMod(x, kTileSize);
+    const std::int64_t ly = floorMod(y, kTileSize);
     tile[static_cast<std::size_t>(ly * kTileSize + lx)] = value;
     ++m_revision;
 }
@@ -268,10 +316,10 @@ void SelectionMask::applyRectMask(std::int64_t ox, std::int64_t oy,
                                   SelectionOp op)
 {
     if (m_width <= 0 || m_height <= 0) return;
-    const std::int64_t x0 = std::max<std::int64_t>(0, ox);
-    const std::int64_t y0 = std::max<std::int64_t>(0, oy);
-    const std::int64_t x1 = std::min<std::int64_t>(m_width, ox + w);
-    const std::int64_t y1 = std::min<std::int64_t>(m_height, oy + h);
+    const std::int64_t x0 = std::max(m_left, ox);
+    const std::int64_t y0 = std::max(m_top, oy);
+    const std::int64_t x1 = std::min(right(), ox + w);
+    const std::int64_t y1 = std::min(bottom(), oy + h);
 
     if (op == SelectionOp::Replace) {
         m_defaultCoverage = 0;
@@ -305,10 +353,10 @@ void SelectionMask::applyRectMask(std::int64_t ox, std::int64_t oy,
         return;
     }
 
-    const std::int64_t tX0 = x0 / kTileSize;
-    const std::int64_t tY0 = y0 / kTileSize;
-    const std::int64_t tX1 = (x1 - 1) / kTileSize;
-    const std::int64_t tY1 = (y1 - 1) / kTileSize;
+    const std::int64_t tX0 = floorDiv(x0, kTileSize);
+    const std::int64_t tY0 = floorDiv(y0, kTileSize);
+    const std::int64_t tX1 = floorDiv(x1 - 1, kTileSize);
+    const std::int64_t tY1 = floorDiv(y1 - 1, kTileSize);
 
     for (std::int64_t ty = tY0; ty <= tY1; ++ty) {
         for (std::int64_t tx = tX0; tx <= tX1; ++tx) {
@@ -358,10 +406,10 @@ void SelectionMask::applyShape(SelectionShape shape,
     const double maxY = std::max(y0, y1);
 
     const int pad = std::max(2, featherPx * 2 + 2);
-    const std::int64_t bx0 = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::floor(minX)) - pad);
-    const std::int64_t by0 = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::floor(minY)) - pad);
-    const std::int64_t bx1 = std::min<std::int64_t>(m_width, static_cast<std::int64_t>(std::ceil(maxX)) + pad);
-    const std::int64_t by1 = std::min<std::int64_t>(m_height, static_cast<std::int64_t>(std::ceil(maxY)) + pad);
+    const std::int64_t bx0 = std::max(m_left, static_cast<std::int64_t>(std::floor(minX)) - pad);
+    const std::int64_t by0 = std::max(m_top, static_cast<std::int64_t>(std::floor(minY)) - pad);
+    const std::int64_t bx1 = std::min(right(), static_cast<std::int64_t>(std::ceil(maxX)) + pad);
+    const std::int64_t by1 = std::min(bottom(), static_cast<std::int64_t>(std::ceil(maxY)) + pad);
     const std::int64_t bw = bx1 - bx0;
     const std::int64_t bh = by1 - by0;
     if (bw <= 0 || bh <= 0 || (maxX - minX) < 0.25 || (maxY - minY) < 0.25) {
@@ -431,10 +479,10 @@ void SelectionMask::applyPolygon(std::span<const Vec2> points,
     }
 
     const int pad = std::max(2, featherPx * 2 + 2);
-    const std::int64_t bx0 = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::floor(minX)) - pad);
-    const std::int64_t by0 = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::floor(minY)) - pad);
-    const std::int64_t bx1 = std::min<std::int64_t>(m_width, static_cast<std::int64_t>(std::ceil(maxX)) + pad);
-    const std::int64_t by1 = std::min<std::int64_t>(m_height, static_cast<std::int64_t>(std::ceil(maxY)) + pad);
+    const std::int64_t bx0 = std::max(m_left, static_cast<std::int64_t>(std::floor(minX)) - pad);
+    const std::int64_t by0 = std::max(m_top, static_cast<std::int64_t>(std::floor(minY)) - pad);
+    const std::int64_t bx1 = std::min(right(), static_cast<std::int64_t>(std::ceil(maxX)) + pad);
+    const std::int64_t by1 = std::min(bottom(), static_cast<std::int64_t>(std::ceil(maxY)) + pad);
     const std::int64_t bw = bx1 - bx0;
     const std::int64_t bh = by1 - by0;
     if (bw <= 0 || bh <= 0) {
@@ -499,10 +547,10 @@ void SelectionMask::morphRadius(int radiusPx, bool dilate)
     if (b.empty()) return;
 
     const int pad = radiusPx + 2;
-    const std::int64_t x0 = std::max<std::int64_t>(0, b.x - pad);
-    const std::int64_t y0 = std::max<std::int64_t>(0, b.y - pad);
-    const std::int64_t x1 = std::min<std::int64_t>(m_width, b.x + b.width + pad);
-    const std::int64_t y1 = std::min<std::int64_t>(m_height, b.y + b.height + pad);
+    const std::int64_t x0 = std::max(m_left, b.x - pad);
+    const std::int64_t y0 = std::max(m_top, b.y - pad);
+    const std::int64_t x1 = std::min(right(), b.x + b.width + pad);
+    const std::int64_t y1 = std::min(bottom(), b.y + b.height + pad);
     const std::int64_t w = x1 - x0;
     const std::int64_t h = y1 - y0;
     if (w <= 0 || h <= 0) return;
@@ -559,10 +607,10 @@ void SelectionMask::feather(int radiusPx)
     if (b.empty()) return;
 
     const int pad = radiusPx * 2 + 2;
-    const std::int64_t x0 = std::max<std::int64_t>(0, b.x - pad);
-    const std::int64_t y0 = std::max<std::int64_t>(0, b.y - pad);
-    const std::int64_t x1 = std::min<std::int64_t>(m_width, b.x + b.width + pad);
-    const std::int64_t y1 = std::min<std::int64_t>(m_height, b.y + b.height + pad);
+    const std::int64_t x0 = std::max(m_left, b.x - pad);
+    const std::int64_t y0 = std::max(m_top, b.y - pad);
+    const std::int64_t x1 = std::min(right(), b.x + b.width + pad);
+    const std::int64_t y1 = std::min(bottom(), b.y + b.height + pad);
     const std::int64_t w = x1 - x0;
     const std::int64_t h = y1 - y0;
     if (w <= 0 || h <= 0) return;
@@ -580,6 +628,8 @@ void SelectionMask::feather(int radiusPx)
 SelectionMask::Snapshot SelectionMask::snapshot() const
 {
     Snapshot snap;
+    snap.left = m_left;
+    snap.top = m_top;
     snap.width = m_width;
     snap.height = m_height;
     snap.defaultCoverage = m_defaultCoverage;
@@ -589,6 +639,8 @@ SelectionMask::Snapshot SelectionMask::snapshot() const
 
 void SelectionMask::restore(const Snapshot& snap)
 {
+    m_left = snap.left;
+    m_top = snap.top;
     m_width = snap.width;
     m_height = snap.height;
     m_defaultCoverage = snap.defaultCoverage;

@@ -978,6 +978,7 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
         }
     }
     document->layers()->setActiveLayerIndex(static_cast<int>(payload.activeLayer));
+    document->syncSelectionToStorage();
     document->setTitle(payload.title);
     if (payload.hasSurface)
         document->setSurfaceProfile(payload.surface);

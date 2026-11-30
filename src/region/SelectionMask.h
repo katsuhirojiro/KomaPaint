@@ -44,9 +44,22 @@ public:
 
     SelectionMask() = default;
     SelectionMask(std::int64_t docWidth, std::int64_t docHeight);
+    SelectionMask(std::int64_t left, std::int64_t top,
+                  std::int64_t docWidth, std::int64_t docHeight);
 
     void reset(std::int64_t docWidth, std::int64_t docHeight);
+    void reset(std::int64_t left, std::int64_t top,
+               std::int64_t docWidth, std::int64_t docHeight);
+    // Grow the addressable rectangle to include a document-space rectangle
+    // without moving or resampling coverage. Used when layer storage grows
+    // left/up so artists can select artwork outside the canvas.
+    void expandTo(std::int64_t left, std::int64_t top,
+                  std::int64_t docWidth, std::int64_t docHeight);
 
+    std::int64_t left() const noexcept { return m_left; }
+    std::int64_t top() const noexcept { return m_top; }
+    std::int64_t right() const noexcept { return m_left + m_width; }
+    std::int64_t bottom() const noexcept { return m_top + m_height; }
     std::int64_t width() const noexcept { return m_width; }
     std::int64_t height() const noexcept { return m_height; }
     std::uint64_t revision() const noexcept { return m_revision; }
@@ -83,6 +96,8 @@ public:
 
     // Snapshot / restore for undoable selection operations.
     struct Snapshot {
+        std::int64_t left = 0;
+        std::int64_t top = 0;
         std::int64_t width = 0;
         std::int64_t height = 0;
         std::uint8_t defaultCoverage = 0;
@@ -104,6 +119,8 @@ private:
     void pruneUniformTiles();
     void morphRadius(int radiusPx, bool dilate);
 
+    std::int64_t m_left = 0;
+    std::int64_t m_top = 0;
     std::int64_t m_width = 0;
     std::int64_t m_height = 0;
     std::uint8_t m_defaultCoverage = 0;

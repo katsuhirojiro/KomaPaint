@@ -761,7 +761,8 @@ void BrushStroke::updateCarry(InputSample p)
     for (int i = 0; i < 5; ++i) {
         const double sx = std::round(p.x + ox[i]);
         const double sy = std::round(p.y + oy[i]);
-        if (!(sx >= 0 && sy >= 0 && sx < double(g.width()) && sy < double(g.height()))) continue;
+        if (!(sx >= double(g.left()) && sy >= double(g.top())
+              && sx < double(g.right()) && sy < double(g.bottom()))) continue;
         const auto px = m_store.pixel({static_cast<std::int64_t>(sx), static_cast<std::int64_t>(sy)}).value();
         sumA += static_cast<double>((px >> 24) & 255U);
         sumR += static_cast<double>((px >> 16) & 255U);
@@ -907,8 +908,10 @@ bool BrushStroke::extend(InputSample p) {
     const double radius = m_brush.size * 0.5 * tiltReach * m_brush.stampReach + 1.0;
     if (!std::isfinite(radius)) { m_failed = true; m_failureReason = SparseTileStore::WriteResult::InvalidPixel; return false; }
     const auto& g = m_store.geometry();
-    const bool visible = clipAxis(m_previous.x, dx, -radius, static_cast<double>(g.width()) + radius, start, end) &&
-                         clipAxis(m_previous.y, dy, -radius, static_cast<double>(g.height()) + radius, start, end);
+    const bool visible = clipAxis(m_previous.x, dx, static_cast<double>(g.left()) - radius,
+                                  static_cast<double>(g.right()) + radius, start, end) &&
+                         clipAxis(m_previous.y, dy, static_cast<double>(g.top()) - radius,
+                                  static_cast<double>(g.bottom()) + radius, start, end);
     if (!visible) {
         // Nothing on this segment can touch the document. Drop the phase so the
         // next visible segment starts with a dab on its first pixel rather than

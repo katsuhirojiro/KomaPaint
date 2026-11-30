@@ -103,6 +103,10 @@ public:
     Q_INVOKABLE void contractSelection(int radiusPx);
     Q_INVOKABLE void featherSelection(int radiusPx);
     void notifySelectionChanged() { emit selectionChanged(); }
+    // Keep the selectable masks co-extensive with the current layer storage.
+    // The selection keeps its existing coverage; only the addressable area
+    // grows, so off-canvas artwork can be selected and painted through.
+    void syncSelectionToStorage();
 
 public slots:
     void setBackgroundColor(const QColor& color);

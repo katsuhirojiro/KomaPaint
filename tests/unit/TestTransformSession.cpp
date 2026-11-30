@@ -19,6 +19,7 @@ private slots:
     void identityCommitDoesNotAddHistory();
     void scalePreservesAlpha();
     void selectionMovesOnlySelectedPixels();
+    void offCanvasSelectionTransformsOutsideDocument();
     void negativeDestinationExpandsStorageLeftAndUp();
     void offCanvasRightCommitExpandsStorage();
     void rotationCommitKeepsSourcePivot();
@@ -182,6 +183,41 @@ void TestTransformSession::selectionMovesOnlySelectedPixels()
     const auto b = doc.selection().bounds();
     QVERIFY(b.x >= 24 && b.x <= 26);
     QVERIFY(b.width >= 9 && b.width <= 11);
+}
+
+void TestTransformSession::offCanvasSelectionTransformsOutsideDocument()
+{
+    CanvasDocument doc;
+    Layer* layer = nullptr;
+    setup(doc, layer, QSize(64, 64));
+    QVERIFY(doc.layers()->expandStorage(TileRect{-64, -64, 128, 128}));
+    // Storage origins snap down to a tile multiple; the mask follows storage.
+    QVERIFY(doc.selection().left() <= -64);
+    QVERIFY(doc.selection().top() <= -64);
+    layer->tiles().setPixel({-10, -10}, 0xffff0000U);
+    doc.selection().applyRectMask(-20, -20, 20, 20,
+                                  std::vector<std::uint8_t>(400, 255),
+                                  region::SelectionOp::Replace);
+    doc.notifySelectionChanged();
+    QVERIFY(doc.hasSelection());
+
+    TransformSession session;
+    QVERIFY(session.begin(&doc, nullptr));
+    QVERIFY(session.preparePreview());
+    transform::TransformState next = session.state();
+    next.setTranslation(40, 40);
+    session.setState(next);
+    QVERIFY(session.commit());
+
+    QCOMPARE(layer->tiles().pixel({30, 30}).value_or(0U), 0xffff0000U);
+    QCOMPARE(layer->tiles().pixel({-10, -10}).value_or(0U), 0U);
+    QVERIFY(doc.hasSelection());
+    const auto b = doc.selection().bounds();
+    // The selection follows the one pixel of selected content, not the whole
+    // rectangle used to select it.
+    QVERIFY(b.x >= 28 && b.x <= 31);
+    QVERIFY(b.width >= 1 && b.width <= 3);
+    QCOMPARE(doc.width(), 64);
 }
 
 void TestTransformSession::negativeDestinationExpandsStorageLeftAndUp()
