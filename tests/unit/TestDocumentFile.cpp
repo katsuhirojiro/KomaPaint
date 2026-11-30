@@ -1106,6 +1106,11 @@ void TestDocumentFile::v9NestedHierarchyAndReferenceFlagsRoundTrip()
     QCOMPARE(base->groupId(), innerId);
     QCOMPARE(innerLayer->groupId(), innerId);
     QCOMPARE(rootRef->groupId(), quint64{0});
+    // Flat row order survives the round trip.
+    const int baseRow = loaded->layers()->rowOf(base);
+    const int innerRow = loaded->layers()->rowOf(innerLayer);
+    const int rootRow = loaded->layers()->rowOf(rootRef);
+    QVERIFY(baseRow >= 0 && innerRow > baseRow && rootRow > innerRow);
     QCOMPARE(base->tiles().pixel({4, 5}).value(), 0xff102030U);
     QVERIFY(loaded->layers()->isLayerEffectivelyReference(loaded->layers()->rowOf(base)));
     QVERIFY(loaded->layers()->isLayerEffectivelyReference(loaded->layers()->rowOf(innerLayer)));
