@@ -1987,21 +1987,25 @@ void CanvasViewport::refreshNow()
                     }
                 }
                 painter.restore();
-
-                // Canvas boundary, drawn in view space so it stays 1 px.
-                const QPointF topLeft = documentToViewport(0, 0);
-                const QPointF bottomRight = documentToViewport(m_document->width(), m_document->height());
-                const QRectF viewRect = QRectF(topLeft, bottomRight).normalized();
-                QPen boundaryUnder(QColor(16, 18, 22, 140), 2.0);
-                boundaryUnder.setCosmetic(true);
-                painter.setPen(boundaryUnder);
-                painter.setBrush(Qt::NoBrush);
-                painter.drawRect(viewRect);
-                QPen boundary(QColor(226, 229, 233, 190), 1.0);
-                boundary.setCosmetic(true);
-                painter.setPen(boundary);
-                painter.drawRect(viewRect);
             }
+
+            // Canvas boundary, drawn in view space so it stays 1 px. It is
+            // always visible, whether or not artwork extends beyond it, so
+            // the document edge never becomes ambiguous while panning.
+            const QPointF topLeft = documentToViewport(0, 0);
+            const QPointF bottomRight = documentToViewport(m_document->width(), m_document->height());
+            // Sit just outside the document so the outline never paints over
+            // the outermost row/column of artwork.
+            const QRectF viewRect = QRectF(topLeft, bottomRight).normalized().adjusted(-1.0, -1.0, 1.0, 1.0);
+            QPen boundaryUnder(QColor(16, 18, 22, 140), 2.0);
+            boundaryUnder.setCosmetic(true);
+            painter.setPen(boundaryUnder);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(viewRect);
+            QPen boundary(QColor(226, 229, 233, 190), 1.0);
+            boundary.setCosmetic(true);
+            painter.setPen(boundary);
+            painter.drawRect(viewRect);
 
         }
         painter.end();

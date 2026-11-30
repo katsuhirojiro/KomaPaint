@@ -17,6 +17,7 @@ private slots:
     void escapeCancelsAndRestores();
     void offCanvasContentIsPaintedOutsideTheDocument();
     void dragIntoNegativeStorageCommitsAndPaints();
+    void fourOffCanvasDirectionsRenderAtAnyZoomAndPan();
 };
 
 namespace {
@@ -133,6 +134,38 @@ void TestTransformViewport::offCanvasContentIsPaintedOutsideTheDocument()
     const QColor pixel = view.frameSnapshot().pixelColor(qRound(outside.x()), qRound(outside.y()));
     QCOMPARE(pixel, QColor(Qt::red));
     QCOMPARE(doc.width(), 64);
+}
+
+void TestTransformViewport::fourOffCanvasDirectionsRenderAtAnyZoomAndPan()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(64, 64));
+    QVERIFY(doc.layers()->expandStorage(TileRect{-96, -96, 256, 256}));
+    auto* layer = doc.layers()->layerAt(0);
+    layer->tiles().setPixel({-80, -80}, 0xffff0000U); // top-left
+    layer->tiles().setPixel({140, -80}, 0xff00ff00U); // top-right
+    layer->tiles().setPixel({-80, 140}, 0xff0000ffU); // bottom-left
+    layer->tiles().setPixel({140, 140}, 0xffffff00U); // bottom-right
+    CanvasViewport view;
+    view.setWidth(300);
+    view.setHeight(300);
+    view.setHistory(nullptr);
+    view.setDocument(&doc);
+    view.fit();
+    view.setZoom(400);
+    const auto checkAt = [&](int x, int y, QColor expected) {
+        const QPointF p = view.documentToViewport(x, y);
+        view.panBy(150.0 - p.x(), 150.0 - p.y());
+        view.refreshNow();
+        const QColor pixel = view.frameSnapshot().pixelColor(150, 150);
+        QCOMPARE(pixel, expected);
+    };
+    checkAt(-80, -80, QColor(Qt::red));
+    checkAt(140, -80, QColor(Qt::green));
+    checkAt(-80, 140, QColor(Qt::blue));
+    checkAt(140, 140, QColor(Qt::yellow));
+    QCOMPARE(doc.width(), 64);
+    QCOMPARE(doc.height(), 64);
 }
 
 void TestTransformViewport::dragIntoNegativeStorageCommitsAndPaints()
