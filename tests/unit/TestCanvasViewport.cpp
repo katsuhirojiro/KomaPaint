@@ -44,6 +44,7 @@ private slots:
     void dirtyAndLayers();
     void blendModeChangesInvalidateComposite();
     void brushInputAndLayerRules();
+    void regionReferenceSetUsesExactSelection();
     void traditionalMediaStrokeRendersAndUsesMaterialHistory();
     void brushEngineBoundaryAndNonDestructiveSwitching();
     void watercolourCleanWaterAndPaintLiftingInViewport();
@@ -139,6 +140,32 @@ void TestCanvasViewport::dirtyAndLayers()
     QVERIFY(bottom->tiles().dirtyRegions().empty());
     QCOMPARE(view.frameSnapshot().pixelColor(10, 10), QColor(Qt::green));
 }
+void TestCanvasViewport::regionReferenceSetUsesExactSelection()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(64, 64));
+    doc.layers()->addLayer();
+    doc.layers()->addLayer();
+    QCOMPARE(doc.layers()->rowCount(), 3);
+    doc.layers()->setActiveLayerIndex(2);
+    doc.layers()->setSelectedLayerRows({0, 2});
+
+    const auto selected = CanvasToolExecutor::buildReferenceSet(&doc, 2);
+    QCOMPARE(selected.mode, region::ReferenceMode::SelectedLayers);
+    QCOMPARE(selected.layersTopFirst.size(), std::size_t{3});
+    for (std::size_t i = 0; i < selected.layersTopFirst.size(); ++i) {
+        QCOMPARE(selected.layersTopFirst[i].selected, i == 0 || i == 2);
+        QCOMPARE(selected.layersTopFirst[i].active, i == 2);
+    }
+
+    // The same exact selection is reported under the exclude mode; the region
+    // engine subtracts those rows rather than guessing at a row range.
+    const auto excluded = CanvasToolExecutor::buildReferenceSet(&doc, 3);
+    QCOMPARE(excluded.mode, region::ReferenceMode::ExcludeSelected);
+    for (std::size_t i = 0; i < excluded.layersTopFirst.size(); ++i)
+        QCOMPARE(excluded.layersTopFirst[i].selected, i == 0 || i == 2);
+}
+
 void TestCanvasViewport::blendModeChangesInvalidateComposite()
 {
     CanvasDocument doc;

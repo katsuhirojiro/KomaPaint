@@ -80,6 +80,7 @@ public:
     Q_INVOKABLE void setGroupVisible(qulonglong groupId, bool visible);
     Q_INVOKABLE void setGroupReference(qulonglong groupId, bool reference);
     Q_INVOKABLE void setGroupParent(qulonglong groupId, qulonglong parentId);
+    Q_INVOKABLE bool canMoveGroup(qulonglong groupId, qulonglong parentId) const;
     Q_INVOKABLE void setLayerGroup(int row, qulonglong groupId);
     Q_INVOKABLE void setLayerReference(int row, bool reference);
     Q_INVOKABLE void setActiveGroupId(qulonglong groupId);

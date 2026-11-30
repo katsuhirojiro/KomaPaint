@@ -1212,6 +1212,8 @@ bool DocumentFile::save(const CanvasDocument& document, const QString& path, QSt
         for (const DocumentExtensionBlock& opaque : document.opaqueExtensions()) {
             if (opaque.tag.size() != 4)
                 return failAndCancel(QStringLiteral("A preserved extension block has an invalid tag. The file was not changed."));
+            if (opaque.tag == QByteArray(LayerOrganizationTag, 4))
+                return failAndCancel(QStringLiteral("A preserved extension block reuses the layer folder tag. The file was not changed."));
             blocks.push_back(opaque);
         }
         if (blocks.size() > static_cast<int>(MaxExtensionBlocks))

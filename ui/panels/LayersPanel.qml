@@ -775,6 +775,19 @@ AbstractButton {
                             enabled: Workspace.layers.activeLayerIndex >= 0
                             onTriggered: Workspace.layers.setLayerGroup(Workspace.layers.activeLayerIndex, 0)
                         }
+                        KpMenuItem {
+                            objectName: "moveGroupToActive"
+                            text: qsTr("Move folder into \"%1\"").arg(panel.folderName(Workspace.layers.activeGroupId))
+                            visible: Workspace.layers.activeGroupId !== 0
+                                     && Workspace.layers.canMoveGroup(groupRow.groupId, Workspace.layers.activeGroupId)
+                            onTriggered: Workspace.layers.setGroupParent(groupRow.groupId, Workspace.layers.activeGroupId)
+                        }
+                        KpMenuItem {
+                            objectName: "moveGroupToRoot"
+                            text: qsTr("Move folder to top level")
+                            visible: groupRow.modelRow && groupRow.modelRow.depth > 0
+                            onTriggered: Workspace.layers.setGroupParent(groupRow.groupId, 0)
+                        }
                         KpMenuSeparator { }
                         KpMenuItem {
                             text: groupRow.modelRow && groupRow.modelRow.reference ? qsTr("Unset reference folder") : qsTr("Set as reference folder")

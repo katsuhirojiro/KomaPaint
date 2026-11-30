@@ -176,8 +176,9 @@ Deleting a folder reparents its children; it never deletes artwork. A
 reference folder makes every descendant effectively read-only without
 changing each layer's explicit reference flag.
 
-Unknown extension blocks are preserved exactly, including `flags` and payload,
-and written after the regenerated `LGRP` block. Opening and resaving a newer
+A second `LGRP` block, or an `LGRP` block with non-zero `flags`, is rejected as
+corrupt rather than merged. Unknown extension blocks are preserved exactly,
+including `flags` and payload, and written after the regenerated `LGRP` block. Opening and resaving a newer
 file therefore cannot discard data this build does not understand. Version 8
 files have no extension section and load exactly as before.
 

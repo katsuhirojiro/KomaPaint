@@ -203,7 +203,7 @@ region::ReferenceSet CanvasToolExecutor::buildReferenceSet(CanvasDocument* doc, 
         desc.opacity = layer->opacity();
         desc.blendMode = static_cast<BlendMode>(layer->blendMode());
         desc.visible = model->isLayerEffectivelyVisible(i);
-        desc.selected = (i == activeIdx);
+        desc.selected = model->isLayerRowSelected(i);
         desc.active = (i == activeIdx);
         if (layer->materialTiles().allocatedTiles() > 0) {
             desc.renderMaterialTile = [layer, surface](TilePoint tile, std::vector<std::uint32_t>& outBuf) -> bool {

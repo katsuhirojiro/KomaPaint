@@ -259,11 +259,17 @@ void TestLayers::movingFoldersRejectsCyclesAndKeepsDescendants()
     const quint64 b = model.addGroup(QStringLiteral("B"), a);
     const quint64 c = model.addGroup(QStringLiteral("C"), b);
     QSignalSpy rejected(&model, &LayerModel::operationRejected);
+    QVERIFY(!model.canMoveGroup(a, a));
+    QVERIFY(!model.canMoveGroup(a, c));
+    QVERIFY(model.canMoveGroup(c, a));
+    QVERIFY(!model.canMoveGroup(c, b));
     model.setGroupParent(a, c);
     QCOMPARE(rejected.count(), 1);
     QCOMPARE(model.groupById(a)->parentId, quint64{0});
     model.setGroupParent(c, 0);
     QCOMPARE(model.groupById(c)->parentId, quint64{0});
+    QVERIFY(!model.canMoveGroup(c, 0));
+    QVERIFY(model.canMoveGroup(c, b));
     QCOMPARE(model.groupDepth(b), 2);
 }
 

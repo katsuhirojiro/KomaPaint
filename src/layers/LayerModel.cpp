@@ -721,6 +721,15 @@ void LayerModel::setLayerReference(int row, bool reference)
     notifyOrganizationChanged();
 }
 
+bool LayerModel::canMoveGroup(quint64 groupId, quint64 parentId) const
+{
+    const LayerGroup* group = groupById(groupId);
+    if (!group || group->parentId == parentId) return false;
+    if (parentId == 0) return true;
+    if (!groupById(parentId)) return false;
+    return parentId != groupId && !isDescendantGroup(parentId, groupId);
+}
+
 void LayerModel::setGroupParent(quint64 groupId, quint64 parentId)
 {
     LayerGroup* group = const_cast<LayerGroup*>(groupById(groupId));
@@ -878,9 +887,9 @@ bool LayerModel::setOrganization(const QVector<LayerGroup>& groups,
     QString scratchError;
     if (!scratch.organizationValid(&scratchError))
         return fail(scratchError);
+    m_groups = groups;
     for (int i = 0; i < m_layers.size(); ++i)
         m_layers[i]->setGroupId(layerGroupIds[i]);
-    m_groups = groups;
     m_nextGroupId = highest + 1;
     if (m_nextGroupId == 0) m_nextGroupId = 1;
     notifyOrganizationChanged(true);

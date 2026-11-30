@@ -1018,11 +1018,11 @@ Rectangle {
                                     currentIndex: {
                                         if (!panel.ts) return 1
                                         if (panel.ts.referenceMode === "current") return 0
-                                        if (panel.ts.referenceMode === "selected_and_below") return 2
+                                        if (panel.ts.referenceMode === "selected") return 2
                                         return 1
                                     }
                                     onChosen: function(idx) {
-                                        if (panel.ts) panel.ts.referenceMode = ["current", "visible", "selected_and_below"][idx]
+                                        if (panel.ts) panel.ts.referenceMode = ["current", "visible", "selected"][idx]
                                     }
                                 }
                             }
@@ -1177,11 +1177,11 @@ Rectangle {
                                     currentIndex: {
                                         if (!panel.ts) return 1
                                         if (panel.ts.referenceMode === "current") return 0
-                                        if (panel.ts.referenceMode === "selected_and_below") return 2
+                                        if (panel.ts.referenceMode === "selected") return 2
                                         return 1
                                     }
                                     onChosen: function(idx) {
-                                        if (panel.ts) panel.ts.referenceMode = ["current", "visible", "selected_and_below"][idx]
+                                        if (panel.ts) panel.ts.referenceMode = ["current", "visible", "selected"][idx]
                                     }
                                 }
                             }

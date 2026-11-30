@@ -1795,7 +1795,9 @@ Part 1 Reference/folder metadata
 
 ### Part 1 — Reference and layer-label infrastructure
 
-**Status:** implemented in this branch, pending final CI and review. Actual
+**Status:** implemented in this branch; the Windows MSVC 2022 / Qt 6.8.3
+build, all 64 unit-test executables, packaging and smoke checks are green.
+Awaiting review. Actual
 files: `Layer.{h,cpp}`, `LayerModel.{h,cpp}`, new `LayerGroup.h`, new
 `LayerTreeModel.{h,cpp}`, `DocumentFile.{h,cpp}`, `CanvasDocument.h`, every
 pixel-editing entry point, `LayersPanel.qml`, `TestLayers`, `TestDocumentFile`,

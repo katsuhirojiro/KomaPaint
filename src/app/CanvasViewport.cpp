@@ -2109,7 +2109,8 @@ int referenceModeToInt(const ToolSettings* ts)
     if (!ts) return 1;
     const QString m = ts->referenceMode();
     if (m == QStringLiteral("current")) return 0;
-    if (m == QStringLiteral("selected_and_below")) return 2;
+    if (m == QStringLiteral("selected")) return 2;
+    if (m == QStringLiteral("exclude")) return 3;
     return 1; // "visible"
 }
 
