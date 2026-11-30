@@ -139,6 +139,14 @@ Problems that force replacement:
 | Anti-halo | One-pixel soft fringe with a heuristic alpha; “color bleeding” is a mask expansion | Halo prevention is not based on measured edge coverage or layer order |
 | Enclosure, leftovers, smart eraser | Absent | Their controls must not be presented as working today |
 
+`tests/unit/TestRegionEngine.cpp` covers sparse selection operations,
+conventional-versus-smart gap behaviour, coloured multi-layer boundaries, cache
+invalidation on one edited tile, protected-region sampling, magnetic snapping and
+the 256 px store tile size. It does not cover wand/fill parity, off-canvas
+analysis, negative tiles, enclosure, leftovers, smart erasing, cancellation,
+selection history or measured performance. Those gaps define the new test plan
+in section 10.
+
 The current “Boundary-Aware Cleanup” eraser is also not the requested Smart
 Eraser. On the first click it solves an entire protected region (through Smart
 Fill), then the brush erases outside that solved region. It requires one click
@@ -260,7 +268,7 @@ programme after approval.
 | Target colour modes | Extensive target-colour modes | Fill modes and enclose “what to fill” | Fill/selection colour workflows | No | Yes, explicit target classifier |
 | Enclose and fill | Yes | Yes | No direct equivalent | No | Yes |
 | Fill leftovers | Leftover pen and Remove Dust | No exact dedicated equivalent documented | No dedicated equivalent | No | Yes |
-| Boundary-following eraser | Partial: anti-overflow drawing / do-not-cross reference lines; eraser variants rely on settings or assets | Not a dedicated boundary-following eraser | Magic Eraser is colour-based, not boundary-following | Click-to-lock protected region, no local following | Yes |
+| Boundary-following eraser | Partial: anti-overflow drawing / do-not-cross reference lines; no dedicated boundary-following eraser documented | Not a dedicated boundary-following eraser | Magic Eraser is colour-based, not boundary-following | Click-to-lock protected region, no local following | Yes |
 | Wand and fill share one region result | Partial: auto-select shares reference/fill settings, not a guaranteed identical result | Partial: separate selection and fill tools with related options | No; Magic Wand is separate from fill | No; wand wraps conventional fill | Yes, contractually identical |
 | Anti-aliased edge preservation / halo prevention | Yes, anti-aliasing and scaling | Yes, anti-alias/grow/feather | Yes, anti-alias/refine edge | Simple one-pixel fringe | Yes, edge-coverage aware |
 | Cancellable long fill | Yes, ESC | Interactive tool, cancellation not documented as ESC | Progress/cancel varies by operation | No | Yes |
@@ -386,8 +394,10 @@ struct ReferencePolicy {
 `ReferenceResolver` returns an ordered, immutable list of participating leaf
 layers with effective visibility. Effective visibility is the layer's own
 visible flag AND every ancestor group's visible flag. Reference status on a
-group applies to descendants. A cycle or a missing parent is a document error,
-not a silently ignored folder.
+group applies to descendants. `includeHidden = true` lets a hidden layer or a
+descendant of a hidden group contribute to analysis while remaining invisible on
+canvas; it does not make hidden artwork visible. A cycle or a missing parent is a
+document error, not a silently ignored folder.
 
 The resolver is data-only. It never composites a full document.
 
@@ -836,21 +846,24 @@ struct LayerGroup {
     QString name;
     bool visible = true;
     bool isReference = false;
-    std::uint8_t colorLabel = 0;
     std::uint32_t order = 0;
 };
 ```
 
-`Layer` stores `groupId`. Paint layers remain in one flat z-order owned by
-`LayerModel`, which means the compositor, transform and brush paths do not need a
-second rendering tree. The Layers panel reconstructs folder headers and indents
+`Layer` stores `groupId`. `LayerGroup::order` orders folder headers among
+siblings in the panel only; paint z-order remains the flat layer order. Paint
+layers therefore remain in one flat z-order owned by `LayerModel`, which means the
+compositor, transform and brush paths do not need a second rendering tree. The Layers panel reconstructs folder headers and indents
 from the group table. Effective visibility and reference status walk ancestors.
 Cycle detection rejects a corrupt group graph in a file rather than hanging.
 
 This is deliberately a **group registry alongside the flat paint order**, not a
-full hierarchical compositing model. Groups do not clip, mask or have their own
-blend mode in this programme. Reference folders and visibility semantics work;
-advanced group compositing is out of scope.
+full hierarchical compositing model. Moving a folder moves its descendants as a
+contiguous run in the flat paint order; moving a layer out of a folder changes its
+group id and position together. Deleting a non-empty folder moves its children to
+the parent and preserves their relative order. Groups do not clip, mask or have
+their own blend mode in this programme. Reference folders and visibility
+semantics work; advanced group compositing is out of scope.
 
 #### File format v9
 
@@ -859,7 +872,7 @@ advanced group compositing is out of scope.
 * `u8 flags`: bit 0 = reference layer;
 * `u64 groupId`;
 * a group table: count, then each group's id, parent id, name, visible,
-  reference flag, colour label and order.
+  reference flag and order.
 
 Validation:
 
@@ -915,6 +928,10 @@ Primary controls (visible without expansion):
   folders);
 * selected label colours;
 * reference folder choice.
+
+“Refer multiple layers” is represented by the reference scope itself. There is
+no second checkbox that can contradict the scope: choosing “Current layer” is the
+off state, and any other scope makes the exclusion controls available.
 
 The advanced controls are not all visible by default. Each has:
 
@@ -1254,10 +1271,10 @@ proportional to the covered pixels and their boundary.
 Part 11 adds a deterministic benchmark executable that emits lines like:
 
 ```
-MEASURE region_wand_4k_ms 12.34
-MEASURE region_smartfill_4k_ms 18.90
-MEASURE region_peak_rss_mb 210.4
-MEASURE region_cache_hit_pct 86.2
+MEASURE region_wand_4k_ms <measured value>
+MEASURE region_smartfill_4k_ms <measured value>
+MEASURE region_peak_rss_mb <measured value>
+MEASURE region_cache_hit_pct <measured value>
 ```
 
 It records:
