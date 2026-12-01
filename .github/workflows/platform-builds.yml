@@ -165,6 +165,18 @@ jobs:
             exit 1
           }
 
+      - name: Upload Android configure diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-arm64-configure-log
+          path: |
+            configure.log
+            build-android/CMakeFiles/CMakeConfigureLog.yaml
+            build-android/CMakeCache.txt
+          if-no-files-found: warn
+          retention-days: 5
+
       - name: Build the APK
         run: cmake --build build-android --target apk --parallel 3
 
@@ -249,6 +261,18 @@ jobs:
             echo "::error title=Android configure diagnostics::$(tail -40 configure.log | tr '\n' ' ' | cut -c1-3500)"
             exit 1
           }
+
+      - name: Upload Android configure diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-emulator-configure-log
+          path: |
+            configure.log
+            build-android/CMakeFiles/CMakeConfigureLog.yaml
+            build-android/CMakeCache.txt
+          if-no-files-found: warn
+          retention-days: 5
 
       - name: Build the emulator APK
         run: cmake --build build-android --target apk --parallel 3
