@@ -140,6 +140,9 @@ target_link_libraries(test_levels_ui PRIVATE komapaint::app Qt6::Widgets Qt6::Qu
 # Image import: real WorkspaceState, PNG on disk, pixels/alpha, undo, save/reopen.
 komapaint_add_test(test_image_import TestImageImport.cpp)
 target_link_libraries(test_image_import PRIVATE komapaint::app Qt6::Widgets Qt6::Quick)
+if(WIN32)
+    target_link_libraries(test_image_import PRIVATE Psapi)
+endif()
 
 komapaint_add_test(test_image_import_ui TestImageImportUi.cpp)
 target_sources(test_image_import_ui PRIVATE ${CMAKE_SOURCE_DIR}/resources/qml.qrc)

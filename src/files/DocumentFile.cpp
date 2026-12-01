@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <new>
@@ -1011,9 +1012,17 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
             if (!range) return fail(QStringLiteral("\"%1\" has an out-of-bounds tile rectangle.").arg(path));
             for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty)
                 for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
+                    // Keep the validation set itself bounded by the same
+                    // adaptive memory decision used for artwork: a hostile
+                    // sparse file must not be able to allocate an enormous
+                    // tile-coordinate set before the staging check runs.
+                    const std::size_t tileBytes = store.tileBytes();
+                    const std::size_t nextCount = neededTiles.size() + 1;
+                    if (neededTiles.size() >= maxTiles
+                        || (tileBytes && nextCount > std::numeric_limits<std::size_t>::max() / tileBytes)
+                        || !systemMemoryAvailable(nextCount * tileBytes))
+                        return fail(QStringLiteral("The artwork in \"%1\" needs more tiles than its memory budget allows.").arg(path));
                     neededTiles.insert(TilePoint{tx, ty});
-                    if (neededTiles.size() > maxTiles)
-                        return fail(QStringLiteral("The artwork in \"%1\" exceeds the layer memory limit.").arg(path));
                 }
         }
         std::map<TilePoint, std::vector<std::uint32_t>, TilePointLess> staged;
@@ -1043,7 +1052,7 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
                         if (tileBytes > store.pixelBudget() ||
                             reservation.bytes > store.pixelBudget() - tileBytes ||
                             (reservation.budget && !reservation.budget->reserve(DocumentMemoryBudget::Category::RestoreStaging, tileBytes)))
-                            return fail(QStringLiteral("The artwork in \"%1\" exceeds available memory or the layer memory limit.").arg(path));
+                            return fail(QStringLiteral("The artwork in \"%1\" exceeds the available memory budget.").arg(path));
                         reservation.bytes += tileBytes;
                         buffer.assign(tilePixelCount, 0);
                     }

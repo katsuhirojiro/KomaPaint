@@ -41,7 +41,10 @@
 #include <QRegularExpression>
 #include <QStorageInfo>
 #include <cmath>
+#include <cstdint>
+#include <exception>
 #include <new>
+#include <stdexcept>
 
 namespace komapaint {
 namespace {
@@ -183,45 +186,201 @@ QString placementFailure(SparseTileStore::WriteResult result)
     return {};
 }
 
-// Copies a straight-RGBA image into a detached layer at topLeft. The layer is
+// Reads one source pixel and returns the premultiplied ARGB value the sparse
+// tile store keeps. The decoders' native layouts are handled directly so the
+// import path does not need a second full-resolution QImage just to convert
+// RGB32/ARGB32 to RGBA8888.
+using SourcePixelReader = std::uint32_t (*)(const QImage&, const uchar*, int);
+
+std::uint32_t premultiplyChannel(std::uint32_t channel, std::uint32_t alpha)
+{
+    return (channel * alpha + 127U) / 255U;
+}
+
+std::uint32_t readRgba8888Straight(const QImage&, const uchar* p, int)
+{
+    const std::uint32_t alpha = p[3];
+    if (alpha == 0) return 0;
+    return (alpha << 24)
+        | (premultiplyChannel(p[0], alpha) << 16)
+        | (premultiplyChannel(p[1], alpha) << 8)
+        | premultiplyChannel(p[2], alpha);
+}
+
+std::uint32_t readRgba8888Premultiplied(const QImage&, const uchar* p, int)
+{
+    const std::uint32_t alpha = p[3];
+    if (alpha == 0) return 0;
+    return (alpha << 24) | (std::uint32_t(p[0]) << 16)
+        | (std::uint32_t(p[1]) << 8) | std::uint32_t(p[2]);
+}
+
+std::uint32_t readRgbx8888(const QImage&, const uchar* p, int)
+{
+    return 0xff000000U | (std::uint32_t(p[0]) << 16)
+        | (std::uint32_t(p[1]) << 8) | std::uint32_t(p[2]);
+}
+
+std::uint32_t readArgb32Straight(const QImage&, const uchar* p, int)
+{
+    const QRgb value = *reinterpret_cast<const QRgb*>(p);
+    const std::uint32_t alpha = qAlpha(value);
+    if (alpha == 0) return 0;
+    return (alpha << 24)
+        | (premultiplyChannel(qRed(value), alpha) << 16)
+        | (premultiplyChannel(qGreen(value), alpha) << 8)
+        | premultiplyChannel(qBlue(value), alpha);
+}
+
+std::uint32_t readArgb32Premultiplied(const QImage&, const uchar* p, int)
+{
+    const QRgb value = *reinterpret_cast<const QRgb*>(p);
+    return qAlpha(value) == 0 ? 0U : std::uint32_t(value);
+}
+
+std::uint32_t readRgb32(const QImage&, const uchar* p, int)
+{
+    const QRgb value = *reinterpret_cast<const QRgb*>(p);
+    return 0xff000000U | (std::uint32_t(value) & 0x00ffffffU);
+}
+
+std::uint32_t readRgb888(const QImage&, const uchar* p, int)
+{
+    return 0xff000000U | (std::uint32_t(p[0]) << 16)
+        | (std::uint32_t(p[1]) << 8) | std::uint32_t(p[2]);
+}
+
+std::uint32_t readGrayscale8(const QImage&, const uchar* p, int)
+{
+    const std::uint32_t gray = p[0];
+    return 0xff000000U | (gray << 16) | (gray << 8) | gray;
+}
+
+std::uint32_t readIndexed8(const QImage& image, const uchar* p, int)
+{
+    const QRgb value = image.color(p[0]);
+    const std::uint32_t alpha = qAlpha(value);
+    if (alpha == 0) return 0;
+    return (alpha << 24)
+        | (premultiplyChannel(qRed(value), alpha) << 16)
+        | (premultiplyChannel(qGreen(value), alpha) << 8)
+        | premultiplyChannel(qBlue(value), alpha);
+}
+
+std::uint32_t readAlpha8(const QImage&, const uchar* p, int)
+{
+    return std::uint32_t(p[0]) << 24;
+}
+
+std::uint32_t readBgr888(const QImage&, const uchar* p, int)
+{
+    return 0xff000000U | (std::uint32_t(p[2]) << 16)
+        | (std::uint32_t(p[1]) << 8) | std::uint32_t(p[0]);
+}
+
+// Keeps a reference to the decoder's image whenever its layout is directly
+// supported. Only unusual layouts (palette, CMYK, 16-bit, ...) take the
+// one-time conversion fallback.
+struct SourceAccess {
+    const QImage* image = nullptr;
+    SourcePixelReader read = nullptr;
+    QImage converted;
+};
+
+bool prepareSourceAccess(const QImage& source, SourceAccess* access, QString* error)
+{
+    access->image = nullptr;
+    access->read = nullptr;
+    switch (source.format()) {
+    case QImage::Format_RGBA8888:
+        access->read = readRgba8888Straight;
+        break;
+    case QImage::Format_RGBA8888_Premultiplied:
+        access->read = readRgba8888Premultiplied;
+        break;
+    case QImage::Format_RGBX8888:
+        access->read = readRgbx8888;
+        break;
+    case QImage::Format_ARGB32:
+        access->read = readArgb32Straight;
+        break;
+    case QImage::Format_ARGB32_Premultiplied:
+        access->read = readArgb32Premultiplied;
+        break;
+    case QImage::Format_RGB32:
+        access->read = readRgb32;
+        break;
+    case QImage::Format_RGB888:
+        access->read = readRgb888;
+        break;
+    case QImage::Format_Grayscale8:
+        access->read = readGrayscale8;
+        break;
+    case QImage::Format_Indexed8:
+        access->read = readIndexed8;
+        break;
+    case QImage::Format_Alpha8:
+        access->read = readAlpha8;
+        break;
+    case QImage::Format_BGR888:
+        access->read = readBgr888;
+        break;
+    default:
+        access->converted = source.convertToFormat(QImage::Format_ARGB32);
+        if (access->converted.isNull()) {
+            if (error) *error = QStringLiteral("The image could not be converted for import.");
+            return false;
+        }
+        access->image = &access->converted;
+        access->read = readArgb32Straight;
+        return true;
+    }
+    access->image = &source;
+    return true;
+}
+
+// Copies decoded image pixels into a detached layer at topLeft. The layer is
 // not in a model yet: a failure here can simply destroy it, leaving the
-// existing document and its undo history untouched.
+// existing document and its undo history untouched. Tiles are written one at
+// a time; the source image is never duplicated merely to make its byte layout
+// match the tile store.
 bool writeImageIntoLayer(Layer* layer, const QImage& source, QPoint topLeft, QString* error)
 {
     if (!layer || source.isNull()) {
         if (error) *error = QStringLiteral("The image could not be prepared for import.");
         return false;
     }
-    const QImage image = (source.format() == QImage::Format_RGBA8888)
-                             ? source : source.convertToFormat(QImage::Format_RGBA8888);
-    if (image.isNull()) {
-        if (error) *error = QStringLiteral("The image could not be converted for import.");
-        return false;
-    }
+    SourceAccess access;
+    if (!prepareSourceAccess(source, &access, error)) return false;
+    const QImage& image = *access.image;
     const auto& geometry = layer->tiles().geometry();
     if (!geometry.isValid()) {
         if (error) *error = QStringLiteral("The layer has no valid canvas to receive the image.");
         return false;
     }
-    const QRect documentRect(0, 0, int(geometry.width()), int(geometry.height()));
-    const QRect imageRect(topLeft, image.size());
-    const QRect clipped = documentRect.intersected(imageRect);
-    if (clipped.isEmpty()) {
+    const TileRect layerRect = geometry.bounds();
+    const TileRect imageRect{topLeft.x(), topLeft.y(),
+                             std::int64_t(topLeft.x()) + image.width(),
+                             std::int64_t(topLeft.y()) + image.height()};
+    const TileRect clipped{std::max(layerRect.left, imageRect.left),
+                           std::max(layerRect.top, imageRect.top),
+                           std::min(layerRect.right, imageRect.right),
+                           std::min(layerRect.bottom, imageRect.bottom)};
+    if (clipped.empty()) {
         if (error) *error = QStringLiteral("The image would fall entirely outside the document.");
         return false;
     }
-    const TileRect clipRect{clipped.left(), clipped.top(), clipped.left() + clipped.width(),
-                            clipped.top() + clipped.height()};
-    const auto range = geometry.tilesForRect(clipRect);
+    const auto range = geometry.tilesForRect(clipped);
     if (!range) {
         if (error) *error = QStringLiteral("The image has invalid bounds for this document.");
         return false;
     }
     const int tileSize = geometry.tileSize();
+    const int bytesPerPixel = (image.depth() + 7) / 8;
     for (std::int64_t ty = range->first.y; ty <= range->last.y; ++ty) {
         for (std::int64_t tx = range->first.x; tx <= range->last.x; ++tx) {
             const TilePoint tile{tx, ty};
-            const auto local = geometry.localIntersection(tile, clipRect);
+            const auto local = geometry.localIntersection(tile, clipped);
             if (!local) continue;
             const std::int64_t tileOriginX = tx * tileSize;
             const std::int64_t tileOriginY = ty * tileSize;
@@ -239,22 +398,16 @@ bool writeImageIntoLayer(Layer* layer, const QImage& source, QPoint topLeft, QSt
             if (!pixels) continue;
             std::size_t addedNonzero = 0;
             for (std::int64_t y = local->top; y < local->bottom; ++y) {
-                const int sourceY = int(tileOriginY + y - topLeft.y());
+                const std::int64_t sourceY = tileOriginY + y - topLeft.y();
                 if (sourceY < 0 || sourceY >= image.height()) continue;
-                const uchar* sourceLine = image.constScanLine(sourceY);
+                const uchar* sourceLine = image.constScanLine(static_cast<int>(sourceY));
                 for (std::int64_t x = local->left; x < local->right; ++x) {
-                    const int sourceX = int(tileOriginX + x - topLeft.x());
+                    const std::int64_t sourceX = tileOriginX + x - topLeft.x();
                     if (sourceX < 0 || sourceX >= image.width()) continue;
-                    const uchar* rgba = sourceLine + sourceX * 4;
-                    const std::uint32_t alpha = rgba[3];
-                    std::uint32_t pixel = 0;
-                    if (alpha != 0) {
-                        const std::uint32_t red = (std::uint32_t(rgba[0]) * alpha + 127u) / 255u;
-                        const std::uint32_t green = (std::uint32_t(rgba[1]) * alpha + 127u) / 255u;
-                        const std::uint32_t blue = (std::uint32_t(rgba[2]) * alpha + 127u) / 255u;
-                        pixel = (alpha << 24) | (red << 16) | (green << 8) | blue;
-                        ++addedNonzero;
-                    }
+                    const std::uint32_t pixel =
+                        access.read(image, sourceLine + static_cast<int>(sourceX) * bytesPerPixel,
+                                    static_cast<int>(sourceX));
+                    if (pixel != 0) ++addedNonzero;
                     pixels[y * tileSize + x] = pixel;
                 }
             }
@@ -326,13 +479,20 @@ void WorkspaceState::bindAppSettings(Settings* settings)
 
 void WorkspaceState::connectLayerDeletion(const CanvasDocument* document, UndoStack* history)
 {
-    connect(document->layers(), &QAbstractItemModel::rowsAboutToBeRemoved, history, [this, history] {
+    connect(document->layers(), &QAbstractItemModel::rowsAboutToBeRemoved, history, [this, history, document] {
         // Undoing an imported layer deliberately removes it from the model so
         // that its command can re-adopt it. That is history replay, not the
         // user deleting a layer; the rest of the stack must survive. The same
-        // applies when an import rolls back its own layer after a failure.
+        // applies when an import rolls back its own layer after a failure,
+        // and when removeLayer() is itself being recorded as an undoable
+        // deletion command.
         if (history->isReplaying() || m_expectedLayerRemoval) return;
+        // Cancel an in-progress stroke before the detached layer can become
+        // its owner. This must happen even when removeLayer() is recording a
+        // deletion command, otherwise recordLayerRemoval() refuses and the
+        // stroke would keep a pointer to a deleted layer.
         if (history->strokeActive()) history->cancelStroke();
+        if (document->layers() && document->layers()->isLayerRemovalForHistory()) return;
         if (history->canUndo() || history->canRedo()) { history->clear(); emit history->errorOccurred(QStringLiteral("Artwork history was cleared because a layer was deleted.")); }
     });
 }
@@ -443,6 +603,31 @@ void WorkspaceState::addDocument(CanvasDocument* document, const QString& path,
     document->setParent(this);
     auto* history = new UndoStack(this);
     connectLayerDeletion(document, history);
+    if (document->layers()) {
+        QPointer<UndoStack> historyGuard(history);
+        QPointer<LayerModel> modelGuard(document->layers());
+        document->layers()->setOrganizationRecorder(
+            [historyGuard, modelGuard](const LayerOrganizationSnapshot& before,
+                                       const LayerOrganizationSnapshot& after,
+                                       const QString& label) {
+                if (historyGuard && modelGuard)
+                    historyGuard->recordOrganizationChange(modelGuard, before, after, label);
+            });
+        document->layers()->setLayerInsertionRecorder(
+            [historyGuard, modelGuard](Layer* layer, int row, const QString& label) {
+                if (historyGuard && modelGuard)
+                    historyGuard->recordLayerInsertion(modelGuard, layer, row, label);
+            });
+        document->layers()->setLayerRemovalRecorder(
+            [historyGuard, modelGuard](Layer* layer, int row, const QString& label) {
+                if (!historyGuard || !modelGuard) return false;
+                if (historyGuard->recordLayerRemoval(modelGuard, layer, row, label)) return true;
+                // The layer is already detached. Keeping commands that may
+                // refer to it would leave stale history, so clear the stack.
+                historyGuard->clear();
+                return false;
+            });
+    }
     connect(document, &CanvasDocument::titleChanged, this, &WorkspaceState::tabsChanged);
     connect(document, &CanvasDocument::modifiedChanged, this, &WorkspaceState::tabsChanged);
     connect(document, &CanvasDocument::selectionChanged, this, [this, document] {
@@ -851,7 +1036,10 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
                                        const QImage& image, const QString& error)
 {
     const auto found = m_pendingImageImports.find(requestId);
-    if (found == m_pendingImageImports.end()) return;
+    if (found == m_pendingImageImports.end()) {
+        if (m_imageImports) m_imageImports->imageHandled(requestId);
+        return;
+    }
     PendingImageImport pending = found.value();
     m_pendingImageImports.erase(found);
 
@@ -863,9 +1051,24 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
         m_imageImportErrors.append(failure);
     } else {
         QString operationError;
-        const bool ok = pending.openAsDocument
-            ? openLoadedImageAsDocument(pending, image, &operationError)
-            : importLoadedImage(pending, image, &operationError);
+        bool ok = false;
+        try {
+            ok = pending.openAsDocument
+                ? openLoadedImageAsDocument(pending, image, &operationError)
+                : importLoadedImage(pending, image, &operationError);
+        } catch (const std::bad_alloc&) {
+            ok = false;
+            operationError = QStringLiteral("There is not enough available memory to place \"%1\". No artwork was changed.")
+                                 .arg(QFileInfo(path).fileName());
+        } catch (const std::length_error&) {
+            ok = false;
+            operationError = QStringLiteral("\"%1\" is too large to place in this illustration. No artwork was changed.")
+                                 .arg(QFileInfo(path).fileName());
+        } catch (const std::exception& exception) {
+            ok = false;
+            operationError = QStringLiteral("\"%1\" could not be imported: %2")
+                                 .arg(QFileInfo(path).fileName(), QString::fromUtf8(exception.what()));
+        }
         if (!ok) {
             ++m_imageImportsFailed;
             m_imageImportErrors.append(operationError.isEmpty()
@@ -875,6 +1078,10 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
             ++m_imageImportsSucceeded;
         }
     }
+
+    // Decode the next dropped file only after this image has been placed (or
+    // rejected), so a multi-file import never holds two full decoded images.
+    if (m_imageImports) m_imageImports->imageHandled(requestId);
 
     if (m_pendingImageImports.isEmpty()) {
         finishImageImportIfIdle();
@@ -933,33 +1140,34 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     const int maxY = std::max(0, documentSize.height() - source.height());
     QPoint topLeft(maxX / 2, maxY / 2);
     if (pending.hasCenter && maxX > 0 && maxY > 0) {
-        const int wantedX = int(std::lround(pending.centerX - source.width() / 2.0));
-        const int wantedY = int(std::lround(pending.centerY - source.height() / 2.0));
-        topLeft = QPoint(std::clamp(wantedX, 0, maxX), std::clamp(wantedY, 0, maxY));
+        const double wantedX = std::clamp(pending.centerX - source.width() / 2.0,
+                                          0.0, static_cast<double>(maxX));
+        const double wantedY = std::clamp(pending.centerY - source.height() / 2.0,
+                                          0.0, static_cast<double>(maxY));
+        topLeft = QPoint(int(std::lround(wantedX)), int(std::lround(wantedY)));
     }
 
-    storage.right = std::max(storage.right, static_cast<std::int64_t>(topLeft.x() + source.width()));
-    storage.bottom = std::max(storage.bottom, static_cast<std::int64_t>(topLeft.y() + source.height()));
-    auto* layer = new Layer(imageLayerName(pending.path));
+    storage.right = std::max(storage.right,
+                             std::int64_t(topLeft.x()) + std::int64_t(source.width()));
+    storage.bottom = std::max(storage.bottom,
+                              std::int64_t(topLeft.y()) + std::int64_t(source.height()));
+    auto layer = std::make_unique<Layer>(imageLayerName(pending.path));
     layer->tiles().setDocumentBudget(document->layers()->documentBudget());
     layer->materialTiles().setDocumentBudget(document->layers()->documentBudget());
     if (!layer->tiles().resizeEmpty(storage)
         || !layer->materialTiles().resizeEmpty(storage)) {
-        delete layer;
-        if (error) *error = QStringLiteral("\"%1\" needs more memory than this document can provide. No artwork was changed.")
+        if (error) *error = QStringLiteral("\"%1\" has layer bounds this document cannot represent. No artwork was changed.")
                                 .arg(QFileInfo(pending.path).fileName());
         return false;
     }
     QString writeError;
-    if (!writeImageIntoLayer(layer, source, topLeft, &writeError)) {
-        delete layer;
+    if (!writeImageIntoLayer(layer.get(), source, topLeft, &writeError)) {
         if (error) *error = writeError;
         return false;
     }
 
     auto* model = document->layers();
     if (!model->expandStorage(storage)) {
-        delete layer;
         if (error) *error = QStringLiteral("\"%1\" could not be placed at its original resolution in this document. No artwork was changed.")
                                 .arg(QFileInfo(pending.path).fileName());
         return false;
@@ -984,18 +1192,19 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
         }
     }
     layer->setGroupId(groupId);
-    if (!model->insertLayer(row, layer)) {
-        delete layer;
+    Layer* adopted = layer.get();
+    if (!model->insertLayer(row, adopted)) {
         if (error) *error = QStringLiteral("\"%1\" could not be added to the layer list. No artwork was changed.")
                                 .arg(QFileInfo(pending.path).fileName());
         return false;
     }
-    if (!history->recordLayerInsertion(model, layer, row, QStringLiteral("Import image"))) {
+    layer.release();
+    if (!history->recordLayerInsertion(model, adopted, row, QStringLiteral("Import image"))) {
         // Roll back our own insertion without letting the normal layer-deletion
         // guard clear the rest of the artist's history. The image was never
         // made visible, so the document is unchanged.
         m_expectedLayerRemoval = true;
-        Layer* detached = model->takeLayer(model->rowOf(layer));
+        Layer* detached = model->takeLayer(model->rowOf(adopted));
         m_expectedLayerRemoval = false;
         delete detached;
         if (error) *error = QStringLiteral("\"%1\" could not be recorded in undo history, so it was not imported. No artwork was changed.")
@@ -1021,13 +1230,12 @@ bool WorkspaceState::openLoadedImageAsDocument(const PendingImageImport& pending
                                 .arg(image.height());
         return false;
     }
-    auto* document = new CanvasDocument(this);
+    auto document = std::make_unique<CanvasDocument>(this);
     document->setSize(image.size());
     document->setTransparentBackground(true);
     document->setTitle(QFileInfo(pending.path).completeBaseName());
     auto* layer = document->layers()->layerAt(0);
     if (!layer) {
-        delete document;
         if (error) *error = QStringLiteral("\"%1\" could not be opened because the new illustration has no layer.")
                                 .arg(QFileInfo(pending.path).fileName());
         return false;
@@ -1035,12 +1243,11 @@ bool WorkspaceState::openLoadedImageAsDocument(const PendingImageImport& pending
     layer->setName(imageLayerName(pending.path));
     QString writeError;
     if (!writeImageIntoLayer(layer, image, QPoint(0, 0), &writeError)) {
-        delete document;
         if (error) *error = writeError;
         return false;
     }
     document->setModified(true);
-    addDocument(document, {});
+    addDocument(document.release(), {});
     return true;
 }
 

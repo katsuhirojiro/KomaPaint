@@ -11,6 +11,7 @@
 #include "app/MixerSurfaceItem.h"
 #include "app/PanelManager.h"
 #include "app/WorkspaceState.h"
+#include "canvas/SparseTileStore.h"
 #include "core/ApplicationConfig.h"
 #include "core/NewProjectSettings.h"
 #include "core/Settings.h"
@@ -24,6 +25,8 @@ private slots:
     void initTestCase();
     void createAndPaint();
     void replaceOpenedArtwork();
+    void referenceAndLayerOrganizationAreUndoable();
+    void deletingLayerDuringStrokeCannotLeaveHistoryDangling();
 };
 
 void TestProjectWorkflow::initTestCase()
@@ -274,5 +277,97 @@ void TestProjectWorkflow::replaceOpenedArtwork()
     QVERIFY(canvas->frameSnapshot().pixelColor(center) != QColor(QStringLiteral("#22aa44")));
     delete root;
 }
+
+void TestProjectWorkflow::referenceAndLayerOrganizationAreUndoable()
+{
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 64, true, Qt::white));
+    auto* model = workspace.layers();
+    auto* history = workspace.history();
+    QVERIFY(model && history && model->rowCount() == 1);
+    auto* layer = model->layerAt(0);
+    QVERIFY(layer);
+
+    QVERIFY(history->beginStroke(layer, QStringLiteral("Paint")));
+    QCOMPARE(layer->tiles().setPixel({1, 1}, 0xff123456U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history->commitStroke());
+
+    const quint64 folder = model->addGroup(QStringLiteral("Reference folder"));
+    QVERIFY(folder != 0);
+    QCOMPARE(model->groups().size(), 1);
+    QCOMPARE(history->undoText(), QStringLiteral("New folder"));
+    history->undo();
+    QVERIFY(model->groups().isEmpty());
+    history->redo();
+    QCOMPARE(model->groups().size(), 1);
+
+    model->setLayerReference(0, true);
+    QVERIFY(model->layerAt(0)->isReference());
+    history->undo();
+    QVERIFY(!model->layerAt(0)->isReference());
+    history->redo();
+    QVERIFY(model->layerAt(0)->isReference());
+
+    model->setLayerReference(0, false);
+    QCOMPARE(model->layerAt(0)->tiles().pixel({1, 1}).value(), 0xff123456U);
+    history->undo(); // undo the explicit false -> true
+    QVERIFY(model->layerAt(0)->isReference());
+    history->undo(); // undo the explicit true -> false
+    QVERIFY(!model->layerAt(0)->isReference());
+    history->undo(); // undo the folder creation
+    QVERIFY(model->groups().isEmpty());
+    history->undo(); // undo paint now that protection is gone
+    QCOMPARE(model->layerAt(0)->tiles().pixel({1, 1}).value_or(0U), 0U);
+    history->redo();
+    QCOMPARE(model->layerAt(0)->tiles().pixel({1, 1}).value(), 0xff123456U);
+
+    const int beforeAdd = model->rowCount();
+    model->addLayer();
+    QCOMPARE(model->rowCount(), beforeAdd + 1);
+    QCOMPARE(history->undoText(), QStringLiteral("Add layer"));
+    history->undo();
+    QCOMPARE(model->rowCount(), beforeAdd);
+    history->redo();
+    QCOMPARE(model->rowCount(), beforeAdd + 1);
+
+    model->removeLayer(0);
+    QCOMPARE(model->rowCount(), beforeAdd);
+    QCOMPARE(history->undoText(), QStringLiteral("Delete layer"));
+    history->undo();
+    QCOMPARE(model->rowCount(), beforeAdd + 1);
+    QCOMPARE(model->layerAt(0)->tiles().pixel({1, 1}).value_or(0U), 0xff123456U);
+    history->redo();
+    QCOMPARE(model->rowCount(), beforeAdd);
+    QVERIFY(model->organizationValid());
+}
+
+void TestProjectWorkflow::deletingLayerDuringStrokeCannotLeaveHistoryDangling()
+{
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 64, true, Qt::white));
+    auto* model = workspace.layers();
+    auto* history = workspace.history();
+    QVERIFY(model && history);
+    model->addLayer();
+    QCOMPARE(model->rowCount(), 2);
+    auto* layer = model->layerAt(0);
+    QVERIFY(layer);
+    QVERIFY(history->beginStroke(layer));
+    QCOMPARE(layer->tiles().setPixel({1, 1}, 0xff123456U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history->strokeActive());
+
+    // The removal signal cancels the stroke before recordLayerRemoval() sees
+    // it. Otherwise the live stroke would retain a pointer to the layer that
+    // removal is about to detach and delete.
+    model->removeLayer(0);
+    QVERIFY(!history->strokeActive());
+    QCOMPARE(model->rowCount(), 1);
+    QCOMPARE(history->undoText(), QStringLiteral("Delete layer"));
+    history->undo();
+    QCOMPARE(model->rowCount(), 2);
+    QVERIFY(model->layerAt(0));
+    QCOMPARE(history->undoText(), QStringLiteral("Add layer"));
+}
+
 QTEST_MAIN(TestProjectWorkflow)
 #include "TestProjectWorkflow.moc"

@@ -10,6 +10,7 @@
 #include <exception>
 #include <new>
 #include <stdexcept>
+#include <utility>
 
 namespace komapaint {
 namespace {
@@ -64,11 +65,16 @@ DecodeResult decodeImage(const QString& path)
                                     detail.isEmpty() ? QString() : QStringLiteral(": %1").arg(detail));
             return result;
         }
-        // Straight RGBA keeps the source alpha and makes the tile writer's
-        // byte order explicit. This conversion does not alter colour values.
-        result.image = result.image.convertToFormat(QImage::Format_RGBA8888);
-        if (result.image.isNull())
+        // Keep the decoder's native layout. The import writer understands the
+        // common 8-bit layouts directly (ARGB32, RGB32, RGBA8888/RGBX8888,
+        // RGB888/BGR888, grayscale, indexed and alpha) and converts only
+        // unusual formats. Converting every image
+        // here used to allocate a second full-resolution copy before the first
+        // one was released, which is significant for large photographs on a
+        // low-memory machine.
+        if (result.image.format() == QImage::Format_Invalid) {
             result.error = QStringLiteral("\"%1\" could not be converted to the image format KomaPaint uses.").arg(info.fileName());
+        }
     } catch (const std::bad_alloc&) {
         result.image = QImage();
         result.error = QStringLiteral("\"%1\" is too large for the available memory. No artwork was changed.").arg(info.fileName());
@@ -121,6 +127,7 @@ ImageImportService::ImageImportService(QObject* parent) : QObject(parent)
 
 ImageImportService::~ImageImportService()
 {
+    m_queue.clear();
     m_pool.clear();
     m_pool.waitForDone();
 }
@@ -128,8 +135,26 @@ ImageImportService::~ImageImportService()
 quint64 ImageImportService::enqueue(const QString& path)
 {
     const quint64 id = m_nextId++;
-    m_pool.start(new DecodeRunnable(this, id, QFileInfo(path).absoluteFilePath()));
+    m_queue.append(QPair<quint64, QString>(id, QFileInfo(path).absoluteFilePath()));
+    startNext();
     return id;
+}
+
+void ImageImportService::imageHandled(quint64 id)
+{
+    if (!m_busy || id != m_activeId) return;
+    m_activeId = 0;
+    m_busy = false;
+    startNext();
+}
+
+void ImageImportService::startNext()
+{
+    if (m_busy || m_queue.isEmpty()) return;
+    const auto next = m_queue.takeFirst();
+    m_activeId = next.first;
+    m_busy = true;
+    m_pool.start(new DecodeRunnable(this, next.first, next.second));
 }
 
 QStringList ImageImportService::supportedImageExtensions()

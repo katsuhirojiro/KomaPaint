@@ -19,6 +19,17 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QByteArray>
+#include <cstdint>
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#elif defined(Q_OS_LINUX)
+#include <cstdio>
+#endif
 
 using namespace komapaint;
 
@@ -26,6 +37,8 @@ class TestImageImport : public QObject
 {
     Q_OBJECT
 private slots:
+    void largeOpaqueImageIsNotRejectedByAFixedLayerBudget();
+    void failedPlacementPreservesDocumentAndHistory();
     void importedPixelsAlphaAndPlacement();
     void undoRedoAndSaveReopen();
     void openImageAsSeparateDocument();
@@ -65,7 +78,187 @@ Layer* activeLayer(WorkspaceState& workspace)
     return workspace.layers()->layerAt(workspace.layers()->activeLayerIndex());
 }
 
+// Writes a solid 24-bit BMP by streaming one row at a time. This lets a large
+// import test set up a >256 MiB image without first allocating another full
+// QImage and without a multi-hundred-megabyte compressed fixture in the repo.
+bool writeLargeSolidBmp(const QString& path, int width, int height,
+                        uchar red, uchar green, uchar blue)
+{
+    const int rowBytes = width * 3;
+    const int stride = (rowBytes + 3) & ~3;
+    const quint64 fileSize = 54ULL + quint64(stride) * quint64(height);
+    if (width <= 0 || height <= 0 || fileSize > 0xffffffffULL) return false;
+    QByteArray header(54, '\0');
+    auto put16 = [&header](int offset, quint16 value) {
+        header[offset] = char(value & 0xff);
+        header[offset + 1] = char((value >> 8) & 0xff);
+    };
+    auto put32 = [&header](int offset, quint32 value) {
+        for (int i = 0; i < 4; ++i) header[offset + i] = char((value >> (8 * i)) & 0xff);
+    };
+    header[0] = 'B';
+    header[1] = 'M';
+    put32(2, quint32(fileSize));
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, quint32(width));
+    put32(22, quint32(height));
+    put16(26, 1);
+    put16(28, 24);
+    put32(30, 0);                 // BI_RGB
+    put32(34, quint32(stride) * quint32(height));
+    put32(38, 2835);
+    put32(42, 2835);
+    QByteArray row(stride, '\0');
+    for (int x = 0; x < width; ++x) {
+        row[x * 3] = char(blue);
+        row[x * 3 + 1] = char(green);
+        row[x * 3 + 2] = char(red);
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    if (file.write(header) != header.size()) return false;
+    for (int y = 0; y < height; ++y) {
+        if (file.write(row) != row.size()) return false;
+    }
+    return file.flush();
+}
+
+quint64 currentResidentBytes()
+{
+#if defined(Q_OS_WIN)
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (!GetProcessMemoryInfo(GetCurrentProcess(),
+                              reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                              sizeof(counters))) return 0;
+    return counters.WorkingSetSize;
+#elif defined(Q_OS_LINUX)
+    if (FILE* f = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        unsigned long long kb = 0;
+        while (std::fgets(line, sizeof(line), f)) {
+            if (std::sscanf(line, "VmRSS: %llu kB", &kb) == 1) {
+                std::fclose(f);
+                return kb * 1024ULL;
+            }
+        }
+        std::fclose(f);
+    }
+    return 0;
+#else
+    return 0;
+#endif
+}
+
+quint64 peakResidentBytes()
+{
+#if defined(Q_OS_WIN)
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (!GetProcessMemoryInfo(GetCurrentProcess(),
+                              reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                              sizeof(counters))) return 0;
+    return counters.PeakWorkingSetSize;
+#elif defined(Q_OS_LINUX)
+    if (FILE* f = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        unsigned long long kb = 0;
+        while (std::fgets(line, sizeof(line), f)) {
+            if (std::sscanf(line, "VmHWM: %llu kB", &kb) == 1) {
+                std::fclose(f);
+                return kb * 1024ULL;
+            }
+        }
+        std::fclose(f);
+    }
+    return 0;
+#else
+    return 0;
+#endif
+}
+
 }  // namespace
+
+void TestImageImport::largeOpaqueImageIsNotRejectedByAFixedLayerBudget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("large-solid.bmp"));
+    // 8193 x 8193 needs 33 x 33 opaque tiles (about 272 MiB). The old fixed
+    // 256 MiB store ceiling rejected the 1025th tile with "not enough memory"
+    // even though this image is well within the machine's capacity.
+    QVERIFY(writeLargeSolidBmp(path, 8193, 8193, 10, 20, 30));
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 64, true, Qt::white));
+    auto* original = activeLayer(workspace);
+    QVERIFY(original);
+    QCOMPARE(original->tiles().setPixel({28, 21}, 0xff0000ffU), SparseTileStore::WriteResult::Changed);
+
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QSignalSpy failures(&workspace, &WorkspaceState::fileErrorOccurred);
+    const quint64 before = currentResidentBytes();
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() + failures.count() > 0, 120000);
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.isEmpty() ? QString()
+        : failures.first().at(0).toString()));
+    QCOMPARE(finished.count(), 1);
+    QCOMPARE(workspace.layers()->rowCount(), 2);
+    auto* imported = workspace.layers()->layerAt(0);
+    QVERIFY(imported);
+    QCOMPARE(imported->tiles().geometry().width(), std::int64_t(8193));
+    QCOMPARE(imported->tiles().geometry().height(), std::int64_t(8193));
+    QCOMPARE(quint64(imported->tiles().allocatedTiles()), quint64{33 * 33});
+    QCOMPARE(imported->tiles().pixel({0, 0}).value(), 0xff0a141eU);
+    QCOMPARE(imported->tiles().pixel({5000, 5000}).value(), 0xff0a141eU);
+    QCOMPARE(imported->tiles().pixel({8192, 8192}).value(), 0xff0a141eU);
+    QCOMPARE(original->tiles().pixel({28, 21}).value(), 0xff0000ffU);
+    QVERIFY(workspace.history()->canUndo());
+    QCOMPARE(workspace.history()->undoText(), QStringLiteral("Import image"));
+
+    const quint64 peak = peakResidentBytes();
+    const quint64 delta = peak > before ? peak - before : 0;
+    qInfo().noquote() << QStringLiteral("MEASURE image_import_peak_delta_mb %1")
+                             .arg(double(delta) / (1024.0 * 1024.0), 0, 'f', 1);
+    // The decoded image plus its sparse tiles are two representations by
+    // design; a third/fourth full-size copy would indicate a regression.
+    const quint64 dataBytes = 8193ULL * 8193ULL * 4ULL;
+    QVERIFY(delta == 0 || delta < dataBytes * 4ULL);
+}
+
+void TestImageImport::failedPlacementPreservesDocumentAndHistory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writePng(dir, QStringLiteral("blocked.png"), 8, 6,
+                                  QColor(255, 0, 0, 255));
+    QVERIFY(!path.isEmpty());
+
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(64, 48, true, Qt::white));
+    auto* original = activeLayer(workspace);
+    QVERIFY(original);
+    QCOMPARE(original->tiles().setPixel({10, 10}, 0xff123456U), SparseTileStore::WriteResult::Changed);
+    const int originalRows = workspace.layers()->rowCount();
+    auto budget = workspace.layers()->documentBudget();
+    // The existing tile is allowed, but a new layer's first tile is not.
+    QVERIFY(budget->setLimit(budget->usedBytes()));
+    workspace.document()->setModified(false);
+
+    QSignalSpy finished(&workspace, &WorkspaceState::imageImportFinished);
+    QSignalSpy failures(&workspace, &WorkspaceState::fileErrorOccurred);
+    QVERIFY(workspace.importImageFiles(QVariantList{QVariant(path)}));
+    QTRY_VERIFY_WITH_TIMEOUT(failures.count() > 0, 5000);
+    QCOMPARE(workspace.layers()->rowCount(), originalRows);
+    QCOMPARE(original->tiles().pixel({10, 10}).value(), 0xff123456U);
+    QCOMPARE(workspace.layers()->activeLayerIndex(), 0);
+    QVERIFY(!workspace.document()->isModified());
+    QVERIFY(!workspace.history()->canUndo());
+    QCOMPARE(finished.count(), 0);
+    QVERIFY2(failures.first().at(0).toString().contains(QStringLiteral("memory"), Qt::CaseInsensitive),
+             qPrintable(failures.first().at(0).toString()));
+}
 
 void TestImageImport::importedPixelsAlphaAndPlacement()
 {

@@ -9,6 +9,7 @@
 #include <span>
 #include <unordered_map>
 #include <vector>
+#include <limits>
 
 namespace komapaint {
 
@@ -17,7 +18,12 @@ namespace komapaint {
 class SparseTileStore {
 public:
     enum class WriteResult { Changed, Unchanged, OutOfBounds, InvalidPixel, MemoryLimit, DocumentMemoryLimit, TrackingLimit, HistoryLimit, HistoryAllocationFailed, AllocationFailed };
-    static constexpr std::size_t DefaultPixelBudget = 256U * 1024U * 1024U;
+    // A store has no fixed per-layer pixel quota. Admission is controlled by
+    // the owning DocumentMemoryBudget (shared by every layer and adaptive to
+    // the system's available memory) and, ultimately, by real allocation
+    // failure. A fixed 256 MiB per-layer ceiling used to reject valid large
+    // imports even when the machine had plenty of memory.
+    static constexpr std::size_t DefaultPixelBudget = std::numeric_limits<std::size_t>::max();
     SparseTileStore(std::int64_t width, std::int64_t height,
                     int tileSize = TileGeometry::DefaultTileSize,
                     std::size_t pixelBudget = DefaultPixelBudget);

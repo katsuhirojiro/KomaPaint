@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QImage>
+#include <QList>
+#include <QPair>
 #include <QObject>
 #include <QString>
 #include <QThreadPool>
@@ -26,6 +28,12 @@ public:
     // resamples an image just because it is larger than the canvas.
     quint64 enqueue(const QString& path);
 
+    // Called by the owner after it has finished importing (or rejected) the
+    // image from loaded(). Only then does the next queued file start decoding.
+    // Without this handshake a multi-file drop could hold two full-resolution
+    // decoded images at once while the GUI places the first one.
+    void imageHandled(quint64 id);
+
     static QStringList supportedImageExtensions();
     static QString supportedFormatsText();
 
@@ -34,8 +42,13 @@ signals:
     void loaded(quint64 id, const QString& path, const QImage& image, const QString& error);
 
 private:
+    void startNext();
+
     QThreadPool m_pool;
+    QList<QPair<quint64, QString>> m_queue;
     quint64 m_nextId = 1;
+    quint64 m_activeId = 0;
+    bool m_busy = false;
 };
 
 }  // namespace komapaint

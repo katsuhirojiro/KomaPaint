@@ -6,8 +6,62 @@
 #include <QVariantMap>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace komapaint {
+
+namespace {
+bool sameOrganization(const LayerOrganizationSnapshot& a, const LayerOrganizationSnapshot& b)
+{
+    if (a.activeLayer != b.activeLayer || a.activeGroupId != b.activeGroupId
+        || a.nextGroupId != b.nextGroupId || a.selectedRows != b.selectedRows
+        || a.layers != b.layers || a.layerGroups != b.layerGroups
+        || a.layerReferences != b.layerReferences || a.groups.size() != b.groups.size())
+        return false;
+    for (int i = 0; i < a.groups.size(); ++i) {
+        const LayerGroup& x = a.groups[i];
+        const LayerGroup& y = b.groups[i];
+        if (x.id != y.id || x.parentId != y.parentId || x.name != y.name
+            || x.visible != y.visible || x.isReference != y.isReference || x.order != y.order)
+            return false;
+    }
+    return true;
+}
+}  // namespace
+
+class LayerModel::OrganizationEdit {
+public:
+    OrganizationEdit(LayerModel* model, const QString& label)
+        : m_model(model), m_label(label)
+    {
+        m_outer = model->m_organizationEditDepth++ == 0;
+        if (m_outer && model->m_organizationRecorder) {
+            try {
+                m_before = model->organizationSnapshot();
+                m_capture = true;
+            } catch (...) {
+                m_capture = false;
+            }
+        }
+    }
+    ~OrganizationEdit()
+    {
+        const bool outer = m_outer;
+        if (--m_model->m_organizationEditDepth != 0 || !outer) return;
+        if (!m_capture || !m_model->m_organizationRecorder) return;
+        LayerOrganizationSnapshot after;
+        try { after = m_model->organizationSnapshot(); }
+        catch (...) { return; }
+        if (sameOrganization(m_before, after)) return;
+        m_model->m_organizationRecorder(m_before, after, m_label);
+    }
+private:
+    LayerModel* m_model = nullptr;
+    QString m_label;
+    LayerOrganizationSnapshot m_before;
+    bool m_outer = false;
+    bool m_capture = false;
+};
 
 LayerModel::LayerModel(QObject* parent, bool createDefaultLayer) : QAbstractListModel(parent)
 {
@@ -120,6 +174,7 @@ bool LayerModel::expandStorage(TileRect requested)
 
 void LayerModel::onLayerChanged(Layer* layer, const QList<int>& roles)
 {
+    if (m_restoringOrganization) return;
     const int row = m_layers.indexOf(layer);
     if (row < 0) return;
     const QModelIndex idx = index(row, 0);
@@ -271,6 +326,7 @@ void LayerModel::addLayer()
         emit activeLayerIndexChanged(m_active);
         emit layerSelectionChanged();
     }
+    if (m_layerInsertionRecorder) m_layerInsertionRecorder(l, row, tr("Add layer"));
 }
 
 int LayerModel::rowOf(const Layer* layer) const
@@ -281,6 +337,10 @@ int LayerModel::rowOf(const Layer* layer) const
 bool LayerModel::insertLayer(int row, Layer* layer)
 {
     if (!layer || row < 0 || row > m_layers.size() || m_layers.contains(layer)) return false;
+    // A detached layer can outlive the folder it belonged to while history
+    // owns it. Re-adopt it at the root rather than creating an invalid
+    // organisation that the save side would reject.
+    if (layer->groupId() != 0 && !groupById(layer->groupId())) layer->setGroupId(0);
     beginInsertRows({}, row, row);
     layer->setParent(this);
     layer->tiles().setDocumentBudget(m_documentBudget);
@@ -361,7 +421,12 @@ void LayerModel::removeLayer(int row)
                                .arg(layerAt(row) ? layerAt(row)->name() : tr("This layer")));
         return;
     }
-    delete takeLayer(row);
+    m_removingLayerForHistory = bool(m_layerRemovalRecorder);
+    Layer* detached = takeLayer(row);
+    m_removingLayerForHistory = false;
+    if (!detached) return;
+    if (m_layerRemovalRecorder && m_layerRemovalRecorder(detached, row, tr("Delete layer"))) return;
+    delete detached;
 }
 
 bool LayerModel::canRemoveLayer(int row) const
@@ -385,6 +450,7 @@ bool LayerModel::canMoveLayerDown(int row) const
 void LayerModel::moveLayer(int from, int to)
 {
     if (from == to) return;
+    OrganizationEdit edit(this, tr("Move layer"));
     if (from < 0 || from >= m_layers.size()) return;
     if (to   < 0 || to   >= m_layers.size()) return;
     if (layerAt(from)->groupId() != layerAt(to)->groupId()) {
@@ -618,6 +684,129 @@ QVariantList LayerModel::groupEntries() const
     return entries;
 }
 
+LayerOrganizationSnapshot LayerModel::organizationSnapshot() const
+{
+    LayerOrganizationSnapshot snapshot;
+    snapshot.groups = m_groups;
+    snapshot.layers.reserve(m_layers.size());
+    snapshot.layerGroups.reserve(m_layers.size());
+    snapshot.layerReferences.reserve(m_layers.size());
+    for (const Layer* layer : m_layers) {
+        snapshot.layers.push_back(const_cast<Layer*>(layer));
+        snapshot.layerGroups.push_back(layer->groupId());
+        snapshot.layerReferences.push_back(layer->isReference());
+    }
+    snapshot.selectedRows = m_selectedRows;
+    snapshot.activeLayer = m_active;
+    snapshot.activeGroupId = m_activeGroupId;
+    snapshot.nextGroupId = m_nextGroupId;
+    return snapshot;
+}
+
+void LayerModel::setOrganizationRecorder(
+    std::function<void(const LayerOrganizationSnapshot&, const LayerOrganizationSnapshot&, const QString&)> recorder)
+{
+    m_organizationRecorder = std::move(recorder);
+}
+
+void LayerModel::setLayerInsertionRecorder(std::function<void(Layer*, int, const QString&)> recorder)
+{
+    m_layerInsertionRecorder = std::move(recorder);
+}
+
+void LayerModel::setLayerRemovalRecorder(std::function<bool(Layer*, int, const QString&)> recorder)
+{
+    m_layerRemovalRecorder = std::move(recorder);
+}
+
+bool LayerModel::restoreOrganization(const LayerOrganizationSnapshot& snapshot, QString* error)
+{
+    const auto fail = [error](const QString& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (m_restoringOrganization) return fail(tr("Layer organisation is already being restored."));
+    if (snapshot.layers.size() != m_layers.size())
+        return fail(tr("The layer list changed since this organisation edit was recorded."));
+    QSet<Layer*> current;
+    for (Layer* layer : m_layers) current.insert(layer);
+    QSet<Layer*> target;
+    for (Layer* layer : snapshot.layers) {
+        if (!layer || !current.contains(layer) || target.contains(layer))
+            return fail(tr("The layer list changed since this organisation edit was recorded."));
+        target.insert(layer);
+    }
+    if (snapshot.layerGroups.size() != snapshot.layers.size()
+        || snapshot.layerReferences.size() != snapshot.layers.size())
+        return fail(tr("The recorded layer organisation is incomplete."));
+    QSet<quint64> groupIds;
+    for (const LayerGroup& group : snapshot.groups) {
+        if (group.id == 0 || groupIds.contains(group.id))
+            return fail(tr("The recorded layer organisation has an invalid folder identifier."));
+        groupIds.insert(group.id);
+    }
+    for (const LayerGroup& group : snapshot.groups) {
+        if (group.parentId != 0 && !groupIds.contains(group.parentId))
+            return fail(tr("The recorded layer organisation refers to a missing folder."));
+        quint64 parent = group.parentId;
+        int guard = 0;
+        while (parent != 0 && guard++ <= snapshot.groups.size()) {
+            if (parent == group.id)
+                return fail(tr("The recorded layer organisation contains a folder cycle."));
+            const auto it = std::find_if(snapshot.groups.begin(), snapshot.groups.end(),
+                                         [parent](const LayerGroup& candidate) { return candidate.id == parent; });
+            if (it == snapshot.groups.end())
+                return fail(tr("The recorded layer organisation refers to a missing folder."));
+            parent = it->parentId;
+        }
+        if (guard > snapshot.groups.size())
+            return fail(tr("The recorded layer organisation contains a folder cycle."));
+    }
+    for (quint64 groupId : snapshot.layerGroups)
+        if (groupId != 0 && !groupIds.contains(groupId))
+            return fail(tr("A recorded layer refers to a missing folder."));
+
+    const int previousActive = m_active;
+    // Copy before the reset so an allocation failure leaves the model and its
+    // signals untouched. The move assignments below cannot allocate.
+    QVector<LayerGroup> nextGroups(snapshot.groups);
+    QVector<Layer*> nextLayers(snapshot.layers);
+    QVector<int> nextSelected;
+    nextSelected.reserve(snapshot.selectedRows.size());
+    for (int row : snapshot.selectedRows)
+        if (row >= 0 && row < nextLayers.size() && !nextSelected.contains(row)) nextSelected.append(row);
+    if (nextSelected.isEmpty() && snapshot.activeLayer >= 0 && snapshot.activeLayer < nextLayers.size())
+        nextSelected.append(snapshot.activeLayer);
+    m_restoringOrganization = true;
+    beginResetModel();
+    m_groups = std::move(nextGroups);
+    m_layers = std::move(nextLayers);
+    quint64 highestGroupId = 0;
+    for (const LayerGroup& group : m_groups) highestGroupId = std::max(highestGroupId, group.id);
+    m_nextGroupId = std::max<quint64>(snapshot.nextGroupId, highestGroupId + 1);
+    if (m_nextGroupId == 0) m_nextGroupId = 1;
+    for (int row = 0; row < m_layers.size(); ++row) {
+        Layer* layer = m_layers[row];
+        layer->setGroupId(snapshot.layerGroups[row]);
+        layer->setReference(snapshot.layerReferences[row]);
+        layer->setIndex(row);
+    }
+    m_active = snapshot.activeLayer >= 0 && snapshot.activeLayer < m_layers.size()
+        ? snapshot.activeLayer : (m_layers.isEmpty() ? -1 : 0);
+    m_selectedRows = std::move(nextSelected);
+    const quint64 nextActiveGroup = groupIds.contains(snapshot.activeGroupId) ? snapshot.activeGroupId : 0;
+    const bool activeGroupChanged = nextActiveGroup != m_activeGroupId;
+    m_activeGroupId = nextActiveGroup;
+    endResetModel();
+    m_restoringOrganization = false;
+
+    notifyOrganizationChanged(true);
+    if (activeGroupChanged) emit activeGroupIdChanged();
+    if (m_active != previousActive) emit activeLayerIndexChanged(m_active);
+    emit layerSelectionChanged();
+    return true;
+}
+
 void LayerModel::setActiveGroupId(quint64 groupId)
 {
     if (groupId != 0 && !groupById(groupId)) return;
@@ -629,6 +818,7 @@ void LayerModel::setActiveGroupId(quint64 groupId)
 quint64 LayerModel::addGroup(const QString& name, quint64 parentId)
 {
     if (parentId != 0 && !groupById(parentId)) parentId = 0;
+    OrganizationEdit edit(this, tr("New folder"));
     LayerGroup group;
     group.id = nextGroupId();
     group.parentId = parentId;
@@ -662,6 +852,7 @@ void LayerModel::removeGroup(quint64 groupId)
                                .arg(found->name));
         return;
     }
+    OrganizationEdit edit(this, tr("Delete folder"));
     const quint64 parentId = found->parentId;
     for (Layer* layer : m_layers)
         if (layer->groupId() == groupId) layer->setGroupId(parentId);
@@ -686,6 +877,7 @@ void LayerModel::renameGroup(quint64 groupId, const QString& name)
         if (group.id != groupId) continue;
         const QString trimmed = name.trimmed();
         if (trimmed.isEmpty() || group.name == trimmed) return;
+        OrganizationEdit edit(this, tr("Rename folder"));
         group.name = trimmed;
         notifyOrganizationChanged();
         return;
@@ -696,6 +888,7 @@ void LayerModel::setGroupVisible(quint64 groupId, bool visible)
 {
     for (LayerGroup& group : m_groups) {
         if (group.id != groupId || group.visible == visible) continue;
+        OrganizationEdit edit(this, tr("Folder visibility"));
         group.visible = visible;
         notifyOrganizationChanged();
         return;
@@ -706,6 +899,7 @@ void LayerModel::setGroupReference(quint64 groupId, bool reference)
 {
     for (LayerGroup& group : m_groups) {
         if (group.id != groupId || group.isReference == reference) continue;
+        OrganizationEdit edit(this, tr("Reference folder"));
         group.isReference = reference;
         notifyOrganizationChanged();
         return;
@@ -717,6 +911,8 @@ void LayerModel::setLayerReference(int row, bool reference)
     Layer* layer = layerAt(row);
     if (!layer) return;
     if (reference && groupEffectivelyReference(layer->groupId())) return; // already inherited
+    if (layer->isReference() == reference) return;
+    OrganizationEdit edit(this, tr("Reference layer"));
     layer->setReference(reference);
     notifyOrganizationChanged();
 }
@@ -740,6 +936,7 @@ void LayerModel::setGroupParent(quint64 groupId, quint64 parentId)
         emit operationRejected(tr("A folder cannot be placed inside itself."));
         return;
     }
+    OrganizationEdit edit(this, tr("Move folder"));
     const int start = groupBlockStart(groupId);
     const int end = groupBlockEnd(groupId);
     const int count = end >= start ? end - start + 1 : 0;
@@ -776,6 +973,7 @@ void LayerModel::setLayerGroup(int row, quint64 groupId)
     Layer* layer = layerAt(row);
     if (!layer || (groupId != 0 && !groupById(groupId))) return;
     if (layer->groupId() == groupId) return;
+    OrganizationEdit edit(this, tr("Move layer to folder"));
     const bool wasReference = isLayerEffectivelyReference(row);
     const bool willBeReference = layer->isReference() || groupEffectivelyReference(groupId);
     if (wasReference && !willBeReference) {

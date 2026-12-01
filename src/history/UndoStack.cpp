@@ -8,10 +8,15 @@
 namespace komapaint {
 UndoStack::StrokeCommand::~StrokeCommand()
 {
-    // A layer insertion command owns its layer only while undo has detached
-    // it. Deleting it here is what makes dropping the command (history trim or
-    // document close) release the imported pixels safely.
-    if (layerInsertion && ownsLayer && layer) delete layer;
+    // A layer insertion or removal command owns its layer only while that
+    // layer is detached. Deleting it here is what makes dropping the command
+    // (history trim or document close) release the pixels safely. Clear the
+    // pointer so the material-snapshot cleanup below cannot touch a deleted
+    // layer.
+    if ((layerInsertion || layerDeletion) && ownsLayer && layer) {
+        delete layer;
+        layer = nullptr;
+    }
     if (layer && materialStroke && (!materialBefore.empty() || !materialAfter.empty())) {
         auto& store = layer->materialTiles();
         store.unpinSnapshots(materialBefore);
@@ -174,6 +179,131 @@ bool UndoStack::recordLayerInsertion(LayerModel* model, Layer* layer, int row, c
         fail(QStringLiteral("Undo history is full; the imported layer was not kept."));
         return false;
     }
+}
+
+bool UndoStack::recordLayerRemoval(LayerModel* model, Layer* layer, int row, const QString& label)
+{
+    if (!model || !layer || m_current || m_replaying || model->rowOf(layer) >= 0) return false;
+    try {
+        if (m_commands.size() == m_commands.capacity()) {
+            const auto max = m_commands.max_size();
+            if (m_commands.size() == max) throw std::length_error("history full");
+            const auto growth = std::max<std::size_t>(m_commands.size(), 1);
+            const auto capacity = m_commands.size() + std::min(growth, max - m_commands.size());
+            m_commands.reserve(capacity);
+        }
+        auto command = std::make_unique<StrokeCommand>();
+        command->layerInsertion = true;
+        command->layerDeletion = true;
+        command->layerModel = model;
+        command->layer = layer;
+        command->layerRow = row;
+        command->label = label;
+        command->bytes = sizeof(StrokeCommand) + 512;
+        while (m_commands.size() > m_cursor) {
+            m_bytes -= m_commands.back()->bytes;
+            m_commands.pop_back();
+        }
+        m_bytes += command->bytes;
+        m_commands.push_back(std::move(command));
+        m_commands.back()->ownsLayer = true;
+        ++m_cursor;
+        while (m_maxCommands > 0 && m_commands.size() > m_maxCommands && m_cursor > 0) {
+            m_bytes -= m_commands.front()->bytes;
+            m_commands.erase(m_commands.begin());
+            --m_cursor;
+        }
+        emit stackChanged();
+        return true;
+    } catch (const std::bad_alloc&) {
+        fail(QStringLiteral("Not enough memory to record the deleted layer in undo history."));
+        return false;
+    } catch (const std::length_error&) {
+        fail(QStringLiteral("Undo history is full; the deleted layer could not be retained."));
+        return false;
+    }
+}
+
+bool UndoStack::recordOrganizationChange(LayerModel* model,
+                                         const LayerOrganizationSnapshot& before,
+                                         const LayerOrganizationSnapshot& after,
+                                         const QString& label)
+{
+    if (!model || m_current || m_replaying) return false;
+    try {
+        if (m_commands.size() == m_commands.capacity()) {
+            const auto max = m_commands.max_size();
+            if (m_commands.size() == max) throw std::length_error("history full");
+            const auto growth = std::max<std::size_t>(m_commands.size(), 1);
+            const auto capacity = m_commands.size() + std::min(growth, max - m_commands.size());
+            m_commands.reserve(capacity);
+        }
+        auto command = std::make_unique<StrokeCommand>();
+        command->organizationChange = true;
+        command->layerModel = model;
+        command->organizationBefore = before;
+        command->organizationAfter = after;
+        command->label = label;
+        command->bytes = sizeof(StrokeCommand) + 512
+            + static_cast<std::size_t>(before.groups.size() + after.groups.size()) * sizeof(LayerGroup)
+            + static_cast<std::size_t>(before.layers.size() + after.layers.size()) * sizeof(Layer*)
+            + static_cast<std::size_t>(before.layerGroups.size() + after.layerGroups.size()) * sizeof(quint64)
+            + static_cast<std::size_t>(before.layerReferences.size() + after.layerReferences.size()) * sizeof(bool);
+        while (m_commands.size() > m_cursor) {
+            m_bytes -= m_commands.back()->bytes;
+            m_commands.pop_back();
+        }
+        m_bytes += command->bytes;
+        m_commands.push_back(std::move(command));
+        ++m_cursor;
+        while (m_maxCommands > 0 && m_commands.size() > m_maxCommands && m_cursor > 0) {
+            m_bytes -= m_commands.front()->bytes;
+            m_commands.erase(m_commands.begin());
+            --m_cursor;
+        }
+        emit stackChanged();
+        return true;
+    } catch (const std::bad_alloc&) {
+        fail(QStringLiteral("Not enough memory to record the layer organisation change."));
+        return false;
+    } catch (const std::length_error&) {
+        fail(QStringLiteral("Undo history is full; the layer organisation change was not recorded."));
+        return false;
+    }
+}
+
+bool UndoStack::replayBlockedByReference(const StrokeCommand& command, bool forward, QString* message) const
+{
+    if (command.organizationChange) return false;
+    auto isProtected = [](const Layer* layer) {
+        if (!layer) return false;
+        const auto* model = qobject_cast<const LayerModel*>(layer->parent());
+        if (model) {
+            const int row = model->rowOf(layer);
+            if (row >= 0) return model->isLayerEffectivelyReference(row);
+        }
+        return layer->isReference();
+    };
+    const Layer* blocked = nullptr;
+    if (command.layerInsertion) {
+        const bool removing = command.layerDeletion ? forward : !forward;
+        if (removing) blocked = isProtected(command.layer) ? command.layer.data() : nullptr;
+    } else {
+        for (const auto& layer : command.layers) {
+            if (isProtected(layer)) { blocked = layer.data(); break; }
+        }
+        if (!blocked && command.materialStroke && isProtected(command.layer)) blocked = command.layer.data();
+    }
+    if (!blocked) return false;
+    if (message) {
+        *message = QStringLiteral("Cannot %1 \"%2\" because \"%3\" is now a reference layer. "
+                                 "Turn off reference protection and try again. "
+                                 "Artwork and history were not changed.")
+                       .arg(forward ? QStringLiteral("redo") : QStringLiteral("undo"),
+                            command.label.isEmpty() ? QStringLiteral("this edit") : command.label,
+                            blocked->name());
+    }
+    return true;
 }
 
 bool UndoStack::beginMaterialStroke(Layer* layer)
@@ -614,6 +744,95 @@ void UndoStack::replay(bool forward)
 {
     if (forward ? !canRedo() : !canUndo()) return;
     auto& command = m_commands[forward ? m_cursor : m_cursor - 1];
+    QString referenceError;
+    if (replayBlockedByReference(*command, forward, &referenceError)) {
+        fail(referenceError);
+        return;
+    }
+    if (command->organizationChange) {
+        QPointer<LayerModel> model = command->layerModel;
+        if (!model) {
+            fail(QStringLiteral("Cannot replay the layer organisation edit because its layer list was removed. History has been retained."));
+            return;
+        }
+        QPointer<UndoStack> alive(this);
+        m_replaying = true;
+        QString error;
+        const auto& target = forward ? command->organizationAfter : command->organizationBefore;
+        bool restored = false;
+        try {
+            restored = model->restoreOrganization(target, &error);
+        } catch (const std::bad_alloc&) {
+            error = QStringLiteral("Not enough memory to restore the layer organisation. Artwork and history were not changed.");
+        } catch (const std::length_error&) {
+            error = QStringLiteral("The layer organisation is too large to restore. Artwork and history were not changed.");
+        }
+        if (restored) {
+            if (forward) ++m_cursor; else --m_cursor;
+        }
+        m_replaying = false;
+        if (!alive) return;
+        if (!restored) {
+            fail(error.isEmpty()
+                ? QStringLiteral("The layer organisation change could not be replayed. Artwork and history were not changed.")
+                : error);
+            return;
+        }
+        emit stackChanged();
+        return;
+    }
+    if (command->layerDeletion) {
+        QPointer<LayerModel> model = command->layerModel;
+        QPointer<Layer> layer = command->layer;
+        if (!model || !layer) {
+            fail(QStringLiteral("Cannot replay the deleted layer because its layer or layer list was removed. History has been retained."));
+            return;
+        }
+        QPointer<UndoStack> alive(this);
+        m_replaying = true;
+        if (forward) {
+            if (command->ownsLayer) {
+                m_replaying = false;
+                fail(QStringLiteral("The deleted layer is already detached; history was not changed."));
+                return;
+            }
+            const int row = model->rowOf(layer);
+            if (row < 0) {
+                m_replaying = false;
+                fail(QStringLiteral("Cannot delete the layer again because it is no longer in the layer list. History has been retained."));
+                return;
+            }
+            Layer* detached = model->takeLayer(row);
+            if (!detached) {
+                m_replaying = false;
+                fail(QStringLiteral("Cannot delete the layer again because the layer list changed. History has been retained."));
+                return;
+            }
+            command->layer = detached;
+            command->layerRow = row;
+            command->ownsLayer = true;
+            ++m_cursor;
+        } else {
+            if (!command->ownsLayer) {
+                m_replaying = false;
+                fail(QStringLiteral("The deleted layer is already present; history was not changed."));
+                return;
+            }
+            const int row = std::clamp(command->layerRow, 0, model->rowCount());
+            if (!model->insertLayer(row, layer.data())) {
+                m_replaying = false;
+                fail(QStringLiteral("Cannot restore the deleted layer because the layer list changed. History has been retained."));
+                return;
+            }
+            command->ownsLayer = false;
+            command->layerRow = row;
+            --m_cursor;
+        }
+        m_replaying = false;
+        if (!alive) return;
+        emit stackChanged();
+        return;
+    }
     if (command->layerInsertion) {
         QPointer<LayerModel> model = command->layerModel;
         QPointer<Layer> layer = command->layer;
@@ -629,8 +848,10 @@ void UndoStack::replay(bool forward)
                 fail(QStringLiteral("The imported layer is already present; history was not changed."));
                 return;
             }
-            const int row = std::clamp(command->layerRow, 0, model->rowCount());
-            if (!model->insertLayer(row, layer)) {
+            int row = command->layerRow;
+            if (layer->groupId() != 0) row = model->insertionRowForGroup(layer->groupId());
+            row = std::clamp(row, 0, model->rowCount());
+            if (!model->insertLayer(row, layer.data())) {
                 m_replaying = false;
                 fail(QStringLiteral("Cannot restore the imported layer because the layer list changed. History has been retained."));
                 return;

@@ -211,7 +211,7 @@ private slots:
     void extendedLayerMetadataRoundTripAndValidation();
     void saveRejectsUnrepresentableDocumentsWithoutChangingFile();
     void transparentBackgroundPreservesHiddenColor();
-    void openRejectsSparseTileAmplification();
+    void openLoadsSparseTileArtworkWithoutAFixedLayerCap();
     void legacyVersions2Through8Open();
     void v9FoldersReferencesAndUnknownExtensionsRoundTrip();
     void v9NestedHierarchyAndReferenceFlagsRoundTrip();
@@ -895,10 +895,12 @@ void TestDocumentFile::saveRejectsUnrepresentableDocumentsWithoutChangingFile()
     checkFailure(); // writer must not emit a file its own reader rejects
 }
 
-void TestDocumentFile::openRejectsSparseTileAmplification()
+void TestDocumentFile::openLoadsSparseTileArtworkWithoutAFixedLayerCap()
 {
     // 1025 one-pixel rectangles in different 256x256 tiles are only about
-    // 29 KiB on disk, but require more than the existing 256 MiB layer budget.
+    // 29 KiB on disk. A fixed 256 MiB per-layer cap used to reject this file
+    // even on machines with plenty of free memory; admission is now decided by
+    // the document's resource budget and the real allocation, not a constant.
     FileBuilder payload;
     payload.u32(32768); payload.u32(32768); payload.dbl(300);
     payload.u8(1); payload.u32(0xffffffffU); payload.utf8(QStringLiteral(""));
@@ -915,8 +917,12 @@ void TestDocumentFile::openRejectsSparseTileAmplification()
     QVERIFY(writeFile(path, toVersion2Envelope(payload.bytes)));
     QString error;
     std::unique_ptr<CanvasDocument> loaded(DocumentFile::open(path, &error));
-    QVERIFY(!loaded);
-    QVERIFY(!error.isEmpty());
+    QVERIFY2(loaded != nullptr, qPrintable(error));
+    const auto* sparse = loaded->layers()->layerAt(0);
+    QVERIFY(sparse != nullptr);
+    QCOMPARE(quint64(sparse->tiles().allocatedTiles()), quint64{1025});
+    QCOMPARE(sparse->tiles().pixel({0, 0}).value_or(0U), 0xff000000U);
+    QCOMPARE(sparse->tiles().pixel({127 * 256, 7 * 256}).value_or(0U), 0xff000000U);
 }
 
 void TestDocumentFile::legacyVersion1CorruptionRejected()

@@ -13,13 +13,17 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
 
 1. `WorkspaceState::importImageFiles()` / `openImageFilesAsDocuments()` validate the
    path and queue the file in `ImageImportService`.
-2. `ImageImportService` decodes on a single worker thread using `QImageReader`
-   (`autoTransform` and content-based format detection enabled). Multiple files
-   are processed in the order they were dropped, so the resulting layer order is
-   predictable.
-3. The decoded image is converted to straight RGBA8 at its **original**
-   resolution. KomaPaint never resamples an import just because the image is
-   larger than the document canvas.
+2. `ImageImportService` decodes one file at a time on a single worker thread
+   using `QImageReader` (`autoTransform` and content-based format detection
+   enabled). The next file is decoded only after the previous image has been
+   placed, so a multi-file drop cannot hold two full-resolution images at once.
+   Files are processed in the order they were dropped, so the resulting layer
+   order is predictable.
+3. The decoder's native 8-bit layout (ARGB32, RGB32, RGBA8888/RGBX8888,
+   RGB888/BGR888, grayscale, indexed or alpha) is consumed directly at its
+   **original** resolution. Only unusual layouts take a conversion fallback.
+   KomaPaint never resamples an import just because the image is larger than
+   the document canvas.
 4. On the GUI thread the prepared pixels are written through
    `SparseTileStore::beginTileEdit()` / `endTileEdit()` into a detached
    `Layer`. Premultiplied ARGB is stored, so alpha survives save/reopen and
@@ -59,8 +63,12 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
   `QImageReader::supportedImageFormats()` list; a missing plugin is an honest
   error rather than a false success.
 * Corrupt files, missing files and unreadable files are rejected before any
-  document or history change. There is no decode-time file-size quota and no
-  automatic downscaling; genuine allocation failure is caught and reported.
+  document or history change. There is no decode-time file-size quota, no fixed
+  per-layer pixel ceiling and no automatic downscaling; the shared
+  `DocumentMemoryBudget`, the system's available memory and genuine allocation
+  failure decide admission. An 8193 x 8193 opaque import (1089 sparse tiles,
+  about 272 MiB of pixels) is covered by both the unit test and the packaged
+  self-test.
 * The source file is only read. Import never writes to it and never replaces a
   document.
 * Decoding runs off the GUI thread. Tile application still runs on the GUI
@@ -77,6 +85,8 @@ Dropping on the canvas with no illustration open creates a new illustration, bec
 * `test_image_import_ui` loads the real `MainWindow.qml` and sends synthetic
   drag-enter/drop events to the canvas and to the window background.
 * The Windows package verification (`KOMAPAINT_VERIFY_PACKAGED`) imports a real
-  PNG in the extracted package, checks its pixels and undo/redo, then imports a
+  PNG in the extracted package, checks its pixels and undo/redo, imports a
   200 x 150 PNG into a 128 x 128 canvas and checks that the off-canvas source
-  pixels are still present. It also reports the decoders in that packaged Qt.
+  pixels are still present, then streams an 8193 x 8193 BMP and checks all 1089
+  sparse tiles, corner pixels and undo/redo. It also reports the decoders in
+  that packaged Qt.

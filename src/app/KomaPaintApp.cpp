@@ -20,6 +20,8 @@
 #include "layers/LayerModel.h"
 
 #include <QApplication>
+#include <cstddef>
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
@@ -222,6 +224,53 @@ int KomaPaintApp::run()
     qInfo("[KomaPaint] run(): entering app.exec() event loop");
     return app->exec();
 }
+
+namespace {
+// Streams a solid 24-bit BMP so the packaged verification can exercise a
+// full-resolution import above the old fixed per-layer budget without first
+// allocating another full-size QImage in the test itself.
+bool writeLargeSolidBmp(const QString& path, int width, int height,
+                        uchar red, uchar green, uchar blue)
+{
+    if (width <= 0 || height <= 0) return false;
+    const qint64 rowBytes = qint64(width) * 3;
+    const qint64 stride = (rowBytes + 3) & ~qint64(3);
+    const quint64 fileSize = 54ULL + quint64(stride) * quint64(height);
+    if (fileSize > 0xffffffffULL) return false;
+    QByteArray header(54, '\0');
+    auto put16 = [&header](int offset, quint16 value) {
+        header[offset] = char(value & 0xff);
+        header[offset + 1] = char((value >> 8) & 0xff);
+    };
+    auto put32 = [&header](int offset, quint32 value) {
+        for (int i = 0; i < 4; ++i) header[offset + i] = char((value >> (8 * i)) & 0xff);
+    };
+    header[0] = 'B';
+    header[1] = 'M';
+    put32(2, quint32(fileSize));
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, quint32(width));
+    put32(22, quint32(height));
+    put16(26, 1);
+    put16(28, 24);
+    put32(34, quint32(stride) * quint32(height));
+    put32(38, 2835);
+    put32(42, 2835);
+    QByteArray row(static_cast<int>(stride), '\0');
+    for (int x = 0; x < width; ++x) {
+        row[x * 3] = char(blue);
+        row[x * 3 + 1] = char(green);
+        row[x * 3 + 2] = char(red);
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    if (file.write(header) != header.size()) return false;
+    for (int y = 0; y < height; ++y)
+        if (file.write(row) != row.size()) return false;
+    return file.flush();
+}
+}  // namespace
 
 void KomaPaintApp::runPackagedVerification()
 {
@@ -573,10 +622,58 @@ void KomaPaintApp::runPackagedVerification()
         fail(QStringLiteral("Packaged oversized-import redo did not restore the imported layer."));
         return;
     }
+    // A >256 MiB full-resolution import must also work from the packaged
+    // executable. This is the concrete regression behind the old fixed
+    // per-layer pixel budget: the 1025th 256x256 tile used to be refused even
+    // on a machine with ample RAM.
+    const QString hugeImportPath = tempDir.filePath(QStringLiteral("packaged-large-import.bmp"));
+    if (!writeLargeSolidBmp(hugeImportPath, 8193, 8193, 10, 20, 30)) {
+        fail(QStringLiteral("Could not stream the packaged >256 MiB import BMP."));
+        return;
+    }
+    bool hugeImportFinished = false;
+    QString hugeImportFailure;
+    QEventLoop hugeImportLoop;
+    QObject::connect(&m_workspace, &WorkspaceState::imageImportFinished, &hugeImportLoop,
+                     [&] { hugeImportFinished = true; hugeImportLoop.quit(); });
+    QObject::connect(&m_workspace, &WorkspaceState::fileErrorOccurred, &hugeImportLoop,
+                     [&](const QString& message) { hugeImportFailure = message; hugeImportLoop.quit(); });
+    QTimer::singleShot(240000, &hugeImportLoop, &QEventLoop::quit);
+    if (!m_workspace.importImageFiles(QVariantList{QVariant(hugeImportPath)})) {
+        fail(QStringLiteral("Packaged WorkspaceState::importImageFiles rejected the >256 MiB image."));
+        return;
+    }
+    hugeImportLoop.exec();
+    if (!hugeImportFinished || !hugeImportFailure.isEmpty()) {
+        fail(QStringLiteral("Packaged >256 MiB image import failed: %1").arg(
+            hugeImportFailure.isEmpty() ? QStringLiteral("timed out") : hugeImportFailure));
+        return;
+    }
+    auto* hugeLayer = importDocument->layers()->layerAt(0);
+    if (importDocument->layers()->rowCount() != 4 || !hugeLayer ||
+        hugeLayer->tiles().geometry().width() != 8193 ||
+        hugeLayer->tiles().geometry().height() != 8193 ||
+        hugeLayer->tiles().allocatedTiles() != std::size_t{33 * 33} ||
+        hugeLayer->tiles().pixel({0, 0}).value_or(0U) != 0xff0a141eU ||
+        hugeLayer->tiles().pixel({8192, 8192}).value_or(0U) != 0xff0a141eU) {
+        fail(QStringLiteral("Packaged >256 MiB import did not keep all 8193x8193 source pixels."));
+        return;
+    }
+    m_workspace.history()->undo();
+    if (importDocument->layers()->rowCount() != 3) {
+        fail(QStringLiteral("Packaged >256 MiB import undo did not remove the imported layer."));
+        return;
+    }
+    m_workspace.history()->redo();
+    if (importDocument->layers()->rowCount() != 4) {
+        fail(QStringLiteral("Packaged >256 MiB import redo did not restore the imported layer."));
+        return;
+    }
+
     QStringList decoders;
     for (const QByteArray& format : QImageReader::supportedImageFormats())
         decoders.append(QString::fromLatin1(format));
-    report << QStringLiteral("8. Image import (PNG, alpha, layered undo/redo, 200x150 original-resolution import into a 128x128 canvas with off-canvas pixels retained) verified; deployed decoders: %1.")
+    report << QStringLiteral("8. Image import (PNG, alpha, layered undo/redo, 200x150 original-resolution import into a 128x128 canvas with off-canvas pixels retained, and an 8193x8193 BMP with 1089 sparse tiles / >256 MiB of pixels) verified; deployed decoders: %1.")
                   .arg(decoders.join(QStringLiteral(", ")));
 
     if (!m_workspace.closeTab(m_workspace.activeTab(), true) || m_workspace.document() != reopenedDoc) {
@@ -731,7 +828,7 @@ void KomaPaintApp::runPackagedVerification()
         fail(QStringLiteral("Private test pad undo or clear failed."));
         return;
     }
-    report << QStringLiteral("8. Independent Brush Studio painted an unsaved bitmap draft; pad undo/clear left artwork unchanged.");
+    report << QStringLiteral("8c. Independent Brush Studio painted an unsaved bitmap draft; pad undo/clear left artwork unchanged.");
 
     const auto brushPath = QUrl::fromLocalFile(tempDir.filePath(QStringLiteral("verify_brush.kb")));
     const auto expectedBrush = draft->document();

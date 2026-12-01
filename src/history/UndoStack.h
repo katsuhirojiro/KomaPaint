@@ -42,6 +42,15 @@ public:
     // image uses this: undo detaches the layer (pixels and metadata kept for
     // redo), redo re-adopts it. The layer must already be in model at row.
     bool recordLayerInsertion(LayerModel* model, Layer* layer, int row, const QString& label);
+    // Adopts a layer the model has just detached. Undo re-adopts it, redo
+    // detaches it again. Returns true only when history now owns the layer.
+    bool recordLayerRemoval(LayerModel* model, Layer* layer, int row, const QString& label);
+    // Records a folder/reference/organisation edit. The snapshots come from
+    // LayerModel::organizationSnapshot(); no pixel data is copied.
+    bool recordOrganizationChange(LayerModel* model,
+                                  const LayerOrganizationSnapshot& before,
+                                  const LayerOrganizationSnapshot& after,
+                                  const QString& label);
     bool commitStroke();
     bool cancelStroke();
     bool strokeActive() const { return bool(m_current); }
@@ -79,6 +88,12 @@ private:
         bool materialStroke = false;
         // A whole-layer insertion (import) instead of a tile transaction.
         bool layerInsertion = false;
+        // True for a removal command: the command owns a layer that is not in
+        // the model. Replay reverses the direction of layerInsertion.
+        bool layerDeletion = false;
+        // A folder/membership/reference edit instead of pixel data.
+        bool organizationChange = false;
+        LayerOrganizationSnapshot organizationBefore, organizationAfter;
         QPointer<LayerModel> layerModel;
         int layerRow = 0;
         // True while undo has detached the layer and this command owns it.
@@ -107,6 +122,7 @@ private:
     bool admitHistory(DocumentMemoryBudget* budget, std::size_t bytes) noexcept;
     void flushTrimNotice();
     void replay(bool forward);
+    bool replayBlockedByReference(const StrokeCommand& command, bool forward, QString* message) const;
     void detachCapture() noexcept;
     static void commitRecordedLayers(const StrokeCommand& command) noexcept;
     static bool rollbackRecordedLayers(const StrokeCommand& command) noexcept;

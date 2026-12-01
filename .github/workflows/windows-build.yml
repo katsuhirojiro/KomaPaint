@@ -220,7 +220,7 @@ jobs:
           if ($measures.Count -gt 0) {
             $measureLine = ($measures -join ' ; ')
             if ($measureLine.Length -gt 3800) { $measureLine = $measureLine.Substring(0, 3800) + ' ...' }
-            Write-Host "::notice title=QML responsiveness (ms)::$measureLine"
+            Write-Host "::notice title=Measurements (QML responsiveness ms / image import MiB)::$measureLine"
           }
 
       - name: Verify the integrated Brush Studio artist check
@@ -663,10 +663,13 @@ jobs:
           $env:KOMAPAINT_VERIFY_PACKAGED = "1"
           $env:KOMAPAINT_VERIFY_REPORT = $verifyReport
           $vp = Start-Process -FilePath $exe -WorkingDirectory $bin -PassThru
-          if (-not $vp.WaitForExit(60000)) {
+          # The packaged self-test decodes and tiles a >256 MiB 8193x8193 BMP;
+          # keep a generous ceiling so a slow CI disk is not mistaken for a
+          # functional regression.
+          if (-not $vp.WaitForExit(300000)) {
             $vp.Kill()
             $vp.WaitForExit()
-            Fail-Smoke "Packaged functional verification timed out after 60s."
+            Fail-Smoke "Packaged functional verification timed out after 300s."
           }
           $reportText = if (Test-Path $verifyReport) { (Get-Content $verifyReport -Raw).Trim() } else { "no report written" }
           Write-Host "--- Packaged functional verification report ---"

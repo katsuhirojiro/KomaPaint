@@ -7,6 +7,7 @@
 #include <QList>
 #include <QSize>
 #include <QVector>
+#include <functional>
 
 namespace komapaint {
 
@@ -14,6 +15,21 @@ namespace komapaint {
 // one raster layer; the workspace's detached empty-state model starts empty.
 
 class LayerTreeModel;
+
+// Document-side layer organisation (folder metadata, flat layer order, folder
+// membership and explicit reference flags). Used by undo/redo to restore an
+// organisation edit without touching artwork pixels. Layer pointers must still
+// belong to the model when the snapshot is restored.
+struct LayerOrganizationSnapshot {
+    QVector<LayerGroup> groups;
+    QVector<Layer*> layers;
+    QVector<quint64> layerGroups;
+    QVector<bool> layerReferences;
+    QVector<int> selectedRows;
+    int activeLayer = -1;
+    quint64 activeGroupId = 0;
+    quint64 nextGroupId = 1;
+};
 
 class LayerModel : public QAbstractListModel
 {
@@ -103,6 +119,23 @@ public:
     bool isLayerEditable(int row) const;
     quint64 activeGroupId() const { return m_activeGroupId; }
     int organizationRevision() const { return m_organizationRevision; }
+    LayerOrganizationSnapshot organizationSnapshot() const;
+    // Restores a snapshot captured by organizationSnapshot(). Refuses when the
+    // set of layers changed, so a stale history command can never delete or
+    // resurrect artwork. No pixels are touched.
+    bool restoreOrganization(const LayerOrganizationSnapshot& snapshot, QString* error = nullptr);
+    // The workspace installs a recorder so folder/reference/organisation edits
+    // become undoable. The recorder is called only for the outermost edit and
+    // never while a snapshot is being restored by history.
+    void setOrganizationRecorder(std::function<void(const LayerOrganizationSnapshot&, const LayerOrganizationSnapshot&, const QString&)> recorder);
+    // Optional history hooks for add/remove layer. The removal hook receives a
+    // detached layer and returns true when history adopted it; otherwise the
+    // model deletes it as before.
+    void setLayerInsertionRecorder(std::function<void(Layer*, int, const QString&)> recorder);
+    void setLayerRemovalRecorder(std::function<bool(Layer*, int, const QString&)> recorder);
+    // True only while removeLayer() is detaching a layer for its history
+    // command. The workspace uses this to keep the rest of the history stack.
+    bool isLayerRemovalForHistory() const { return m_removingLayerForHistory; }
     LayerTreeModel* layerTree() const { return m_tree; }
     QObject* layerTreeObject() const;
     QVariantList groupEntries() const;
@@ -140,6 +173,7 @@ signals:
 
 private:
     void onLayerChanged(Layer* layer, const QList<int>& roles);
+    class OrganizationEdit;
     void notifyOrganizationChanged(bool structural = false);
     void bumpOrganizationRevision();
     void moveLayerRow(int from, int to);
@@ -159,6 +193,12 @@ private:
     quint64 m_activeGroupId = 0;
     quint64 m_nextGroupId = 1;
     int m_organizationRevision = 0;
+    int m_organizationEditDepth = 0;
+    bool m_restoringOrganization = false;
+    std::function<void(const LayerOrganizationSnapshot&, const LayerOrganizationSnapshot&, const QString&)> m_organizationRecorder;
+    std::function<void(Layer*, int, const QString&)> m_layerInsertionRecorder;
+    std::function<bool(Layer*, int, const QString&)> m_layerRemovalRecorder;
+    bool m_removingLayerForHistory = false;
     LayerTreeModel* m_tree = nullptr;
 };
 

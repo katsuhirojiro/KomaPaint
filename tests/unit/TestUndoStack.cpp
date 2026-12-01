@@ -27,6 +27,10 @@ private slots:
     void unlimitedByDefault();
     void historyTrimsOldestWhenMemoryRunsOut();
     void multiLayerStrokeIsOneCommand();
+    void replayRefusesReferenceLayer();
+    void multiLayerReplayRefusesReferenceAtomically();
+    void inheritedFolderReferenceBlocksReplay();
+    void organizationReferenceAndLayerLifetimeAreUndoable();
 };
 static std::vector<std::uint32_t> snapshot(const SparseTileStore& s, TilePoint p) {
     auto pixels = s.tilePixels(p); return {pixels.begin(), pixels.end()};
@@ -543,9 +547,142 @@ void TestUndoStack::historyTrimsOldestWhenMemoryRunsOut()
     QCOMPARE(budget->stagingBytes(), size_t(0));
 }
 
-QTEST_APPLESS_MAIN(TestUndoStack)
-#include "TestUndoStack.moc"
+void TestUndoStack::replayRefusesReferenceLayer()
+{
+    LayerModel model;
+    UndoStack history;
+    auto* layer = model.layerAt(0);
+    QVERIFY(layer);
+    QVERIFY(history.beginStroke(layer, QStringLiteral("Paint")));
+    QCOMPARE(layer->tiles().setPixel({1, 1}, 0xff123456U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history.commitStroke());
+    model.setLayerReference(0, true);
+    QSignalSpy errors(&history, &UndoStack::errorOccurred);
+    history.undo();
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(layer->tiles().pixel({1, 1}).value(), 0xff123456U);
+    QVERIFY(history.canUndo());
+    QVERIFY(!history.canRedo());
+    // Clearing protection explicitly makes the retained command usable again.
+    model.setLayerReference(0, false);
+    history.undo();
+    QCOMPARE(layer->tiles().pixel({1, 1}).value_or(0U), 0U);
+    QVERIFY(!history.canUndo());
+    QVERIFY(history.canRedo());
+}
 
+void TestUndoStack::inheritedFolderReferenceBlocksReplay()
+{
+    LayerModel model;
+    UndoStack history;
+    auto* layer = model.layerAt(0);
+    QVERIFY(layer);
+    QVERIFY(history.beginStroke(layer, QStringLiteral("Paint")));
+    QCOMPARE(layer->tiles().setPixel({1, 1}, 0xff123456U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history.commitStroke());
+
+    const quint64 folder = model.addGroup(QStringLiteral("Reference folder"));
+    model.setLayerGroup(0, folder);
+    model.setGroupReference(folder, true);
+    QVERIFY(model.isLayerEffectivelyReference(0));
+    QSignalSpy errors(&history, &UndoStack::errorOccurred);
+    history.undo();
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(layer->tiles().pixel({1, 1}).value(), 0xff123456U);
+    QVERIFY(history.canUndo());
+
+    model.setGroupReference(folder, false);
+    history.undo();
+    QCOMPARE(layer->tiles().pixel({1, 1}).value_or(0U), 0U);
+}
+
+void TestUndoStack::multiLayerReplayRefusesReferenceAtomically()
+{
+    LayerModel model;
+    UndoStack history;
+    model.addLayer();
+    auto* a = model.layerAt(0);
+    auto* b = model.layerAt(1);
+    QVERIFY(a && b);
+    std::vector<Layer*> layers{a, b};
+    QVERIFY(history.beginStroke(layers, QStringLiteral("Transform")));
+    QCOMPARE(a->tiles().setPixel({1, 1}, 0xff112233U), SparseTileStore::WriteResult::Changed);
+    QCOMPARE(b->tiles().setPixel({1, 1}, 0xff445566U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(history.commitStroke());
+    model.setLayerReference(0, true);
+    QSignalSpy errors(&history, &UndoStack::errorOccurred);
+    history.undo();
+    QCOMPARE(errors.size(), 1);
+    // Neither layer may be partially restored.
+    QCOMPARE(a->tiles().pixel({1, 1}).value(), 0xff112233U);
+    QCOMPARE(b->tiles().pixel({1, 1}).value(), 0xff445566U);
+    QVERIFY(history.canUndo());
+    model.setLayerReference(0, false);
+    history.undo();
+    QCOMPARE(a->tiles().pixel({1, 1}).value_or(0U), 0U);
+    QCOMPARE(b->tiles().pixel({1, 1}).value_or(0U), 0U);
+}
+
+void TestUndoStack::organizationReferenceAndLayerLifetimeAreUndoable()
+{
+    LayerModel model;
+    UndoStack history;
+    auto recorder = [&model, &history](const LayerOrganizationSnapshot& before,
+                                       const LayerOrganizationSnapshot& after,
+                                       const QString& label) {
+        history.recordOrganizationChange(&model, before, after, label);
+    };
+    model.setOrganizationRecorder(recorder);
+    model.setLayerInsertionRecorder([&model, &history](Layer* layer, int row, const QString& label) {
+        history.recordLayerInsertion(&model, layer, row, label);
+    });
+    model.setLayerRemovalRecorder([&model, &history](Layer* layer, int row, const QString& label) {
+        return history.recordLayerRemoval(&model, layer, row, label);
+    });
+
+    const quint64 folder = model.addGroup(QStringLiteral("References"));
+    QVERIFY(folder != 0);
+    QVERIFY(history.canUndo());
+    QCOMPARE(history.undoText(), QStringLiteral("New folder"));
+    history.undo();
+    QVERIFY(model.groups().isEmpty());
+    history.redo();
+    QCOMPARE(model.groups().size(), 1);
+
+    model.setLayerReference(0, true);
+    QCOMPARE(history.undoText(), QStringLiteral("Reference layer"));
+    history.undo();
+    QVERIFY(!model.layerAt(0)->isReference());
+    history.redo();
+    QVERIFY(model.layerAt(0)->isReference());
+    model.setLayerReference(0, false);
+
+    model.setLayerGroup(0, folder);
+    QVERIFY(model.layerAt(0)->groupId() == folder);
+    history.undo();
+    QVERIFY(model.layerAt(0)->groupId() == 0);
+    history.redo();
+    QVERIFY(model.layerAt(0)->groupId() == folder);
+
+    model.addLayer();
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(history.undoText(), QStringLiteral("Add layer"));
+    history.undo();
+    QCOMPARE(model.rowCount(), 1);
+    history.redo();
+    QCOMPARE(model.rowCount(), 2);
+
+    model.layerAt(0)->tiles().setPixel({2, 2}, 0xffabcdefU);
+    model.removeLayer(0);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(history.undoText(), QStringLiteral("Delete layer"));
+    history.undo();
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(model.layerAt(0)->tiles().pixel({2, 2}).value(), 0xffabcdefU);
+    history.redo();
+    QCOMPARE(model.rowCount(), 1);
+    QVERIFY(model.organizationValid());
+}
 
 void TestUndoStack::multiLayerStrokeIsOneCommand() {
     UndoStack history;
@@ -570,3 +707,7 @@ void TestUndoStack::multiLayerStrokeIsOneCommand() {
     QVERIFY(history.canUndo());
     QVERIFY(!history.canRedo());
 }
+
+
+QTEST_APPLESS_MAIN(TestUndoStack)
+#include "TestUndoStack.moc"

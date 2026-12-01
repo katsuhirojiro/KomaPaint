@@ -1,5 +1,6 @@
 #include "canvas/SparseTileStore.h"
 #include <cstdlib>
+#include <limits>
 #include <iostream>
 using namespace komapaint;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { std::cerr << "FAIL line " << __LINE__ << ": " << #__VA_ARGS__ << '\n'; std::exit(1); } } while (false)
@@ -34,6 +35,24 @@ int main()
     while (!store.dirtyRegions().empty()) { CHECK(store.acknowledgeDirty(store.dirtyRegions().begin()->first, store.dirtyVersion())); }
     CHECK(store.resizeEmpty(2, 3));
     CHECK(!store.pixel({2, 0})); CHECK(store.pixel({1, 2}) == 0U);
+    // A full-resolution 8193 x 8193 image needs 33 x 33 opaque tiles (about
+    // 272 MiB). The old fixed 256 MiB per-store ceiling rejected the 1025th
+    // tile here even though the process had memory available.
+    {
+        SparseTileStore large(8193, 8193);
+        CHECK(large.pixelBudget() == std::numeric_limits<std::size_t>::max());
+        int allocated = 0;
+        for (int ty = 0; ty < 33; ++ty) {
+            for (int tx = 0; tx < 33; ++tx) {
+                CHECK(large.setPixel({tx * 256, ty * 256}, 0xffffffffU) == R::Changed);
+                ++allocated;
+            }
+        }
+        CHECK(allocated == 1089);
+        CHECK(large.allocatedTiles() == 1089);
+        CHECK(large.allocatedPixelBytes() == 1089 * 256 * 256 * 4);
+    }
+
     CHECK(!SparseTileStore(1, 1, 0).isValid());
     CHECK(!SparseTileStore(1, 1, 4097).isValid());
     // Signed storage: pixels left of and above document zero land in negative

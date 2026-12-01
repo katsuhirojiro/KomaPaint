@@ -288,10 +288,12 @@ document, its tiles and its history are untouched.
 
 Validated limits: file <= 2 GiB, 1..8 documents declared (exactly 1
 accepted), 1..512 layers per illustration, <= 262144 rectangles per layer,
-rectangles inside the document, per-layer memory budget enforced by the
-store (256 MiB, same as editing), opacity in [0,1], DPI finite and
-positive, UTF-8 strings well-formed and length-capped, background alpha
-opaque, payload lengths exact, no trailing bytes, checksum first.
+rectangles inside the document, tile allocation admitted by the shared
+`DocumentMemoryBudget` and the real allocation (there is no fixed
+per-layer pixel ceiling; a store's optional pixel budget is unlimited by
+default), opacity in [0,1], DPI finite and positive, UTF-8 strings
+well-formed and length-capped, background alpha opaque, payload lengths
+exact, no trailing bytes, checksum first.
 
 ## Future direction (not implemented)
 
