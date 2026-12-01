@@ -219,6 +219,12 @@ public:
     // Cancel decision has been made: writes the session and removes recovery
     // data for the projects in discardIds. Never blocks the shutdown.
     Q_INVOKABLE void finishShutdown(const QStringList& discardIds = {});
+    // Mobile/host lifecycle boundary: the OS can suspend or destroy the
+    // process without a window close. Commit a stroke that was still active
+    // (the last delivered samples are real artwork), write recovery snapshots
+    // and the session without asking the user. Failures are logged but never
+    // replace authoritative in-memory artwork.
+    Q_INVOKABLE void prepareForBackground();
 
     Q_INVOKABLE bool newDocument(int width, int height, bool transparent, const QColor& background);
     // Creates a new illustration project from the New Project dialog: applies
@@ -349,7 +355,8 @@ private:
     };
     struct PendingImageImport {
         quint64 requestId = 0;
-        QString path;
+        QString path;          // local (or cache) path used for decoding
+        QString displayName;   // provider-visible name, for titles/errors
         QPointer<CanvasDocument> document;  // null when opening a new document
         QPointer<UndoStack> history;
         bool openAsDocument = false;
@@ -371,9 +378,9 @@ private:
     bool commitRecoveryIndex(const QList<QJsonObject>& entries, const QString& activeId, QString* error);
     bool dropRecoveryEntriesForTabs(const QStringList& tabIds, QString* error);
     qint64 recoveryStorageAvailable() const;
-    void enqueueImageImport(const QString& path, bool openAsDocument,
-                            CanvasDocument* document, UndoStack* history,
-                            bool hasCenter, qreal centerX, qreal centerY);
+    void enqueueImageImport(const QString& path, const QString& displayName,
+                            bool openAsDocument, CanvasDocument* document,
+                            UndoStack* history, bool hasCenter, qreal centerX, qreal centerY);
     void handleImageLoaded(quint64 requestId, const QString& path,
                            const QImage& image, const QString& error);
     bool importLoadedImage(const PendingImageImport& pending, const QImage& image, QString* error);

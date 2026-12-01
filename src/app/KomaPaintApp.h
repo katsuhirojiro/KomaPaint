@@ -11,6 +11,7 @@
 #include <QQmlApplicationEngine>
 #include <memory>
 
+class QEvent;
 class QQuickWindow;
 
 namespace komapaint {
@@ -37,10 +38,20 @@ public:
     // Shared by the desktop shell and tests that load the same QML scenes.
     static void registerTypes();
 
+protected:
+    // macOS/Finder delivers double-clicked documents as QFileOpenEvent rather
+    // than argv. The pending-path queue is platform-neutral so a future Android
+    // VIEW handler can reuse it; Android picker files arrive through QML.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void loadStyles();
     void loadUi();
     void runPackagedVerification();
+    // Lightweight cross-platform runtime smoke test used by macOS and Android
+    // CI. Exercises the real packaged QML window, brush/eraser strokes, .koma
+    // save/reopen and image import, then writes a machine-readable report.
+    void runSmokeVerification();
 
     ApplicationConfig     m_config;
     Settings              m_settings;
@@ -50,7 +61,9 @@ private:
     WorkspaceState        m_workspace;
     QQuickWindow*         m_window = nullptr;
     QString               m_fileToOpen;
+    QStringList           m_pendingOpenPaths;
     QStringList           m_qmlWarnings;
+    bool                  m_smokeStarted = false;
     // Destroy the QML windows before the C++ objects and warning sink they use.
     QQmlApplicationEngine m_engine;
 };

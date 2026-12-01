@@ -1,15 +1,19 @@
 #include "BrushStudioModel.h"
 
+#include "PlatformFileAccess.h"
+
 #include "../brush/BrushEvaluator.h"
 #include "../canvas/MemoryAvailability.h"
 #include "drawing/DigitalBrushCapabilities.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QTransform>
 #include <QImageReader>
 #include <QLocale>
+#include <QTemporaryDir>
 #include <QUuid>
 
 #include <algorithm>
@@ -365,18 +369,49 @@ bool BrushStudioModel::duplicateDraft() {
 }
 
 bool BrushStudioModel::openDraft(const QUrl& url) {
-    if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return fail(tr("Choose a local .kb brush file to open."));
-    return load(url.toLocalFile());
+    QString error;
+    const QString path = platform::FileAccess::materializeForRead(
+        url.toString(QUrl::FullyEncoded), &error);
+    if (path.isEmpty()) return fail(error);
+    return load(path);
 }
 
 bool BrushStudioModel::saveDraft(const QUrl& url) {
-    if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return fail(tr("Choose a local .kb brush file to save."));
-    return save(url.toLocalFile());
+    const QString target = platform::FileAccess::normalizedPath(
+        url.toString(QUrl::FullyEncoded));
+    if (target.isEmpty()) return fail(tr("Choose a brush file destination."));
+    if (!platform::FileAccess::isContentUri(target)) return save(target);
+    // SAF has no atomic replace. Serialize into a private staging file first,
+    // then publish only after the complete .kb was written successfully.
+    QTemporaryDir staging;
+    if (!staging.isValid())
+        return fail(tr("The brush file could not be prepared for saving."));
+    const QString local = staging.filePath(QStringLiteral("draft.kb"));
+    if (!writeBrush(local)) return false;
+    QString error;
+    if (!platform::FileAccess::copyToContentUri(local, target, &error)) return fail(error);
+    commitStep();
+    markSaved();
+    clearError();
+    return true;
 }
 
 bool BrushStudioModel::exportDraft(const QUrl& url) {
-    if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return fail(tr("Choose a local .kb destination for the copy."));
-    if (!writeBrush(url.toLocalFile())) return false;
+    const QString target = platform::FileAccess::normalizedPath(
+        url.toString(QUrl::FullyEncoded));
+    if (target.isEmpty()) return fail(tr("Choose a brush file destination for the copy."));
+    if (!platform::FileAccess::isContentUri(target)) {
+        if (!writeBrush(target)) return false;
+        clearError();
+        return true;
+    }
+    QTemporaryDir staging;
+    if (!staging.isValid())
+        return fail(tr("The brush copy could not be prepared for saving."));
+    const QString local = staging.filePath(QStringLiteral("copy.kb"));
+    if (!writeBrush(local)) return false;
+    QString error;
+    if (!platform::FileAccess::copyToContentUri(local, target, &error)) return fail(error);
     clearError();
     return true;
 }
@@ -637,8 +672,11 @@ bool BrushStudioModel::canImportTipImage() const {
 
 bool BrushStudioModel::importTipImage(const QUrl& url) try {
     if (!canImportTipImage()) return fail(tr("Select a Bitmap Tip or an Image component first."));
-    if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return fail(tr("Choose a local image file."));
-    const QString path = url.toLocalFile();
+    QString accessError;
+    const QString path = platform::FileAccess::materializeForRead(
+        url.toString(QUrl::FullyEncoded), &accessError);
+    if (path.isEmpty()) return fail(accessError);
+    const QString displayName = platform::FileAccess::displayName(url.toString(QUrl::FullyEncoded));
     const auto index = std::size_t(m_selectedIndex);
     const bool colour = isColourStamp(m_document.components[index].kind);
     QImageReader reader(path);
@@ -659,7 +697,7 @@ bool BrushStudioModel::importTipImage(const QUrl& url) try {
     image = std::move(image).convertToFormat(rgba ? QImage::Format_RGBA8888 : QImage::Format_Grayscale8);
     if (image.isNull()) return fail(tr("Not enough memory to convert the tip image."));
     brush::BrushResource resource;
-    resource.name = QFileInfo(path).fileName().toStdString();
+    resource.name = QFileInfo(displayName).fileName().toStdString();
     resource.kind = rgba ? brush::ResourceKind::Rgba8 : brush::ResourceKind::Grayscale8;
     resource.width = image.width();
     resource.height = image.height();
@@ -1445,9 +1483,11 @@ bool BrushStudioModel::addBuiltInTexture(const QString& kind) try {
   catch (const std::length_error&) { return fail(tr("That texture is too large to store on this system.")); }
 
 bool BrushStudioModel::importTextureLayer(const QUrl& url) try {
-    if (!url.isLocalFile() || url.toLocalFile().isEmpty())
-        return fail(tr("Choose a local image file."));
-    const QString path = url.toLocalFile();
+    QString accessError;
+    const QString path = platform::FileAccess::materializeForRead(
+        url.toString(QUrl::FullyEncoded), &accessError);
+    if (path.isEmpty()) return fail(accessError);
+    const QString displayName = platform::FileAccess::displayName(url.toString(QUrl::FullyEncoded));
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const QSize size = reader.size();
@@ -1459,10 +1499,10 @@ bool BrushStudioModel::importTextureLayer(const QUrl& url) try {
         return fail(tr("Not enough memory to import the full-size texture. Nothing was changed."));
     const auto image = reader.read();
     if (image.isNull()) return fail(tr("Could not read the texture image: %1").arg(reader.errorString()));
-    auto resource = textureResourceFromImage(image, QFileInfo(path).completeBaseName());
+    auto resource = textureResourceFromImage(image, QFileInfo(displayName).completeBaseName());
     if (resource.pixels().empty())
         return fail(tr("Not enough memory to prepare the texture image. Nothing was changed."));
-    const auto name = QFileInfo(path).completeBaseName();
+    const auto name = QFileInfo(displayName).completeBaseName();
     const bool added = edit("Import texture layer", [this, &resource, &name] {
         resource.id = m_document.allocateId("r");
         if (!m_document.addResource(resource)) return false;

@@ -1,4 +1,5 @@
 #include "MemoryAvailability.h"
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #if defined(_WIN32)
@@ -9,6 +10,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <unistd.h>
 #endif
 
 namespace komapaint {
@@ -30,6 +34,24 @@ bool systemMemoryAvailable(std::size_t bytes) noexcept
     static Notification notification;
     BOOL low = FALSE;
     if (notification.handle && QueryMemoryResourceNotification(notification.handle, &low) && low) return false;
+#elif defined(__APPLE__)
+    // macOS has no Windows-style low-memory notification. Free + inactive +
+    // speculative pages are the memory the kernel can hand out without
+    // paging active working sets; allocation failure remains the final guard.
+    mach_port_t host = mach_host_self();
+    vm_size_t pageSize = 0;
+    vm_statistics64_data_t stats{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    const bool measured =
+        host_page_size(host, &pageSize) == KERN_SUCCESS && pageSize > 0
+        && host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&stats), &count) == KERN_SUCCESS;
+    mach_port_deallocate(mach_task_self(), host);
+    if (measured) {
+        const unsigned long long freePages = static_cast<unsigned long long>(stats.free_count)
+            + stats.inactive_count + stats.speculative_count;
+        if (freePages > ULLONG_MAX / pageSize) return true;
+        if (bytes > freePages * pageSize) return false;
+    }
 #elif defined(__linux__)
     // MemAvailable includes reclaimable cache; MemFree alone rejects healthy
     // Linux systems. If procfs is unavailable, rely on allocation failure.

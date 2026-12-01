@@ -1,4 +1,6 @@
 #include "SubToolLibrary.h"
+
+#include "PlatformFileAccess.h"
 #include "BrushSettings.h"
 #include "ToolSettings.h"
 #include "drawing/BrushDocumentAdapter.h"
@@ -772,13 +774,15 @@ QVariantMap SubToolLibrary::installNativeBrushInTab(const QUrl& file, const QStr
         setLastError(message);
         return outcome;
     };
-    if (!file.isLocalFile() || file.toLocalFile().isEmpty())
-        return failOutcome(tr("Choose a local .kb brush file to install."));
+    QString accessError;
+    const QString path = platform::FileAccess::materializeForRead(
+        file.toString(QUrl::FullyEncoded), &accessError);
+    if (path.isEmpty()) return failOutcome(accessError);
 
     brush::BrushDocument doc;
     QByteArray original;
     QString error;
-    if (!BrushLibraryStore::readNativeFile(file.toLocalFile(), {}, &doc, &original, &error)) {
+    if (!BrushLibraryStore::readNativeFile(path, {}, &doc, &original, &error)) {
         // The file itself could not be read. That is an installation failure,
         // not a statement that the renderer rejects an unsupported brush.
         outcome.insert(QStringLiteral("supported"), true);

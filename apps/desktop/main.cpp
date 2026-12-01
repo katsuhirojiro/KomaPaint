@@ -3,10 +3,9 @@
 #include "FileAssociation.h"
 #include "core/Version.h"
 
-#include <QApplication>
 #include <QCoreApplication>
 #include <QFile>
-#include <QMessageBox>
+#include <QGuiApplication>
 #include <QQuickStyle>
 #include <QSettings>
 #include <QString>
@@ -81,7 +80,7 @@ void komaPaintMessageHandler(QtMsgType type, const QMessageLogContext& context,
 }
 
 // Headless commands are handled before any GUI object is created so they
-// work in installers, CI and non-interactive sessions (no QApplication, no
+// work in installers, CI and non-interactive sessions (no QGuiApplication, no
 // window, no event loop). Detection uses exact ASCII comparisons against
 // the raw argv; everything else falls through to the normal GUI path where
 // Qt properly decodes a Unicode command line into QString.
@@ -131,7 +130,7 @@ int runHeadlessIfRequested(int argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
-    // Install the log sink before constructing QApplication so messages
+    // Install the log sink before constructing QGuiApplication so messages
     // emitted during Qt / QML startup are captured as well.
     qInstallMessageHandler(komaPaintMessageHandler);
 
@@ -153,19 +152,22 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    // Select the Qt Quick Controls style BEFORE QApplication construction.
+    // Select the Qt Quick Controls style BEFORE QGuiApplication construction.
     QQuickStyle::setStyle("Basic");
 
-    qInfo("[KomaPaint] Constructing QApplication...");
-    QApplication app(argc, argv);
+    qInfo("[KomaPaint] Constructing QGuiApplication...");
+    QGuiApplication app(argc, argv);
 
     // Qt has decoded the (possibly non-ASCII) command line properly now.
     const QStringList arguments = QCoreApplication::arguments().mid(1);
     const komapaint::CommandLineRequest request = komapaint::CommandLine::parse(arguments);
     if (!request.error.isEmpty()) {
         qWarning("[KomaPaint] command line error: %s", qUtf8Printable(request.error));
-        QMessageBox::warning(nullptr, QStringLiteral("KomaPaint"),
-                             request.error + QStringLiteral("\n\n") + komapaint::CommandLine::usageText());
+        // Parsed after QGuiApplication exists, but before any window: keep the
+        // diagnostic on the log sink instead of requiring Qt Widgets on every
+        // platform (Android has no native widget dialog).
+        qCritical("[KomaPaint] %s\n%s", qUtf8Printable(request.error),
+                  qUtf8Printable(komapaint::CommandLine::usageText()));
         return 2;
     }
     // Help is handled by the headless pre-scan; this branch only guards the
@@ -175,7 +177,7 @@ int main(int argc, char* argv[])
         return 0;
     }
 
-    qInfo("[KomaPaint] QApplication constructed successfully. Starting KomaPaintApp...");
+    qInfo("[KomaPaint] QGuiApplication constructed successfully. Starting KomaPaintApp...");
 
     komapaint::KomaPaintApp paintApp(request.fileToOpen);
     const int rc = paintApp.run();

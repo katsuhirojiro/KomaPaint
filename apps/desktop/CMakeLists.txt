@@ -17,8 +17,37 @@ set_target_properties(komapaint PROPERTIES
 
 target_link_libraries(komapaint PRIVATE
     komapaint::app
-    Qt6::Widgets   # QApplication for native menus / file dialogs
 )
+
+if(APPLE)
+    set_target_properties(komapaint PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_BUNDLE_NAME "KomaPaint"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "app.komapaint.koma"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in"
+    )
+    target_compile_definitions(komapaint PRIVATE KOMAPAINT_MACOS_BUNDLE=1)
+endif()
+
+if(ANDROID)
+    # The primary deployment ABI is ARM64. x86_64 is added only by the CI
+    # emulator build (and can be added by a developer) as a documented,
+    # tested exception; it is not a second architecture fork.
+    set(KOMAPAINT_ANDROID_ABIS "arm64-v8a" CACHE STRING
+        "Android ABIs to package (semicolon-separated).")
+    set_target_properties(komapaint PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/packaging/android"
+        QT_ANDROID_PACKAGE_NAME "app.komapaint.koma"
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+        QT_ANDROID_VERSION_CODE 1
+        QT_ANDROID_MIN_SDK_VERSION 26
+        # Target SDK deliberately follows the Qt for Android installation so
+        # CI and developers do not need an extra platform image just to build.
+        QT_ANDROID_ABIS "${KOMAPAINT_ANDROID_ABIS}"
+    )
+endif()
 
 # The WIN32 keyword above makes komapaint a Windows GUI-subsystem
 # executable: the Windows loader will not allocate a separate console

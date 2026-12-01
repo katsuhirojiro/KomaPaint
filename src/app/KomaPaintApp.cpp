@@ -19,17 +19,20 @@
 #include "layers/Layer.h"
 #include "layers/LayerModel.h"
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <cstddef>
 #include <QByteArray>
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileOpenEvent>
 #include <QFileInfo>
 #include <QFont>
 #include <QImage>
 #include <QImageReader>
+#include <QPointF>
 #include <QFontDatabase>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -42,6 +45,8 @@
 #include <QUrl>
 #include <QtLogging>
 
+#include <utility>
+
 namespace komapaint {
 
 KomaPaintApp::KomaPaintApp(const QString& fileToOpen, QObject* parent)
@@ -50,6 +55,26 @@ KomaPaintApp::KomaPaintApp(const QString& fileToOpen, QObject* parent)
                  QStringLiteral(KOMAPAINT_PRETTY_NAME)),
       m_fileToOpen(fileToOpen)
 {
+#if defined(Q_OS_ANDROID)
+    // A phone's primary pointer is a finger. Keep two-finger pan/pinch/rotate
+    // navigation, but let a single finger paint until the artist explicitly
+    // chooses a stylus-only mode in Koma Settings. This is applied only when
+    // the setting has never been written, so a user choice is never reset.
+    if (!m_settings.contains(QStringLiteral("input/touchMode"))) {
+        m_settings.setValue(QStringLiteral("input/touchMode"), QStringLiteral("allow_all"));
+        m_settings.sync();
+    }
+#endif
+    // Android can suspend or kill the activity at any time; macOS can close a
+    // window while recovery is still scheduled. Both paths must preserve the
+    // authoritative in-memory document before the process goes away.
+    if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        connect(app, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) {
+                    if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended)
+                        m_workspace.prepareForBackground();
+                });
+    }
     m_workspace.setDefaultTool(m_settings.value(QStringLiteral("tools/defaultTool"),
                                                 QStringLiteral("brush")).toString());
     m_workspace.setRealisticEngineEnabled(
@@ -163,9 +188,9 @@ void KomaPaintApp::loadUi()
 
 int KomaPaintApp::run()
 {
-    auto* app = qobject_cast<QApplication*>(QCoreApplication::instance());
+    auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance());
     if (!app) {
-        qCritical("[KomaPaint] CRITICAL: no QApplication instance.");
+        qCritical("[KomaPaint] CRITICAL: no QGuiApplication instance.");
         return -1;
     }
 
@@ -202,10 +227,15 @@ int KomaPaintApp::run()
     if (recoveryReady) m_workspace.initializeSession(appData.filePath(QStringLiteral("session.json")));
     registerTypes();
     loadStyles();
+    app->installEventFilter(this);
     loadUi();
     if (!recoveryReady) QTimer::singleShot(0, &m_workspace, [this] {
         emit m_workspace.fileErrorOccurred(QStringLiteral("Workspace recovery is unavailable. Automatic recovery and workspace restoration will not run in this instance."));
     });
+
+    for (const QString& pending : std::as_const(m_pendingOpenPaths))
+        m_workspace.openPath(pending);
+    m_pendingOpenPaths.clear();
 
     if (!m_fileToOpen.isEmpty()) {
         qInfo("[KomaPaint] run(): opening command-line file %s", qUtf8Printable(m_fileToOpen));
@@ -220,6 +250,20 @@ int KomaPaintApp::run()
     if (qEnvironmentVariableIsSet("KOMAPAINT_VERIFY_PACKAGED")) {
         QTimer::singleShot(150, this, &KomaPaintApp::runPackagedVerification);
     }
+
+    bool smokeRequested = qEnvironmentVariableIsSet("KOMAPAINT_VERIFY_SMOKE");
+#if defined(Q_OS_ANDROID)
+    // Debug APKs used for device/emulator bring-up: CI (or a tester) creates
+    // this marker through `adb shell run-as`. It avoids adding an Android-only
+    // intent/JNI surface just to launch the smoke test.
+    const QString request = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                                .filePath(QStringLiteral("android-verify.request"));
+    if (QFile::exists(request)) {
+        smokeRequested = true;
+        QFile::remove(request);
+    }
+#endif
+    if (smokeRequested) QTimer::singleShot(200, this, &KomaPaintApp::runSmokeVerification);
 
     qInfo("[KomaPaint] run(): entering app.exec() event loop");
     return app->exec();
@@ -271,6 +315,170 @@ bool writeLargeSolidBmp(const QString& path, int width, int height,
     return file.flush();
 }
 }  // namespace
+
+bool KomaPaintApp::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event && event->type() == QEvent::FileOpen) {
+        auto* open = static_cast<QFileOpenEvent*>(event);
+        const QUrl url = open->url();
+        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        if (!path.isEmpty()) {
+            if (m_window) m_workspace.openPath(path);
+            else m_pendingOpenPaths.append(path);
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+namespace {
+
+QQuickItem* findVisualItem(QQuickItem* from, const QString& name)
+{
+    if (!from) return nullptr;
+    if (from->objectName() == name) return from;
+    for (auto* child : from->childItems()) {
+        if (auto* found = findVisualItem(child, name)) return found;
+    }
+    return nullptr;
+}
+
+QString smokeReportPath()
+{
+    const QString configured = qEnvironmentVariable("KOMAPAINT_VERIFY_REPORT");
+    if (!configured.isEmpty()) return configured;
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+    QDir().mkpath(dir.filePath(QStringLiteral("verification")));
+    return dir.filePath(QStringLiteral("verification/smoke-report.txt"));
+}
+
+}  // namespace
+
+void KomaPaintApp::runSmokeVerification()
+{
+    if (m_smokeStarted) return;
+    m_smokeStarted = true;
+    QStringList report;
+    auto writeReport = [&report] {
+        QFile file(smokeReportPath());
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            file.write(report.join(u'\n').toUtf8() + '\n');
+    };
+    auto fail = [&](const QString& reason) {
+        report << (QStringLiteral("FAIL: ") + reason);
+        qCritical("[KomaPaint][VerifySmoke] %s", qUtf8Printable(reason));
+        writeReport();
+        QCoreApplication::exit(1);
+    };
+
+    if (!m_window || !m_window->isVisible()) {
+        fail(QStringLiteral("Main window did not open or is not visible."));
+        return;
+    }
+    report << QStringLiteral("1. Packaged QML window opened (%1x%2).")
+                  .arg(m_window->width()).arg(m_window->height());
+
+    if (!m_workspace.newProject(QStringLiteral("PlatformSmoke"), 512, 512, true,
+                                QStringLiteral("white"), 72)) {
+        fail(QStringLiteral("WorkspaceState::newProject failed."));
+        return;
+    }
+    QCoreApplication::processEvents();
+
+    auto* canvas = qobject_cast<CanvasViewport*>(
+        m_window ? findVisualItem(m_window->contentItem(), QStringLiteral("canvasViewport")) : nullptr);
+    if (!canvas) {
+        fail(QStringLiteral("CanvasViewport was not created in the packaged QML workspace."));
+        return;
+    }
+    canvas->fit();
+    QCoreApplication::processEvents();
+    report << QStringLiteral("2. Document created and live canvas initialized (%1x%2).")
+                  .arg(canvas->width()).arg(canvas->height());
+
+    const QPointF center(canvas->width() / 2.0, canvas->height() / 2.0);
+    m_workspace.setActiveTool(QStringLiteral("brush"));
+    const bool painted = canvas->beginStroke(center.x(), center.y(), 1.0,
+                                             canvas->brushSettings(), QColor(QStringLiteral("#d13a2f")))
+        && (canvas->continueStroke(center.x() + 18.0, center.y() + 8.0, 1.0), true)
+        && (canvas->endStroke(center.x() + 18.0, center.y() + 8.0, 0.0), true);
+    if (!painted || !m_workspace.history()->canUndo()) {
+        fail(QStringLiteral("Brush stroke did not produce an undoable edit."));
+        return;
+    }
+    report << QStringLiteral("3. Brush stroke painted through CanvasViewport.");
+
+    m_workspace.setActiveTool(QStringLiteral("eraser"));
+    const bool erased = canvas->beginStroke(center.x() - 6.0, center.y() - 6.0, 1.0,
+                                            canvas->brushSettings(), QColor(Qt::transparent))
+        && (canvas->endStroke(center.x() - 6.0, center.y() - 6.0, 0.0), true);
+    if (!erased) {
+        fail(QStringLiteral("Eraser stroke could not start through CanvasViewport."));
+        return;
+    }
+    report << QStringLiteral("4. Eraser stroke completed through CanvasViewport.");
+
+    QCoreApplication::processEvents();
+    const QString verificationDir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                                        .filePath(QStringLiteral("verification"));
+    if (!QDir().mkpath(verificationDir)) {
+        fail(QStringLiteral("The verification folder could not be created."));
+        return;
+    }
+    const QString projectPath = QDir(verificationDir).filePath(QStringLiteral("smoke.koma"));
+    if (!m_workspace.saveToPath(projectPath)) {
+        fail(QStringLiteral("Saving the smoke project failed."));
+        return;
+    }
+    report << QStringLiteral("5. Project saved to %1.").arg(projectPath);
+
+    const int tabsBeforeClose = m_workspace.projectTabs().size();
+    m_workspace.closeTab(m_workspace.activeTab(), true);
+    if (m_workspace.projectTabs().size() >= tabsBeforeClose) {
+        fail(QStringLiteral("The smoke project tab did not close."));
+        return;
+    }
+    if (!m_workspace.openFromPath(projectPath)) {
+        fail(QStringLiteral("The saved smoke project could not be reopened."));
+        return;
+    }
+    auto* reopened = m_workspace.layers()->layerAt(0);
+    if (!reopened || reopened->tiles().allocatedTiles() == 0) {
+        fail(QStringLiteral("Reopened artwork has no painted tiles."));
+        return;
+    }
+    report << QStringLiteral("6. Project closed and reopened; painted tiles persisted (%1).")
+                  .arg(reopened->tiles().allocatedTiles());
+
+    const QString imagePath = QDir(verificationDir).filePath(QStringLiteral("smoke-import.png"));
+    QImage image(32, 32, QImage::Format_ARGB32_Premultiplied);
+    image.fill(QColor(QStringLiteral("#2266cc")));
+    if (!image.save(imagePath, "PNG")) {
+        fail(QStringLiteral("The import fixture image could not be written."));
+        return;
+    }
+    const int layersBeforeImport = m_workspace.layers()->rowCount();
+    QEventLoop wait;
+    bool importFinished = false;
+    QObject::connect(&m_workspace, &WorkspaceState::imageImportFinished, &wait,
+                     [&](const QString&) { importFinished = true; wait.quit(); });
+    QTimer::singleShot(20000, &wait, &QEventLoop::quit);
+    if (!m_workspace.importImageFiles(QVariantList{QVariant(imagePath)})) {
+        fail(QStringLiteral("Image import did not start."));
+        return;
+    }
+    if (!importFinished) wait.exec();
+    if (!importFinished || m_workspace.layers()->rowCount() <= layersBeforeImport) {
+        fail(QStringLiteral("Image import did not finish or add a layer."));
+        return;
+    }
+    report << QStringLiteral("7. Image imported on top of the reopened project.");
+
+    report << QStringLiteral("PASS: launch, brush, eraser, save, close/reopen and import verified.");
+    qInfo("[KomaPaint][VerifySmoke] PASS");
+    writeReport();
+    QCoreApplication::exit(0);
+}
 
 void KomaPaintApp::runPackagedVerification()
 {

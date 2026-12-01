@@ -29,7 +29,12 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 # ---- Options ----------------------------------------------------------------
-option(KOMAPAINT_BUILD_TESTS      "Build unit tests."             ON)
+if(ANDROID)
+    set(KOMAPAINT_BUILD_TESTS_DEFAULT OFF)
+else()
+    set(KOMAPAINT_BUILD_TESTS_DEFAULT ON)
+endif()
+option(KOMAPAINT_BUILD_TESTS      "Build unit tests."             ${KOMAPAINT_BUILD_TESTS_DEFAULT})
 option(KOMAPAINT_ENABLE_WARNINGS  "Enable strict compiler warnings." ON)
 option(KOMAPAINT_BUILD_BENCHMARKS "Build the Qt-free workload benchmarks." OFF)
 
@@ -42,14 +47,22 @@ if(KOMAPAINT_ENABLE_WARNINGS)
 endif()
 
 # ---- Qt ---------------------------------------------------------------------
-find_package(Qt6 6.5 REQUIRED COMPONENTS
+# Widgets is intentionally not required on Android: the application shell is
+# Qt Quick, native file picking comes from Qt Quick Dialogs, and the desktop
+# tests that use QApplication are disabled for Android builds. Keeping Widgets
+# out of the Android component list lets the same tree configure on Qt for
+# Android installations that omit the widget module.
+set(KOMAPAINT_QT_COMPONENTS
     Core
     Gui
     Qml
     Quick
     QuickControls2
-    Widgets       # for QApplication (native menus, file dialogs)
 )
+if(NOT ANDROID)
+    list(APPEND KOMAPAINT_QT_COMPONENTS Widgets)
+endif()
+find_package(Qt6 6.5 REQUIRED COMPONENTS ${KOMAPAINT_QT_COMPONENTS})
 
 qt_standard_project_setup()
 
@@ -77,5 +90,6 @@ install(TARGETS komapaint
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     BUNDLE  DESTINATION .
 )
-# Note: qt_finalize_executable() is intentionally called in apps/desktop/CMakeLists.txt
-# (the directory scope where the `komapaint` target is declared), where Qt recommends it.
+# Note: qt_add_executable() finalises the target automatically at the end of
+# apps/desktop's directory scope; no explicit qt_finalize_executable() call is
+# needed (and calling it twice is an error).

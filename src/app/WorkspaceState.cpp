@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QDir>
+#include <QTemporaryDir>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -25,6 +26,7 @@
 #include "BrushTipExtraction.h"
 #include "FileAssociation.h"
 #include "ImageImportService.h"
+#include "PlatformFileAccess.h"
 #include "ToolCycle.h"
 #include "../canvas/TileGeometry.h"
 #include "../layers/Layer.h"
@@ -133,6 +135,10 @@ QString cleanPath(const QString& path)
 bool samePath(const QString& a, const QString& b)
 {
     if (a.isEmpty() || b.isEmpty()) return false;
+    // A SAF document URI is already a stable identity; canonicalFilePath()
+    // cannot resolve it and must never turn it into a cache path.
+    if (platform::FileAccess::isContentUri(a) || platform::FileAccess::isContentUri(b))
+        return a == b;
 #ifdef Q_OS_WIN
     return cleanPath(a).compare(cleanPath(b), Qt::CaseInsensitive) == 0;
 #else
@@ -672,16 +678,9 @@ bool WorkspaceState::closeTab(int index, bool discard)
 
 static QString localPathFromQml(const QString& input)
 {
-    if (input.isEmpty()) return {};
-    // Windows drive-letter ("C:/...") and UNC ("\\\\server\\share") paths are
-    // plain filesystem paths, not URLs — QUrl would parse "c:" as a scheme.
-    if (input.size() >= 3 && input[1] == u':' && input[0].isLetter() && (input[2] == u'/' || input[2] == u'\\'))
-        return input;
-    if (input.startsWith(QStringLiteral("\\\\"))) return input;
-    const QUrl url(input);
-    if (url.isLocalFile()) return url.toLocalFile();
-    if (url.scheme().isEmpty()) return input; // relative path or bare filename
-    return {}; // remote or unsupported scheme
+    // Local files, file:// URLs and Android content:// document URIs all reach
+    // the workspace; only remote schemes are rejected here.
+    return platform::FileAccess::normalizedPath(input);
 }
 
 void WorkspaceState::associateWithKomaFiles()
@@ -777,28 +776,47 @@ bool WorkspaceState::saveToPath(const QString& pathOrUrl)
         if (path.isEmpty()) { emit fileErrorOccurred(QStringLiteral("No filename was given.")); return false; }
     } else {
         path = localPathFromQml(pathOrUrl);
-        if (path.isEmpty()) { emit fileErrorOccurred(QStringLiteral("\"%1\" is not a local file path.").arg(pathOrUrl)); return false; }
+        if (path.isEmpty()) { emit fileErrorOccurred(QStringLiteral("\"%1\" is not a local file path or document URI.").arg(pathOrUrl)); return false; }
     }
+    const bool contentTarget = platform::FileAccess::isContentUri(path);
     // Store an absolute path so recovery can re-associate the tab after a
-    // restart from a different working directory.
-    path = QFileInfo(path).absoluteFilePath();
+    // restart from a different working directory. SAF URIs are already
+    // absolute identities and must not be passed through QFileInfo.
+    if (!contentTarget) path = QFileInfo(path).absoluteFilePath();
     // Two tabs must never be bound to one file: saving one would silently
     // replace what the other believes is on disk.
     const int other = tabIndexForPath(path);
     if (other >= 0 && other != m_activeTab) {
         emit fileErrorOccurred(QStringLiteral("\"%1\" is open in another tab. Choose a different name, or close that tab first.")
-                                   .arg(QFileInfo(path).fileName()));
+                                   .arg(platform::FileAccess::displayName(path)));
         return false;
     }
     QString error;
-    if (!DocumentFile::save(*m_document, path, &error)) { emit fileErrorOccurred(error); return false; }
+    if (contentTarget) {
+        // SAF documents cannot be replaced atomically. Build the complete
+        // .koma in a private temporary file first, then publish its bytes to
+        // the provider-selected document. A serialization failure never
+        // touches the user's existing document.
+        QTemporaryDir staging;
+        if (!staging.isValid()) { emit fileErrorOccurred(QStringLiteral("The project could not be prepared for saving.")); return false; }
+        const QString staged = staging.filePath(QStringLiteral("project.koma"));
+        if (!DocumentFile::save(*m_document, staged, &error)
+            || !platform::FileAccess::copyToContentUri(staged, path, &error)) {
+            emit fileErrorOccurred(error);
+            return false;
+        }
+    } else if (!DocumentFile::save(*m_document, path, &error)) {
+        emit fileErrorOccurred(error);
+        return false;
+    }
+    if (contentTarget) platform::FileAccess::preserveAccess(path);
     const bool changed = m_currentFile != path;
     m_currentFile = path;
     auto& tab = m_tabs[static_cast<std::size_t>(m_activeTab)];
     tab.path = path;
     tab.savedHash = fileDigest(path);
     if (m_document->title().isEmpty() || m_document->title() == QStringLiteral("Untitled"))
-        m_document->setTitle(QFileInfo(path).completeBaseName());
+        m_document->setTitle(QFileInfo(platform::FileAccess::displayName(path)).completeBaseName());
     m_document->setModified(false);
     if (changed) emit currentFileChanged();
     emit tabsChanged();
@@ -815,13 +833,20 @@ bool WorkspaceState::openFromPath(const QString& pathOrUrl)
     if (strokeActive()) { emit fileErrorOccurred(QStringLiteral("Finish or cancel the current stroke before opening a file.")); return false; }
     const QString requested = localPathFromQml(pathOrUrl);
     if (requested.isEmpty()) { emit fileErrorOccurred(QStringLiteral("No readable filename was given.")); return false; }
-    const QString path = QFileInfo(requested).absoluteFilePath();
+    const bool contentSource = platform::FileAccess::isContentUri(requested);
+    if (contentSource) platform::FileAccess::preserveAccess(requested);
+    const QString path = contentSource ? requested : QFileInfo(requested).absoluteFilePath();
     // A file that is already open is shown, not opened a second time.
     const int existing = tabIndexForPath(path);
     if (existing >= 0) return activateTab(existing);
     QString error;
-    CanvasDocument* next = DocumentFile::open(path, &error);
+    const QString readPath = contentSource
+        ? platform::FileAccess::materializeForRead(requested, &error) : path;
+    if (readPath.isEmpty()) { emit fileErrorOccurred(error); return false; }
+    CanvasDocument* next = DocumentFile::open(readPath, &error);
     if (!next) { emit fileErrorOccurred(error); return false; }
+    // Keep the SAF URI as the project identity so Save writes back to the same
+    // provider document; the cache copy is only the read-side staging file.
     addDocument(next, path);
     return true;
 }
@@ -833,13 +858,24 @@ bool WorkspaceState::openPath(const QString& pathOrUrl)
         emit fileErrorOccurred(QStringLiteral("No readable filename was given."));
         return false;
     }
-    const QString path = QFileInfo(requested).absoluteFilePath();
-    if (QFileInfo(path).suffix().compare(QStringLiteral("koma"), Qt::CaseInsensitive) == 0)
+    const QString path = platform::FileAccess::isContentUri(requested)
+        ? requested : QFileInfo(requested).absoluteFilePath();
+    if (platform::FileAccess::isContentUri(path))
+        platform::FileAccess::preserveAccess(path);
+    // SAF providers are not required to put the display name or extension in
+    // the URI. Use the provider-declared name first and the MIME type as the
+    // fallback so a .koma on Android is not mistaken for an image.
+    if (platform::FileAccess::suffix(path) == QStringLiteral("koma")
+        || platform::FileAccess::mimeType(path) == QStringLiteral("application/x-komapaint"))
         return openFromPath(path);
-    if (isSupportedImageFile(path))
+    // Let the import path materialize a SAF URI once, with a user-facing error
+    // if the provider cannot provide the bytes.
+    if (platform::FileAccess::isContentUri(path)
+        || isSupportedImageFile(path)) {
         return openImageFilesAsDocuments(QVariantList{QVariant(path)});
+    }
     emit fileErrorOccurred(QStringLiteral("\"%1\" is neither a KomaPaint project nor an image this build can read. Supported image formats: %2.")
-                               .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
+                               .arg(platform::FileAccess::displayName(path), supportedImageFormatsText()));
     return false;
 }
 
@@ -869,13 +905,15 @@ QString WorkspaceState::supportedImageFileFilter() const
     return QStringLiteral("Images (%1)").arg(patterns.join(QLatin1Char(' ')));
 }
 
-void WorkspaceState::enqueueImageImport(const QString& path, bool openAsDocument,
-                                        CanvasDocument* document, UndoStack* history,
-                                        bool hasCenter, qreal centerX, qreal centerY)
+void WorkspaceState::enqueueImageImport(const QString& path, const QString& displayName,
+                                        bool openAsDocument, CanvasDocument* document,
+                                        UndoStack* history, bool hasCenter,
+                                        qreal centerX, qreal centerY)
 {
     if (!m_imageImports) return;
     PendingImageImport pending;
     pending.path = QFileInfo(path).absoluteFilePath();
+    pending.displayName = displayName.isEmpty() ? QFileInfo(path).fileName() : displayName;
     pending.document = document;
     pending.history = history;
     pending.openAsDocument = openAsDocument;
@@ -911,10 +949,18 @@ bool WorkspaceState::importImageFiles(const QVariantList& urls, qreal centerX, q
     const bool hasCenter = centerX >= 0.0 && centerY >= 0.0;
     int accepted = 0;
     for (const QVariant& value : urls) {
-        const QString path = localPathFromQml(value.toString());
+        const QString requested = localPathFromQml(value.toString());
+        if (requested.isEmpty()) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is not a local image file or document URI.").arg(value.toString()));
+            continue;
+        }
+        QString readError;
+        const QString path = platform::FileAccess::materializeForRead(requested, &readError);
         if (path.isEmpty()) {
             ++m_imageImportsFailed;
-            m_imageImportErrors.append(QStringLiteral("\"%1\" is not a local image file.").arg(value.toString()));
+            m_imageImportErrors.append(readError.isEmpty()
+                ? QStringLiteral("\"%1\" could not be read.").arg(value.toString()) : readError);
             continue;
         }
         if (!isSupportedImageFile(path)) {
@@ -923,10 +969,11 @@ bool WorkspaceState::importImageFiles(const QVariantList& urls, qreal centerX, q
             // responsive, so report the supported list here.
             ++m_imageImportsFailed;
             m_imageImportErrors.append(QStringLiteral("\"%1\" is not an image this KomaPaint build can read. Supported formats: %2.")
-                                           .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
+                                           .arg(platform::FileAccess::displayName(requested), supportedImageFormatsText()));
             continue;
         }
-        enqueueImageImport(path, false, m_document, m_history, hasCenter, centerX, centerY);
+        enqueueImageImport(path, platform::FileAccess::displayName(requested), false,
+                           m_document, m_history, hasCenter, centerX, centerY);
         ++accepted;
     }
     if (!accepted) {
@@ -963,23 +1010,32 @@ bool WorkspaceState::openImageFilesAsDocuments(const QVariantList& urls)
     }
     int accepted = 0;
     for (const QVariant& value : urls) {
-        const QString path = localPathFromQml(value.toString());
+        const QString requested = localPathFromQml(value.toString());
+        if (requested.isEmpty()) {
+            ++m_imageImportsFailed;
+            m_imageImportErrors.append(QStringLiteral("\"%1\" is not a local image file or document URI.").arg(value.toString()));
+            continue;
+        }
+        QString readError;
+        const QString path = platform::FileAccess::materializeForRead(requested, &readError);
         if (path.isEmpty()) {
             ++m_imageImportsFailed;
-            m_imageImportErrors.append(QStringLiteral("\"%1\" is not a local image file.").arg(value.toString()));
+            m_imageImportErrors.append(readError.isEmpty()
+                ? QStringLiteral("\"%1\" could not be read.").arg(value.toString()) : readError);
             continue;
         }
         if (!isSupportedImageFile(path)) {
             ++m_imageImportsFailed;
             m_imageImportErrors.append(QStringLiteral("\"%1\" is not an image this KomaPaint build can read. Supported formats: %2.")
-                                           .arg(QFileInfo(path).fileName(), supportedImageFormatsText()));
+                                           .arg(platform::FileAccess::displayName(requested), supportedImageFormatsText()));
             continue;
         }
         // Opening an image as a new illustration still has to fit the
         // document model's maximum canvas. Importing into an existing
         // illustration does not: that path keeps the source resolution in a
         // layer whose storage may extend beyond the canvas.
-        enqueueImageImport(path, true, nullptr, nullptr, false, 0.0, 0.0);
+        enqueueImageImport(path, platform::FileAccess::displayName(requested), true,
+                           nullptr, nullptr, false, 0.0, 0.0);
         ++accepted;
     }
     if (!accepted) {
@@ -1009,12 +1065,15 @@ bool WorkspaceState::openDroppedFiles(const QVariantList& urls)
             unsupported.append(value.toString());
             continue;
         }
-        if (QFileInfo(path).suffix().compare(QStringLiteral("koma"), Qt::CaseInsensitive) == 0) {
+        if (platform::FileAccess::suffix(path) == QStringLiteral("koma")
+            || platform::FileAccess::mimeType(path) == QStringLiteral("application/x-komapaint")) {
             projects.append(path);
-        } else if (isSupportedImageFile(path)) {
+        } else if (platform::FileAccess::isContentUri(path) || isSupportedImageFile(path)) {
+            // A SAF image URI is validated after materialization by the import
+            // path; its provider metadata is not a local QFileInfo.
             images.append(path);
         } else {
-            unsupported.append(QFileInfo(path).fileName());
+            unsupported.append(platform::FileAccess::displayName(path));
         }
     }
     bool opened = false;
@@ -1042,10 +1101,11 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
     }
     PendingImageImport pending = found.value();
     m_pendingImageImports.erase(found);
+    Q_UNUSED(path);   // the local path may be a cache copy; displayName is the source
 
     QString failure = error;
     if (failure.isEmpty() && image.isNull())
-        failure = QStringLiteral("\"%1\" could not be decoded.").arg(QFileInfo(path).fileName());
+        failure = QStringLiteral("\"%1\" could not be decoded.").arg(pending.displayName);
     if (!failure.isEmpty()) {
         ++m_imageImportsFailed;
         m_imageImportErrors.append(failure);
@@ -1059,20 +1119,20 @@ void WorkspaceState::handleImageLoaded(quint64 requestId, const QString& path,
         } catch (const std::bad_alloc&) {
             ok = false;
             operationError = QStringLiteral("There is not enough available memory to place \"%1\". No artwork was changed.")
-                                 .arg(QFileInfo(path).fileName());
+                                 .arg(pending.displayName);
         } catch (const std::length_error&) {
             ok = false;
             operationError = QStringLiteral("\"%1\" is too large to place in this illustration. No artwork was changed.")
-                                 .arg(QFileInfo(path).fileName());
+                                 .arg(pending.displayName);
         } catch (const std::exception& exception) {
             ok = false;
             operationError = QStringLiteral("\"%1\" could not be imported: %2")
-                                 .arg(QFileInfo(path).fileName(), QString::fromUtf8(exception.what()));
+                                 .arg(pending.displayName, QString::fromUtf8(exception.what()));
         }
         if (!ok) {
             ++m_imageImportsFailed;
             m_imageImportErrors.append(operationError.isEmpty()
-                ? QStringLiteral("\"%1\" could not be imported.").arg(QFileInfo(path).fileName())
+                ? QStringLiteral("\"%1\" could not be imported.").arg(pending.displayName)
                 : operationError);
         } else {
             ++m_imageImportsSucceeded;
@@ -1100,7 +1160,7 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     UndoStack* history = pending.history.data();
     if (!document || !history) {
         if (error) *error = QStringLiteral("The illustration was closed before \"%1\" finished loading. The file on disk was not changed.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     const bool tabAlive = std::any_of(m_tabs.begin(), m_tabs.end(), [document](const Tab& tab) {
@@ -1108,16 +1168,16 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     });
     if (!tabAlive) {
         if (error) *error = QStringLiteral("The illustration was closed before \"%1\" finished loading. The file on disk was not changed.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     if (history->strokeActive()) {
         if (error) *error = QStringLiteral("Finish or cancel the current stroke before importing \"%1\".")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     if (!document->layers()) {
-        if (error) *error = QStringLiteral("The illustration has no layer list to receive \"%1\".").arg(QFileInfo(pending.path).fileName());
+        if (error) *error = QStringLiteral("The illustration has no layer list to receive \"%1\".").arg(pending.displayName);
         return false;
     }
     const QSize documentSize = document->size();
@@ -1151,13 +1211,13 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
                              std::int64_t(topLeft.x()) + std::int64_t(source.width()));
     storage.bottom = std::max(storage.bottom,
                               std::int64_t(topLeft.y()) + std::int64_t(source.height()));
-    auto layer = std::make_unique<Layer>(imageLayerName(pending.path));
+    auto layer = std::make_unique<Layer>(imageLayerName(pending.displayName));
     layer->tiles().setDocumentBudget(document->layers()->documentBudget());
     layer->materialTiles().setDocumentBudget(document->layers()->documentBudget());
     if (!layer->tiles().resizeEmpty(storage)
         || !layer->materialTiles().resizeEmpty(storage)) {
         if (error) *error = QStringLiteral("\"%1\" has layer bounds this document cannot represent. No artwork was changed.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     QString writeError;
@@ -1169,7 +1229,7 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     auto* model = document->layers();
     if (!model->expandStorage(storage)) {
         if (error) *error = QStringLiteral("\"%1\" could not be placed at its original resolution in this document. No artwork was changed.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     const int active = model->activeLayerIndex();
@@ -1195,7 +1255,7 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
     Layer* adopted = layer.get();
     if (!model->insertLayer(row, adopted)) {
         if (error) *error = QStringLiteral("\"%1\" could not be added to the layer list. No artwork was changed.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     layer.release();
@@ -1208,7 +1268,7 @@ bool WorkspaceState::importLoadedImage(const PendingImageImport& pending, const 
         m_expectedLayerRemoval = false;
         delete detached;
         if (error) *error = QStringLiteral("\"%1\" could not be recorded in undo history, so it was not imported. No artwork was changed.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     if (source.width() > documentSize.width() || source.height() > documentSize.height())
@@ -1220,12 +1280,12 @@ bool WorkspaceState::openLoadedImageAsDocument(const PendingImageImport& pending
 {
     if (strokeActive()) {
         if (error) *error = QStringLiteral("Finish or cancel the current stroke before opening \"%1\" as a new illustration.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
     if (!CanvasDocument::validSize(image.size())) {
         if (error) *error = QStringLiteral("\"%1\" is %2 x %3 pixels, which is larger than KomaPaint's maximum canvas for a standalone illustration. Use File > Import > Image to place it at original resolution in an existing illustration.")
-                                .arg(QFileInfo(pending.path).fileName())
+                                .arg(pending.displayName)
                                 .arg(image.width())
                                 .arg(image.height());
         return false;
@@ -1233,14 +1293,14 @@ bool WorkspaceState::openLoadedImageAsDocument(const PendingImageImport& pending
     auto document = std::make_unique<CanvasDocument>(this);
     document->setSize(image.size());
     document->setTransparentBackground(true);
-    document->setTitle(QFileInfo(pending.path).completeBaseName());
+    document->setTitle(QFileInfo(pending.displayName).completeBaseName());
     auto* layer = document->layers()->layerAt(0);
     if (!layer) {
         if (error) *error = QStringLiteral("\"%1\" could not be opened because the new illustration has no layer.")
-                                .arg(QFileInfo(pending.path).fileName());
+                                .arg(pending.displayName);
         return false;
     }
-    layer->setName(imageLayerName(pending.path));
+    layer->setName(imageLayerName(pending.displayName));
     QString writeError;
     if (!writeImageIntoLayer(layer, image, QPoint(0, 0), &writeError)) {
         if (error) *error = writeError;
@@ -1442,7 +1502,8 @@ void WorkspaceState::loadPendingRecovery()
             entry.path = item.value(QStringLiteral("path")).toString();
             entry.title = item.value(QStringLiteral("title")).toString();
             if (entry.title.isEmpty())
-                entry.title = entry.path.isEmpty() ? QStringLiteral("Unsaved project") : QFileInfo(entry.path).completeBaseName();
+                entry.title = entry.path.isEmpty() ? QStringLiteral("Unsaved project")
+                                                   : QFileInfo(platform::FileAccess::displayName(entry.path)).completeBaseName();
             const QFileInfo snapshot(dir.filePath(entry.key));
             entry.snapshotTime = QDateTime::fromString(item.value(QStringLiteral("savedAt")).toString(), Qt::ISODate);
             if (!entry.snapshotTime.isValid() && snapshot.exists()) entry.snapshotTime = snapshot.lastModified();
@@ -1507,7 +1568,7 @@ QVariantList WorkspaceState::recoveryEntries() const
         item.insert(QStringLiteral("title"), entry.title);
         item.insert(QStringLiteral("saved"), !entry.path.isEmpty());
         item.insert(QStringLiteral("originalPath"), QDir::toNativeSeparators(entry.path));
-        item.insert(QStringLiteral("fileName"), entry.path.isEmpty() ? QString() : QFileInfo(entry.path).fileName());
+        item.insert(QStringLiteral("fileName"), entry.path.isEmpty() ? QString() : platform::FileAccess::displayName(entry.path));
         item.insert(QStringLiteral("originalState"), entry.originalState);
         item.insert(QStringLiteral("snapshotTime"), entry.snapshotTime.isValid()
                         ? entry.snapshotTime.toLocalTime().toString(QStringLiteral("yyyy-MM-dd hh:mm")) : QString());
@@ -1786,11 +1847,11 @@ bool WorkspaceState::recoverEntryInternal(const QString& key, QString* error, QS
     bool modified = item.value(QStringLiteral("modified")).toBool(true);
     QString detachedBecause;
     if (!path.isEmpty()) {
-        if (!QFile::exists(path)) detachedBecause = QStringLiteral("its original file \"%1\" is missing").arg(QFileInfo(path).fileName());
+        if (!QFile::exists(path)) detachedBecause = QStringLiteral("its original file \"%1\" is missing").arg(platform::FileAccess::displayName(path));
         else if (origin.size() != 64 || fileDigest(path) != origin)
-            detachedBecause = QStringLiteral("its original file \"%1\" has changed since the snapshot was taken").arg(QFileInfo(path).fileName());
+            detachedBecause = QStringLiteral("its original file \"%1\" has changed since the snapshot was taken").arg(platform::FileAccess::displayName(path));
         else if (tabIndexForPath(path) >= 0)
-            detachedBecause = QStringLiteral("its original file \"%1\" is already open in another tab").arg(QFileInfo(path).fileName());
+            detachedBecause = QStringLiteral("its original file \"%1\" is already open in another tab").arg(platform::FileAccess::displayName(path));
     }
     if (!detachedBecause.isEmpty()) {
         path.clear();
@@ -1980,10 +2041,11 @@ bool WorkspaceState::restoreSession()
     for (const auto& stored : m_session.documents) {
         if (waiting.contains(stored.id)) continue;
         if (tabIndexForPath(stored.path) >= 0) continue;
-        const QString label = stored.title.isEmpty() ? QFileInfo(stored.path).fileName() : stored.title;
+        const QString label = stored.title.isEmpty() ? platform::FileAccess::displayName(stored.path) : stored.title;
         QString error;
         CanvasDocument* next = nullptr;
-        try { next = DocumentFile::open(stored.path, &error); }
+        const QString readPath = platform::FileAccess::materializeForRead(stored.path, &error);
+        try { if (!readPath.isEmpty()) next = DocumentFile::open(readPath, &error); }
         catch (const std::bad_alloc&) { next = nullptr; error = QStringLiteral("there is not enough memory to open it right now."); }
         if (!next) {
             // One project failing never stops the others.
@@ -2057,6 +2119,23 @@ void WorkspaceState::setSessionValue(const QString& key, const QVariant& value)
     const auto found = m_session.ui.constFind(key);
     if (found != m_session.ui.constEnd() && found.value() == value) return;
     m_session.ui.insert(key, value);
+    saveSession();
+}
+
+void WorkspaceState::prepareForBackground()
+{
+    if (m_history && m_history->strokeActive()) {
+        // A suspended activity may never deliver the final release sample.
+        // Committing preserves the samples already painted instead of losing
+        // them or replaying against a detached layer.
+        m_history->commitStroke();
+    }
+    if (m_recoveryLock) {
+        QString error;
+        if (!persistInternal({}, {}, &error) && !error.isEmpty())
+            qWarning("[KomaPaint] Recovery could not be written before backgrounding: %s",
+                     qUtf8Printable(error));
+    }
     saveSession();
 }
 

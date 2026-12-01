@@ -43,6 +43,8 @@ add_library(komapaint_app STATIC
     PaintMixerStore.h
     PanelManager.cpp
     PanelManager.h
+    PlatformFileAccess.cpp
+    PlatformFileAccess.h
     PerformanceSettings.cpp
     PerformanceSettings.h
     ProjectCreationService.cpp
@@ -89,7 +91,6 @@ target_link_libraries(komapaint_app PUBLIC
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
-    Qt6::Widgets
     ${KOMAPAINT_WIN_LIBS}
 )
 
