@@ -85,11 +85,16 @@ if(KOMAPAINT_BUILD_BENCHMARKS)
 endif()
 
 # ---- Install ----------------------------------------------------------------
-include(GNUInstallDirs)
-install(TARGETS komapaint
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    BUNDLE  DESTINATION .
-)
+# Android is delivered as an APK by androiddeployqt; CMake's install() sees the
+# Android module as a LIBRARY target and has no destination for it. The APK
+# pipeline does not use these install rules, so keep them for desktop bundles.
+if(NOT ANDROID)
+    include(GNUInstallDirs)
+    install(TARGETS komapaint
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        BUNDLE  DESTINATION .
+    )
+endif()
 # Note: qt_add_executable() finalises the target automatically at the end of
 # apps/desktop's directory scope; no explicit qt_finalize_executable() call is
 # needed (and calling it twice is an error).
