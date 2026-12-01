@@ -1078,12 +1078,12 @@ bool LayerModel::setOrganization(const QVector<LayerGroup>& groups,
     // Store the candidate and validate the contiguity invariant on a scratch
     // model before touching the live document.
     LayerModel scratch(nullptr, false);
+    scratch.m_groups = groups;
     for (int i = 0; i < m_layers.size(); ++i) {
         auto* layer = new Layer(m_layers[i]->name());
         layer->setGroupId(layerGroupIds[i]);
         scratch.insertLayer(i, layer);
     }
-    scratch.m_groups = groups;
     QString scratchError;
     if (!scratch.organizationValid(&scratchError))
         return fail(scratchError);

@@ -211,6 +211,12 @@ void TestWorkspaceSession::documentsAreIndependent()
     QCOMPARE(pixel(ws, {2, 3}), kRed);
     QVERIFY(ws.history()->canUndo());
     QVERIFY(!ws.history()->canRedo());  // Beta's redo step is not Alpha's
+    // Add Layer is an undoable command too, so the first undo removes the
+    // layer added above and the second undoes the paint stroke.
+    ws.history()->undo();
+    QCOMPARE(ws.layers()->rowCount(), 1);
+    QCOMPARE(pixel(ws, {2, 3}), kRed);
+    QVERIFY(ws.history()->canRedo());
     ws.history()->undo();
     QCOMPARE(pixel(ws, {2, 3}), 0U);
     QVERIFY(ws.history()->canRedo());
@@ -224,6 +230,9 @@ void TestWorkspaceSession::documentsAreIndependent()
     QVERIFY(ws.activateTab(0));
     QCOMPARE(pixel(ws, {2, 3}), 0U);
     ws.history()->redo();
+    QCOMPARE(pixel(ws, {2, 3}), kRed);
+    ws.history()->redo();
+    QCOMPARE(ws.layers()->rowCount(), 2);
     QCOMPARE(pixel(ws, {2, 3}), kRed);
 
     // The untouched third document stayed untouched through all of that.
