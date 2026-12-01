@@ -1,10 +1,11 @@
 # Part 1 verification report
 
-Date: 2026-11-18
+Date: 2026-11-18 (follow-on verification refresh)
 Branch: `arena/64f169fc-komapaint`
 Base: `18d4a07` (of `arena/765d9584-komapaint`)
 Feature tip before verification: `5a6e360`
 Verification fixes: `8b8253a`, `e085276`
+Follow-on fixes: `925c91d`, `7b55f67`
 Working tree: clean
 
 ## CI result
@@ -12,11 +13,12 @@ Working tree: clean
 | Item | Result |
 |---|---|
 | Workflow | Windows Build |
-| Run | [46477323508](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46477323508) |
-| Head SHA | `e0852765c27121744157aed62fd71f3990514230` |
+| Run | [46673342090](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46673342090) |
+| Head SHA | `7b55f67a150134ffeefec113b5af27b93f832997` |
 | Conclusion | **success** |
 | Test executables | 64, **0 failures** |
 | GUI/package checks | passed (launch, draw/erase/select/fill/undo, save/reopen, image import, raster transform, Brush Studio, deployed ZIP) |
+| Packaged import stress | `8193x8193` BMP, 1089 sparse tiles, >256 MiB of pixels: passed |
 
 Relevant executable totals from the run:
 
@@ -28,10 +30,13 @@ Relevant executable totals from the run:
 | `test_levels_controller` | 8 | 0 |
 | `test_transform_session` | 18 | 0 |
 | `test_material_document` | 6 | 0 |
-| `test_image_import` | 10 | 0 |
+| `test_image_import` | 12 | 0 |
+| `test_project_workflow` | 6 | 0 |
+| `test_undostack` | 22 | 0 |
+| `test_workspace_session` | 24 | 0 |
 | `test_brush_ui` | 38 | 0 |
 
-All 64 executables passed. The report file itself is a documentation-only follow-up; the implementation verified by the run above is exactly `e085276`.
+All 64 executables passed. The report file itself is a documentation-only follow-up; the implementation verified by the run above is exactly `7b55f67`. The packaged application report includes line 8's `8193x8193` BMP import and 1089 sparse tiles, plus 8b (raster transform) and 8c (Brush Studio).
 
 ## Item-by-item result
 
@@ -115,6 +120,19 @@ No editing path in the requested audit list remains unprotected. The two session
 
 The complete Windows workflow was run from a clean tree at `e085276`; see the CI table above. All 64 test executables passed, including the 38-test QML `test_brush_ui` suite and the packaged-application launch checks.
 
+### 8. Follow-on: memory-adaptive import, reference replay and undoable layer edits — passed
+
+**Large image import.** The previous admission policy capped a layer store at 256 MiB (1024 tiles of 256x256), so the 1025th tile of an `8193x8193` opaque image was rejected with "There is not enough memory to place this image." even when the machine had free RAM. The root cause was measured directly against `SparseTileStore(8193, 8193)` and the default budget. `SparseTileStore` now defaults to `SIZE_MAX` for the per-store ceiling and charges every allocation through the shared `DocumentMemoryBudget`, which also consults available system memory and real allocation failure. Import keeps the decoder-native 8-bit layout, streams tile-by-tile through `writeImageIntoLayer()`, and decodes one file at a time so two large imports cannot peak together. `DocumentFile` loading preflights its sparse tile-coordinate set without a fixed cap, bounding each insert by the store limit, an overflow check and available memory. Verification:
+
+- `TestSparseTileStore` allocates all 1089 tiles of the `8193x8193` store (~272 MiB) and checks the freed budget;
+- `TestImageImport::largeOpaqueImageIsNotRejectedByAFixedLayerBudget`;
+- `TestDocumentFile::openLoadsSparseTileArtworkWithoutAFixedLayerCap` (1025 non-contiguous one-pixel tiles);
+- packaged report line 8 imports the `8193x8193` BMP with 1089 sparse tiles and checks pixels, undo and redo.
+
+**Reference replay shield.** `UndoStack::replayBlockedByReference()` checks the target layers immediately before a pixel command is applied. A command recorded before a layer became an effective reference layer can no longer mutate it through undo or redo; organization commands remain replayable because they do not touch pixels. For a layer deletion only the redo (which would detach the layer) is blocked; undo restores artwork. Covered by `TestUndoStack::replayRefusesReferenceLayer`, `inheritedFolderReferenceBlocksReplay` and `multiLayerReplayRefusesReferenceAtomically`.
+
+**Undoable layer organisation and deletion.** Insertions, deletions, folder creation and moves, and explicit layer-reference changes now record commands. Organisation snapshots carry raw layer pointers and are validated on restore (same layer set, unique ids, existing parents, cycle guard); no pixels are copied. A deletion command adopts the detached layer, so undo re-inserts it at its stored row with its pixels and redo detaches it again; if recording is refused the layer is already detached, so history is cleared rather than left dangling. Deleting a layer during a live stroke cancels the stroke before the model detaches the layer. Covered by `TestUndoStack::organizationReferenceAndLayerLifetimeAreUndoable`, `TestProjectWorkflow::referenceAndLayerOrganizationAreUndoable` and `TestProjectWorkflow::deletingLayerDuringStrokeCannotLeaveHistoryDangling`.
+
 ## Defects fixed
 
 1. **`RegionEngine` active-row leak** (`8b8253a`): selected/exclude modes included the active row even when it was not selected. This violated the exact-selection requirement.
@@ -124,15 +142,20 @@ The complete Windows workflow was run from a clean tree at `e085276`; see the CI
 5. **Empty nested parent move** (`e085276`): `LayerModel::setGroupParent` placed a moved folder at the document end when the new parent was an empty nested folder, leaving it outside its ancestor's block.
 6. **Image import into a folder** (`8b8253a`): import used the active row rather than the folder's insertion row, which could split a folder block. Since `insertLayers`/undo replay use the same row semantics, this was a latent save-integrity defect.
 7. **Material save version** (`8b8253a`): `DocumentFile::save` hard-assigned `FormatVersion` (9) whenever material tiles existed, bypassing the `std::max` promotion pattern. A material-only document now writes the minimum version that can carry its data (v6) instead of unnecessarily claiming v9. `TestMaterialDocument` asserts v6.
+8. **Fixed 256 MiB per-layer admission ceiling** (`925c91d`): large fully opaque imports were refused despite available memory. Admission is now memory-adaptive and the packaged `8193x8193` import verifies it.
+9. **Reference layers could be mutated by history replay** (`925c91d`): undo/redo now re-checks effective reference status at replay time.
+10. **Layer insertion, deletion, folder and reference edits were not undoable** (`925c91d`): all now produce history commands, and deletion adopts the detached layer so its pixels survive undo.
+11. **Deleting a layer during a stroke left history pointing at the detached layer** (`925c91d`): layer-removal handling cancels the stroke first, so no command can replay against deleted artwork.
 
 ## Remaining limitations
 
-1. **Undo/redo can replay pixel edits recorded before a layer became a reference layer.** Reference status is not part of stroke history; undo/redo follows the same semantics as unlocking after an edit. The requested editing paths are protected, but reference status is not a retroactive shield against history replay. This is not changed in this pass because it would alter established undo semantics.
-2. **Reference-status changes and layer organization are not undoable.** This is the pre-existing layer-organization limitation, not new to this pass.
-3. **Legacy v2–v8 coverage uses synthesized minimal files**, because the repository contains no historical binary `.koma` fixtures. The version-gated parser branches are exercised, but not a corpus captured from older application builds.
-4. **Deleting a reference folder is refused, not reparented.** The user must clear the folder's reference status (an explicit change) before deleting it.
-5. **No new QML interaction test for the nested-folder move menu.** The operation and its `canMoveGroup` gating are covered at model level; the existing QML suite passed but does not click the new menu entry.
+1. **Reference protection is a replay-time gate, not a per-pixel historical record.** A pixel command recorded before a layer became an effective reference layer is blocked at replay, not partially applied. Undo stays blocked until the protection is cleared; this is intentional so a reference layer cannot be mutated indirectly through history.
+2. **Multi-file import is serialised.** Only one image decodes at a time and the next starts after `imageHandled()`; this is a deliberate memory-safety trade-off, not parallel throughput.
+3. **Very large imports remain bounded by available memory.** Sparse tiles avoid allocating empty regions, but a fully opaque `8193x8193` image needs about 272 MiB of tile pixels (1089 tiles). There is no arbitrary-size guarantee; allocation failure is reported as an import error without corrupting the document.
+4. **Legacy v2–v8 coverage uses synthesized minimal files**, because the repository contains no historical binary `.koma` fixtures. The version-gated parser branches are exercised, but not a corpus captured from older application builds.
+5. **Deleting a reference folder is refused, not reparented.** The user must clear the folder's reference status (an explicit change) before deleting it.
+6. **No new QML interaction test for the nested-folder move menu.** The operation and its `canMoveGroup` gating are covered at model level; the existing QML suite passed but does not click the new menu entry.
 
 ## Conclusion
 
-Part 1 passes the seven requested verification items. The fixes are committed separately from the feature stack. The working tree is clean and the implementation tip `e085276` is green on the complete Windows CI suite. Part 2 can proceed.
+Part 1 passes the seven requested verification items. The follow-on work closes the first two limitations from the earlier revision: reference layers are now shielded from history replay, and layer organisation, insertion and deletion are undoable. The fixes are committed separately from the feature stack. The working tree is clean and the implementation tip `7b55f67` is green on the complete Windows CI suite, including the packaged `8193x8193` import. Part 2 can proceed.
