@@ -16,6 +16,9 @@ target_include_directories(komapaint_core_base PUBLIC
 
 target_link_libraries(komapaint_core_base PUBLIC
     Qt6::Core
+    # ApplicationConfig exposes primary-screen width as a compact-layout hint,
+    # which is a Gui query (QGuiApplication/QScreen), not a Widgets dependency.
+    Qt6::Gui
 )
 
 add_library(komapaint::core ALIAS komapaint_core_base)
