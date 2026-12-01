@@ -147,7 +147,7 @@ jobs:
 
       - name: Configure Android (Ninja, Debug, arm64-v8a)
         run: |
-          set -o pipefail
+          set +e
           cmake -S . -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$QT_HOST" \
@@ -160,10 +160,11 @@ jobs:
             -DKOMAPAINT_BUILD_TESTS=OFF \
             -DKOMAPAINT_ANDROID_ABIS=arm64-v8a \
             -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
-          test "${PIPESTATUS[0]}" -eq 0 || {
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
             echo "::error title=Android configure diagnostics::$(tail -40 configure.log | tr '\n' ' ' | cut -c1-3500)"
-            exit 1
-          }
+            exit "$status"
+          fi
 
       - name: Upload Android configure diagnostics on failure
         if: failure()
@@ -244,7 +245,7 @@ jobs:
 
       - name: Configure Android (Debug, x86_64 for the emulator only)
         run: |
-          set -o pipefail
+          set +e
           cmake -S . -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$QT_HOST" \
@@ -257,10 +258,11 @@ jobs:
             -DKOMAPAINT_BUILD_TESTS=OFF \
             -DKOMAPAINT_ANDROID_ABIS=x86_64 \
             -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
-          test "${PIPESTATUS[0]}" -eq 0 || {
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
             echo "::error title=Android configure diagnostics::$(tail -40 configure.log | tr '\n' ' ' | cut -c1-3500)"
-            exit 1
-          }
+            exit "$status"
+          fi
 
       - name: Upload Android configure diagnostics on failure
         if: failure()
