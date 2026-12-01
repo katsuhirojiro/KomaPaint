@@ -16,9 +16,12 @@ ApplicationWindow {
     title: App.versionDisplay + " — " + (Workspace.document
           ? Workspace.document.title + (Workspace.document.modified ? " *" : "")
           : qsTr("Nothing here yet"))
-    width: Settings.windowSize.width
-    height: Settings.windowSize.height
-    visibility: Settings.windowMaximized ? Window.Maximized : Window.Windowed
+    // Phones and tablets run edge-to-edge; the saved desktop geometry only
+    // applies to windowed desktop shells.
+    width: App.isMobile ? Screen.width : Settings.windowSize.width
+    height: App.isMobile ? Screen.height : Settings.windowSize.height
+    visibility: App.isMobile ? Window.FullScreen
+                            : (Settings.windowMaximized ? Window.Maximized : Window.Windowed)
     color: KP.windowBg
     // Qt Quick Controls (text fields, spin boxes, combo boxes, buttons and the
     // dialogs that host them) read the window palette. Binding it to the theme
@@ -499,8 +502,17 @@ ApplicationWindow {
         onRejected: root.cancelClose()
     }
 
-    minimumWidth: 1024
-    minimumHeight: 640
+    // A phone cannot satisfy a 1024-pixel desktop minimum, so the compact shell
+    // relaxes the minimum and hides the menu band. The threshold is the width
+    // the dock layout actually needs, not a device name.
+    readonly property bool compact: App.isMobile || width < 900
+    minimumWidth: compact ? 0 : 1024
+    minimumHeight: compact ? 0 : 640
+
+    onCompactChanged: if (compact) {
+        Dock.setAreaCollapsed("left", true)
+        Dock.setAreaCollapsed("right", true)
+    }
 
     // Persist window size when the user resizes / (un)maximizes.
     // Read the properties through `root` rather than through the handler's
@@ -510,6 +522,11 @@ ApplicationWindow {
     onHeightChanged: if (root.visibility === Window.Windowed)
         Settings.windowSize = Qt.size(root.width, root.height)
     onVisibilityChanged: Settings.windowMaximized = (root.visibility === Window.Maximized)
+
+    Component.onCompleted: if (compact) {
+        Dock.setAreaCollapsed("left", true)
+        Dock.setAreaCollapsed("right", true)
+    }
 
     property bool recoveryPrompted: false
     // Stored settings come back as text on some platforms ("false" is not
@@ -612,6 +629,7 @@ ApplicationWindow {
         // ampersand into the interface.
         MenuBar {
             id: menuBar
+            visible: !root.compact
             Layout.fillWidth: true
             Layout.preferredHeight: KP.menubarHeight
             padding: 0
@@ -1027,9 +1045,12 @@ ApplicationWindow {
         MainToolbar {
             id: toolbar
             Layout.fillWidth: true
+            compact: root.compact
             onNewDocumentRequested: root.requestNewDocument()
             onOpenRequested: root.requestOpenImage()
             onSaveRequested: root.saveImage()
+            onSaveAsRequested: saveImageDialog.open()
+            onImportRequested: root.requestImportImage()
         }
 
         // ---------------------------------------------------------- Documents

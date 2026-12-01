@@ -10,7 +10,12 @@ Rectangle {
     signal newDocumentRequested
     signal openRequested
     signal saveRequested
+    signal saveAsRequested
+    signal importRequested
 
+    // Phone-width shells hide the menu bar; this button carries the commands
+    // that are otherwise only reachable from the desktop menus.
+    property bool compact: false
     property bool showEditGroup: true
     property bool showViewGroup: true
     readonly property string settingsKey: "ui.commandBar.hiddenGroups"
@@ -106,7 +111,7 @@ Rectangle {
 
         // ---- View
         Row {
-            visible: bar.showViewGroup && Workspace.document !== null
+            visible: bar.showViewGroup && !bar.compact && Workspace.document !== null
             Layout.alignment: Qt.AlignVCenter
             spacing: KP.gapXS
 
@@ -168,6 +173,77 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
+        KpButton {
+            objectName: "compactMenuButton"
+            visible: bar.compact
+            glyph: "dots-v"
+            tip: qsTr("Commands, panels and view")
+            onClicked: compactMenu.popup()
+        }
+    }
+
+    KpMenu {
+        id: compactMenu
+
+        KpMenuItem {
+            text: qsTr("New Project...")
+            onTriggered: bar.newDocumentRequested()
+        }
+        KpMenuItem {
+            text: qsTr("Open...")
+            onTriggered: bar.openRequested()
+        }
+        KpMenuItem {
+            text: qsTr("Save")
+            enabled: Workspace.document !== null
+            onTriggered: bar.saveRequested()
+        }
+        KpMenuItem {
+            text: qsTr("Save As...")
+            enabled: Workspace.document !== null
+            onTriggered: bar.saveAsRequested()
+        }
+        KpMenuItem {
+            text: qsTr("Import Image...")
+            enabled: Workspace.document !== null
+            onTriggered: bar.importRequested()
+        }
+        KpMenuSeparator {}
+        KpMenu {
+            title: qsTr("Panels")
+            Repeater {
+                model: typeof Dock !== "undefined" ? Dock.panels() : []
+                KpMenuItem {
+                    required property var modelData
+                    text: modelData.title
+                    checkable: true
+                    checked: typeof Dock !== "undefined" && Dock.isVisible(modelData.id)
+                    onTriggered: if (typeof Dock !== "undefined") Dock.togglePanel(modelData.id)
+                }
+            }
+            KpMenuSeparator {}
+            KpMenuItem {
+                text: qsTr("Show Left Panels")
+                enabled: typeof Dock !== "undefined" && Dock.hasArea("left")
+                onTriggered: if (typeof Dock !== "undefined") Dock.setAreaCollapsed("left", false)
+            }
+            KpMenuItem {
+                text: qsTr("Show Right Panels")
+                enabled: typeof Dock !== "undefined" && Dock.hasArea("right")
+                onTriggered: if (typeof Dock !== "undefined") Dock.setAreaCollapsed("right", false)
+            }
+        }
+        KpMenuSeparator {}
+        KpMenuItem {
+            text: qsTr("Fit to Window")
+            enabled: Workspace.document !== null
+            onTriggered: Workspace.zoomFit()
+        }
+        KpMenuItem {
+            text: qsTr("Actual Size")
+            enabled: Workspace.document !== null
+            onTriggered: Workspace.resetZoom()
+        }
     }
 
     KpMenu {
