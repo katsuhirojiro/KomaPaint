@@ -173,13 +173,23 @@ jobs:
           name: KomaPaint-Android-arm64-configure-log
           path: |
             configure.log
+            build.log
             build-android/CMakeFiles/CMakeConfigureLog.yaml
             build-android/CMakeCache.txt
           if-no-files-found: warn
           retention-days: 5
 
       - name: Build the APK
-        run: cmake --build build-android --target apk --parallel 3
+        run: |
+          set +e
+          cmake --build build-android --target apk --parallel 3 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            diagnostics=$(grep -E 'error:|fatal error|FAILED:' build.log | tail -25 | tr '\n' ' ' | cut -c1-3500)
+            [ -n "$diagnostics" ] || diagnostics=$(tail -30 build.log | tr '\n' ' ' | cut -c1-3500)
+            echo "::error title=Android build diagnostics::$diagnostics"
+            exit "$status"
+          fi
 
       - name: Record the packaged APK
         run: |
@@ -271,13 +281,23 @@ jobs:
           name: KomaPaint-Android-emulator-configure-log
           path: |
             configure.log
+            build.log
             build-android/CMakeFiles/CMakeConfigureLog.yaml
             build-android/CMakeCache.txt
           if-no-files-found: warn
           retention-days: 5
 
       - name: Build the emulator APK
-        run: cmake --build build-android --target apk --parallel 3
+        run: |
+          set +e
+          cmake --build build-android --target apk --parallel 3 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            diagnostics=$(grep -E 'error:|fatal error|FAILED:' build.log | tail -25 | tr '\n' ' ' | cut -c1-3500)
+            [ -n "$diagnostics" ] || diagnostics=$(tail -30 build.log | tr '\n' ' ' | cut -c1-3500)
+            echo "::error title=Android build diagnostics::$diagnostics"
+            exit "$status"
+          fi
 
       - name: Enable KVM for the emulator
         run: |
