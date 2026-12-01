@@ -177,7 +177,7 @@ QString FileAccess::materializeForRead(const QString& pathOrUrl, QString* error)
     }
     const QString target = QDir(cacheDirectory()).filePath(
         QUuid::createUuid().toString(QUuid::WithoutBraces)
-        + (extension.isEmpty() ? QString() : u'.' + extension));
+        + (extension.isEmpty() ? QString() : QChar(u'.') + extension));
     QSaveFile copy(target);
     copy.setDirectWriteFallback(false);
     if (!copy.open(QIODevice::WriteOnly))

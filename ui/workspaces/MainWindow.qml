@@ -523,11 +523,6 @@ ApplicationWindow {
         Settings.windowSize = Qt.size(root.width, root.height)
     onVisibilityChanged: Settings.windowMaximized = (root.visibility === Window.Maximized)
 
-    Component.onCompleted: if (compact) {
-        Dock.setAreaCollapsed("left", true)
-        Dock.setAreaCollapsed("right", true)
-    }
-
     property bool recoveryPrompted: false
     // Stored settings come back as text on some platforms ("false" is not
     // false in JavaScript), so compare explicitly.
@@ -612,6 +607,13 @@ ApplicationWindow {
     // available; opening a popup directly from Component.onCompleted can be
     // lost on first show.
     Component.onCompleted: {
+        // A phone starts with the canvas in front; the compact command menu
+        // can reopen either dock band. Qt Quick permits one onCompleted
+        // handler per object, so this lives with the existing startup work.
+        if (root.compact) {
+            Dock.setAreaCollapsed("left", true)
+            Dock.setAreaCollapsed("right", true)
+        }
         root.loadThemePreferences()
         Qt.callLater(function() { root.beginRecoverySetup() })
     }

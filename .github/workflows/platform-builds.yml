@@ -147,6 +147,7 @@ jobs:
 
       - name: Configure Android (Ninja, Debug, arm64-v8a)
         run: |
+          set -o pipefail
           cmake -S . -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$QT_HOST" \
@@ -157,7 +158,12 @@ jobs:
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
             -DKOMAPAINT_BUILD_TESTS=OFF \
-            -DKOMAPAINT_ANDROID_ABIS=arm64-v8a
+            -DKOMAPAINT_ANDROID_ABIS=arm64-v8a \
+            -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
+          test "${PIPESTATUS[0]}" -eq 0 || {
+            echo "::error title=Android configure diagnostics::$(tail -40 configure.log | tr '\n' ' ' | cut -c1-3500)"
+            exit 1
+          }
 
       - name: Build the APK
         run: cmake --build build-android --target apk --parallel 3
@@ -226,6 +232,7 @@ jobs:
 
       - name: Configure Android (Debug, x86_64 for the emulator only)
         run: |
+          set -o pipefail
           cmake -S . -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$QT_HOST" \
@@ -236,7 +243,12 @@ jobs:
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
             -DKOMAPAINT_BUILD_TESTS=OFF \
-            -DKOMAPAINT_ANDROID_ABIS=x86_64
+            -DKOMAPAINT_ANDROID_ABIS=x86_64 \
+            -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
+          test "${PIPESTATUS[0]}" -eq 0 || {
+            echo "::error title=Android configure diagnostics::$(tail -40 configure.log | tr '\n' ' ' | cut -c1-3500)"
+            exit 1
+          }
 
       - name: Build the emulator APK
         run: cmake --build build-android --target apk --parallel 3
