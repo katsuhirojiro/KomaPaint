@@ -1,0 +1,286 @@
+name: macOS and Android Platform Builds
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'src/**'
+      - 'apps/**'
+      - 'ui/**'
+      - 'packaging/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/platform-builds.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'apps/**'
+      - 'ui/**'
+      - 'packaging/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/platform-builds.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: 6.8.3
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }} build and packaged smoke
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install aqtinstall
+        run: python -m pip install "aqtinstall==3.3.0" "py7zr==1.1.0"
+
+      - name: Install Qt ${{ env.QT_VERSION }} for macOS
+        run: |
+          aqt install-qt mac desktop "$QT_VERSION" clang_64 \
+            --outputdir "$RUNNER_TEMP/qt"
+          QT_MAC=$(find "$RUNNER_TEMP/qt/$QT_VERSION" -maxdepth 1 -type d -name macos | head -1)
+          test -n "$QT_MAC"
+          echo "QT_MAC=$QT_MAC" >> "$GITHUB_ENV"
+          echo "$QT_MAC/bin" >> "$GITHUB_PATH"
+
+      - name: Configure (single documented architecture)
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_MAC" \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DKOMAPAINT_BUILD_TESTS=OFF \
+            -DKOMAPAINT_ENABLE_WARNINGS=ON
+
+      - name: Build
+        run: cmake --build build --parallel 3
+
+      - name: Package the application bundle
+        run: |
+          APP=$(find build/bin -maxdepth 1 -name 'KomaPaint.app' -type d | head -1)
+          test -n "$APP"
+          "$QT_MAC/bin/macdeployqt" "$APP" -verbose=1 -always-overwrite -qmldir="$PWD/ui"
+
+      - name: Runtime smoke verification from the deployed bundle
+        run: |
+          set -o pipefail
+          KOMAPAINT_VERIFY_SMOKE=1 \
+          KOMAPAINT_VERIFY_REPORT="$PWD/smoke-report.txt" \
+          QT_QPA_PLATFORM=offscreen \
+          QT_QUICK_BACKEND=software \
+          "build/bin/KomaPaint.app/Contents/MacOS/KomaPaint" 2>&1 | tee smoke-log.txt
+          cat smoke-report.txt
+
+      - name: Upload the packaged bundle and smoke report
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-macOS-${{ matrix.arch }}
+          path: |
+            build/bin/KomaPaint.app
+            smoke-report.txt
+            smoke-log.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android arm64-v8a build and APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      QT_ROOT: ${{ github.workspace }}/qt
+      QT_HOST: ${{ github.workspace }}/qt/6.8.3/gcc_64
+      QT_ANDROID: ${{ github.workspace }}/qt/6.8.3/android_arm64_v8a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform, build tools and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" \
+                     "platform-tools" "ndk;26.1.10909125"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/26.1.10909125" >> "$GITHUB_ENV"
+
+      - name: Install Qt host tools and Qt for Android (arm64-v8a)
+        run: |
+          python -m pip install "aqtinstall==3.3.0" "py7zr==1.1.0"
+          aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 \
+            --archives qtbase qtdeclarative qtquickcontrols2 qtshadertools icu \
+            --outputdir "$QT_ROOT"
+          aqt install-qt linux android "$QT_VERSION" android_arm64_v8a \
+            --outputdir "$QT_ROOT"
+          test -f "$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake"
+          test -f "$QT_HOST/lib/cmake/Qt6/Qt6Config.cmake"
+
+      - name: Configure Android (Ninja, Debug, arm64-v8a)
+        run: |
+          cmake -S . -B build-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DCMAKE_PREFIX_PATH="$QT_ANDROID" \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DKOMAPAINT_BUILD_TESTS=OFF \
+            -DKOMAPAINT_ANDROID_ABIS=arm64-v8a
+
+      - name: Build the APK
+        run: cmake --build build-android --target apk --parallel 3
+
+      - name: Record the packaged APK
+        run: |
+          APK=$(find build-android -name '*.apk' -type f | head -1)
+          test -n "$APK"
+          cp "$APK" KomaPaint-android-arm64-v8a-debug.apk
+          sha256sum KomaPaint-android-arm64-v8a-debug.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+
+      - name: Upload the unsigned/debug APK evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-arm64-v8a
+          path: |
+            KomaPaint-android-arm64-v8a-debug.apk
+            SHA256SUMS-android.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  android-emulator:
+    name: Android x86_64 emulator runtime smoke
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      QT_ROOT: ${{ github.workspace }}/qt
+      QT_HOST: ${{ github.workspace }}/qt/6.8.3/gcc_64
+      QT_ANDROID: ${{ github.workspace }}/qt/6.8.3/android_x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform, build tools and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" \
+                     "platform-tools" "ndk;26.1.10909125"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/26.1.10909125" >> "$GITHUB_ENV"
+
+      - name: Install Qt host tools and Qt for Android (x86_64)
+        run: |
+          python -m pip install "aqtinstall==3.3.0" "py7zr==1.1.0"
+          aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 \
+            --archives qtbase qtdeclarative qtquickcontrols2 qtshadertools icu \
+            --outputdir "$QT_ROOT"
+          aqt install-qt linux android "$QT_VERSION" android_x86_64 \
+            --outputdir "$QT_ROOT"
+          test -f "$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake"
+
+      - name: Configure Android (Debug, x86_64 for the emulator only)
+        run: |
+          cmake -S . -B build-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DCMAKE_PREFIX_PATH="$QT_ANDROID" \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DANDROID_ABI=x86_64 \
+            -DANDROID_PLATFORM=android-26 \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DKOMAPAINT_BUILD_TESTS=OFF \
+            -DKOMAPAINT_ANDROID_ABIS=x86_64
+
+      - name: Build the emulator APK
+        run: cmake --build build-android --target apk --parallel 3
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the packaged app and its in-app smoke verification
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            set -e
+            APK=$(find build-android -name '*.apk' -type f | head -1)
+            test -n "$APK"
+            adb install -r "$APK"
+            adb shell run-as app.komapaint.koma mkdir -p files/verification
+            adb shell run-as app.komapaint.koma rm -f files/verification/smoke-report.txt
+            adb shell run-as app.komapaint.koma touch files/android-verify.request
+            adb shell am force-stop app.komapaint.koma
+            adb shell am start -W -n app.komapaint.koma/org.qtproject.qt.android.bindings.QtActivity
+            found=0
+            for i in $(seq 1 90); do
+              if adb shell run-as app.komapaint.koma test -f files/verification/smoke-report.txt; then
+                found=1
+                break
+              fi
+              sleep 2
+            done
+            adb shell run-as app.komapaint.koma cat files/verification/smoke-report.txt \
+              > android-smoke-report.txt || true
+            adb logcat -d -s KomaPaint:V > android-logcat.txt || true
+            cat android-smoke-report.txt || true
+            if [ "$found" != "1" ]; then
+              echo "The in-app verification report was not written." >&2
+              tail -200 android-logcat.txt >&2 || true
+              exit 1
+            fi
+            grep -q '^PASS:' android-smoke-report.txt
+            grep -q '^7\. ' android-smoke-report.txt
+
+      - name: Upload emulator smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-emulator-smoke
+          path: |
+            android-smoke-report.txt
+            android-logcat.txt
+          if-no-files-found: warn
+          retention-days: 14

@@ -11,9 +11,13 @@ original architecture, interface and identity.
 > shell, a custom QML interface, the sparse tile storage engine, CPU tile
 > compositing, a first pressure-aware brush, undoable brush strokes
 > (bounded, tile-based undo/redo), pan/zoom/fit-to-screen, and saving /
-> reopening `.koma` illustrations with layers. Animation, 3D assistance,
-> comic layouts, export formats, physical tablet support and packaging for
-> release are not implemented yet.
+> reopening `.koma` illustrations with layers. The platform foundation for
+> macOS and Android (one codebase, SAF document access, lifecycle recovery,
+> adaptive shell and CI builds) is in place; see
+> [`docs/platform/platform-support-matrix.md`](docs/platform/platform-support-matrix.md)
+> for what is compiled, packaged, emulator-run and still unverified. Animation,
+> 3D assistance, comic layouts, export formats, physical tablet support and
+> signed release packaging are not implemented yet.
 
 ---
 
@@ -24,7 +28,7 @@ original architecture, interface and identity.
 | Language        | C++20 (core), QML / Qt Quick (interface)            |
 | UI framework    | Qt 6 (Qt Quick / Qt Quick Controls 2)               |
 | Build system    | CMake 3.21+, Ninja (recommended)                    |
-| Primary target  | Windows 10+ (architecture is portable to Linux/macOS) |
+| Primary target  | Windows 10+; macOS 12+ and Android 8+ (arm64) share this codebase |
 | Version         | 0.1.0 (Alpha)                                       |
 
 ## 2. Repository structure
@@ -61,6 +65,10 @@ KomaPaint/
 
 ## 3. Building (Windows — primary target)
 
+macOS and Android build instructions live in
+[`docs/platform/build-macos.md`](docs/platform/build-macos.md) and
+[`docs/platform/build-android.md`](docs/platform/build-android.md).
+
 These instructions will be tested and refined as CI is introduced. They are
 the canonical build procedure for Windows.
 
@@ -93,7 +101,7 @@ cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.7.3/msvc2022_64 -DCMAKE
 cmake --build build
 ```
 
-The executable will be placed at `build/bin/komapaint.exe`. All QML files
+The executable will be placed at `build/bin/KomaPaint.exe`. All QML files
 are compiled into the executable via a Qt resource (`resources/qml.qrc`),
 so there is no separate `ui/` folder that needs to be shipped alongside
 the binary.
@@ -101,7 +109,7 @@ the binary.
 After building, deploy Qt dependencies next to the executable:
 
 ```powershell
-C:/Qt/6.7.3/msvc2022_64/bin/windeployqt.exe build/bin/komapaint.exe
+C:/Qt/6.7.3/msvc2022_64/bin/windeployqt.exe build/bin/KomaPaint.exe
 ```
 
 No `--qmldir` flag is necessary because QML is bundled via qt_add_executable
