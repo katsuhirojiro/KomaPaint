@@ -60,7 +60,7 @@ KomaPaintApp::KomaPaintApp(const QString& fileToOpen, QObject* parent)
     // navigation, but let a single finger paint until the artist explicitly
     // chooses a stylus-only mode in Koma Settings. This is applied only when
     // the setting has never been written, so a user choice is never reset.
-    if (!m_settings.contains(QStringLiteral("input/touchMode"))) {
+    if (m_settings.value(QStringLiteral("input/touchMode")).toString().isEmpty()) {
         m_settings.setValue(QStringLiteral("input/touchMode"), QStringLiteral("allow_all"));
         m_settings.sync();
     }

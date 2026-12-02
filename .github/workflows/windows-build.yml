@@ -418,7 +418,6 @@ jobs:
             "$bin\Qt6Qml.dll",
             "$bin\Qt6Quick.dll",
             "$bin\Qt6QuickControls2.dll",
-            "$bin\Qt6Widgets.dll",
             "$bin\vcruntime140.dll",
             "$bin\msvcp140.dll",
             "$bin\platforms\qwindows.dll",
