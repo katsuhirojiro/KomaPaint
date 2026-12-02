@@ -5,7 +5,7 @@
 set -u
 
 PKG="app.komapaint.koma"
-ACTIVITY="$PKG/org.qtproject.qt.android.bindings.QtActivity"
+ACTIVITY="$PKG/app.komapaint.koma.KomaPaintActivity"
 
 stage() {
     printf '%s\n' "$*" | tee -a android-stage.txt

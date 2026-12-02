@@ -46,6 +46,9 @@ public:
     // multi-page projects, prevents absurd allocations on hostile input.
     static constexpr quint32 MaxDocuments = 8;
     static constexpr const char* FileExtension = "koma";
+    // Identification only, not validation; DocumentFile::open validates the
+    // entire document, its version and checksum before constructing it.
+    static bool hasNativeHeader(const QByteArray& prefix) noexcept;
     // A corrupt or hostile file must not exhaust memory before validation.
     static constexpr quint64 MaxFileBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
     static constexpr quint32 MaxLayers = 512;

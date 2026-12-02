@@ -44,6 +44,9 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtLogging>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 #include <utility>
 
@@ -229,6 +232,22 @@ int KomaPaintApp::run()
     loadStyles();
     app->installEventFilter(this);
     loadUi();
+#ifdef Q_OS_ANDROID
+    // The activity queues VIEW URIs before Qt is ready, including subsequent
+    // singleTop intents. Poll on the GUI thread so document access and error
+    // dialogs follow the same path as a picker selection.
+    auto* viewTimer = new QTimer(this);
+    connect(viewTimer, &QTimer::timeout, this, [this] {
+        for (;;) {
+            const QString uri = QJniObject::callStaticObjectMethod(
+                "app/komapaint/koma/KomaPaintActivity", "takeNextViewUri",
+                "()Ljava/lang/String;").toString();
+            if (uri.isEmpty()) break;
+            m_workspace.openPath(uri);
+        }
+    });
+    viewTimer->start(250);
+#endif
     if (!recoveryReady) QTimer::singleShot(0, &m_workspace, [this] {
         emit m_workspace.fileErrorOccurred(QStringLiteral("Workspace recovery is unavailable. Automatic recovery and workspace restoration will not run in this instance."));
     });

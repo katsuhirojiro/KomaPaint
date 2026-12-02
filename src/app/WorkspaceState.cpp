@@ -862,11 +862,14 @@ bool WorkspaceState::openPath(const QString& pathOrUrl)
         ? requested : QFileInfo(requested).absoluteFilePath();
     if (platform::FileAccess::isContentUri(path))
         platform::FileAccess::preserveAccess(path);
-    // SAF providers are not required to put the display name or extension in
-    // the URI. Use the provider-declared name first and the MIME type as the
-    // fallback so a .koma on Android is not mistaken for an image.
+    // Providers may supply an opaque name and a generic MIME. Sniff the
+    // fixed native signature as well; this is identification only, the native
+    // reader still verifies version, checksum and the full document.
     if (platform::FileAccess::suffix(path) == QStringLiteral("koma")
         || platform::FileAccess::mimeType(path) == QStringLiteral("application/x-komapaint"))
+        return openFromPath(path);
+    QFile probe(path);
+    if (probe.open(QIODevice::ReadOnly) && DocumentFile::hasNativeHeader(probe.read(9)))
         return openFromPath(path);
     // Let the import path materialize a SAF URI once, with a user-facing error
     // if the provider cannot provide the bytes.

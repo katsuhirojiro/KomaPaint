@@ -472,9 +472,12 @@ ApplicationWindow {
         objectName: "openImageDialog"
         title: qsTr("Open illustration or image")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTr("KomaPaint illustrations (*.koma)"),
-                      Workspace.supportedImageFileFilter(),
-                      qsTr("All files (*)")]
+        // Android providers often report unknown .koma files as generic MIME
+        // data; restricting the picker to an extension-derived MIME can hide
+        // them before the user can select them. The reader validates content.
+        nameFilters: App.isMobile
+                     ? [qsTr("All files (*)"), qsTr("KomaPaint illustrations (*.koma)"), Workspace.supportedImageFileFilter()]
+                     : [qsTr("KomaPaint illustrations (*.koma)"), Workspace.supportedImageFileFilter(), qsTr("All files (*)")]
         onAccepted: Workspace.openPath(selectedFile.toString())
     }
     FileDialog {

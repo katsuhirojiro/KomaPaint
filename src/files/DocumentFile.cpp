@@ -1131,6 +1131,11 @@ CanvasDocument* buildDocument(const IllustrationPayload& payload, const QString&
 
 } // namespace
 
+bool DocumentFile::hasNativeHeader(const QByteArray& prefix) noexcept
+{
+    return prefix.size() >= MagicSize && std::memcmp(prefix.constData(), Magic, MagicSize) == 0;
+}
+
 quint32 DocumentFile::crc32(const QByteArray& bytes)
 {
     Crc32 crc;

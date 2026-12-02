@@ -204,6 +204,7 @@ private slots:
     void structurallyInvalidFilesAreRejected();
     void failedSaveLeavesPreviousFileUntouched();
     void workspaceSaveOpenFlow();
+    void workspaceProductionOpenRouting();
     void saveWritesVersion2Envelope();
     void legacyVersion1FilesOpen();
     void legacyVersion1ResaveWritesVersion2();
@@ -682,6 +683,51 @@ void TestDocumentFile::workspaceSaveOpenFlow()
         QVERIFY(reopened.saveToPath(QUrl::fromLocalFile(path2).toString()));
         QVERIFY(QFile::exists(path2));
     }
+}
+
+void TestDocumentFile::workspaceProductionOpenRouting()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("saved.koma"));
+    const QString opaque = dir.filePath(QStringLiteral("opaque"));
+    WorkspaceState ws;
+    QVERIFY(ws.newDocument(120, 80, true, Qt::white));
+    ws.document()->setDpi(150.5);
+    auto* base = ws.layers()->layerAt(0);
+    base->setName(QStringLiteral("Base"));
+    QVERIFY(ws.history()->beginStroke(base));
+    QCOMPARE(base->tiles().setPixel({5, 5}, 0xffff0000U), SparseTileStore::WriteResult::Changed);
+    QVERIFY(ws.history()->commitStroke());
+    ws.layers()->addLayer();
+    auto* ink = ws.layers()->layerAt(1);
+    ink->setName(QStringLiteral("Ink"));
+    ink->setOpacity(0.5);
+    QVERIFY(ws.saveToPath(path));
+    QVERIFY(QFile::copy(path, opaque));
+    QVERIFY(ws.closeTab(ws.activeTab(), true));
+    QVERIFY(ws.openPath(opaque)); // same signature, but no useful name/MIME
+    QCOMPARE(ws.document()->width(), 120);
+    QCOMPARE(ws.document()->height(), 80);
+    QCOMPARE(ws.document()->dpi(), 150.5);
+    QCOMPARE(ws.layers()->rowCount(), 2);
+    QCOMPARE(ws.layers()->layerAt(0)->name(), QStringLiteral("Base"));
+    QCOMPARE(ws.layers()->layerAt(1)->name(), QStringLiteral("Ink"));
+    QCOMPARE(ws.layers()->layerAt(1)->opacity(), 0.5);
+    QCOMPARE(ws.layers()->layerAt(0)->tiles().pixel({5, 5}).value(), 0xffff0000U);
+    auto* before = ws.document();
+    QSignalSpy errors(&ws, &WorkspaceState::fileErrorOccurred);
+    const QString bad = dir.filePath(QStringLiteral("broken.koma"));
+    QFile file(bad);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("KOMAPAINT", 9), qint64(9));
+    file.close();
+    QVERIFY(!ws.openPath(bad));
+    QCOMPARE(errors.count(), 1);
+    QCOMPARE(ws.document(), before);
+    QCOMPARE(ws.layers()->layerAt(0)->tiles().pixel({5, 5}).value(), 0xffff0000U);
+    QVERIFY(!ws.openPath(dir.filePath(QStringLiteral("missing.koma"))));
+    QCOMPARE(ws.document(), before);
 }
 
 static QByteArray legacyFileWithPixels()

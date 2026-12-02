@@ -40,8 +40,7 @@ public:
 
 protected:
     // macOS/Finder delivers double-clicked documents as QFileOpenEvent rather
-    // than argv. The pending-path queue is platform-neutral so a future Android
-    // VIEW handler can reuse it; Android picker files arrive through QML.
+    // than argv. Android VIEW intents are queued by the Android activity.
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
