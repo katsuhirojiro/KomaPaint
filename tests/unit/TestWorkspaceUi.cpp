@@ -753,6 +753,24 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
     QCOMPARE(empty->mapToScene(QPointF(0, 0)), workspacePosition);
     QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
     QTRY_VERIFY(!dialog->property("opened").toBool());
+
+    QVERIFY(app.parts.workspace.newProject(QStringLiteral("Menu stroke"), 64, 64, true, QStringLiteral("white"), 72));
+    auto* canvas = qobject_cast<CanvasViewport*>(findInWindow(app.window, QStringLiteral("canvasViewport")));
+    QVERIFY(canvas);
+    QTRY_VERIFY(canvas->width() > 0 && canvas->height() > 0 && canvas->document());
+    click(app.window, handle);
+    QTRY_VERIFY(app.root->property("menuExpanded").toBool());
+    QTRY_VERIFY(reveal->height() > 20);
+    const QPointF canvasPosition = canvas->mapToScene(QPointF(0, 0));
+    const QPoint stroke = canvas->mapToScene(QPointF(canvas->width() / 2, canvas->height() / 2)).toPoint();
+    QTest::mousePress(app.window, Qt::LeftButton, Qt::NoModifier, stroke);
+    QTest::mouseMove(app.window, stroke + QPoint(25, 10), 10);
+    QTest::mouseRelease(app.window, Qt::LeftButton, Qt::NoModifier, stroke + QPoint(25, 10));
+    QTRY_VERIFY(!app.root->property("menuExpanded").toBool());
+    QTRY_VERIFY(app.parts.workspace.document()->isModified());
+    QTRY_COMPARE(reveal->height(), 0.0);
+    QCOMPARE(canvas->mapToScene(QPointF(0, 0)), canvasPosition);
+
     Settings reloaded(QStringLiteral("KomaPaintTests"), QStringLiteral("WorkspaceUiAndroidMenu"));
     QVERIFY(reloaded.value(QStringLiteral("ui/autoHideMenu"), false).toBool());
     QVERIFY(QMetaObject::invokeMethod(settingsDialog, "open"));
