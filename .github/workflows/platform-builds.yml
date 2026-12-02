@@ -414,11 +414,19 @@ jobs:
             [ -n "$message" ] || message="(no output)"
             echo "::error title=$title::$message"
           }
+          emit_tail() {
+            title=$1
+            shift
+            message=$( { "$@"; } 2>/dev/null | tail -c 4000 | tr '\n' ' ' )
+            [ -n "$message" ] || message="(no output)"
+            echo "::error title=$title::$message"
+          }
           emit "Android emulator stages" \
             sh -c 'cat android-stage.txt android-install.txt android-runas.txt android-launch.txt android-process.txt android-files.txt android-package-info.txt android-smoke-report.txt emulator-status.txt 2>/dev/null'
-          emit "Android app log" tail -120 android-app-log.txt
+          emit_tail "Android app log (end)" cat android-app-log.txt
           emit "Android app log (after the wait)" tail -40 android-app-log-after.txt
-          emit "Android crash context" sh -c 'tail -30 android-logcat-crash.txt 2>/dev/null; tail -40 android-crash-context.txt 2>/dev/null'
+          emit_tail "Android crash context" sh -c 'cat android-logcat-crash.txt android-crash-context.txt 2>/dev/null'
+emit_tail "Android exit info" cat android-exit-info.txt
           echo "--- stages ---"
           cat android-stage.txt 2>/dev/null || true
           if [ "$status" != "0" ]; then
@@ -447,6 +455,7 @@ jobs:
             android-crash-context.txt
             android-files.txt
             android-package-info.txt
+            android-exit-info.txt
             android-screen.png
             android-process.txt
             android-processes.txt

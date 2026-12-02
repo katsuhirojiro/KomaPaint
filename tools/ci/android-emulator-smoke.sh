@@ -35,6 +35,7 @@ collect_logs() {
     adb shell run-as "$PKG" ls -lR files > android-files.txt 2>&1 || true
     adb shell dumpsys package "$PKG" 2>/dev/null | grep -E 'dataDir|codePath|versionName' \
         > android-package-info.txt 2>&1 || true
+    adb shell dumpsys activity exit-info "$PKG" > android-exit-info.txt 2>&1 || true
     timeout 30 adb exec-out screencap -p > android-screen.png 2>/dev/null || true
 }
 
