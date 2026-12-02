@@ -1,6 +1,9 @@
 #include <QtTest/QtTest>
 #include "files/DocumentFile.h"
 #include "app/WorkspaceState.h"
+#include "app/PlatformFileAccess.h"
+#include <QBuffer>
+#include <QSaveFile>
 #include "canvas/CanvasDocument.h"
 #include "layers/LayerModel.h"
 #include "layers/Layer.h"
@@ -8,7 +11,9 @@
 #include <QFile>
 #include <QSignalSpy>
 #include <QUrl>
+#include <algorithm>
 #include <cstring>
+#include <utility>
 #include <memory>
 #include <limits>
 
@@ -192,6 +197,29 @@ static bool writeFile(const QString& path, const QByteArray& bytes)
     return f.write(bytes) == bytes.size();
 }
 
+// A provider-like blocking device with valid bytes but no size metadata.
+class UnknownSizeReadDevice : public QIODevice
+{
+public:
+    explicit UnknownSizeReadDevice(QByteArray bytes, bool failAfterFirstRead = false)
+        : m_bytes(std::move(bytes)), m_fail(failAfterFirstRead) { open(ReadOnly | Unbuffered); }
+    qint64 size() const override { return 0; }
+protected:
+    qint64 readData(char* data, qint64 maxSize) override {
+        if (m_fail && m_offset > 0) return -1;
+        if (m_offset >= m_bytes.size()) return 0;
+        const qint64 n = std::min<qint64>({maxSize, 32, m_bytes.size() - m_offset});
+        std::memcpy(data, m_bytes.constData() + m_offset, static_cast<size_t>(n));
+        m_offset += n;
+        return n;
+    }
+    qint64 writeData(const char*, qint64) override { return -1; }
+private:
+    QByteArray m_bytes;
+    qint64 m_offset = 0;
+    bool m_fail;
+};
+
 class TestDocumentFile : public QObject
 {
     Q_OBJECT
@@ -205,6 +233,7 @@ private slots:
     void failedSaveLeavesPreviousFileUntouched();
     void workspaceSaveOpenFlow();
     void workspaceProductionOpenRouting();
+    void providerUnknownSizeStream();
     void saveWritesVersion2Envelope();
     void legacyVersion1FilesOpen();
     void legacyVersion1ResaveWritesVersion2();
@@ -683,6 +712,46 @@ void TestDocumentFile::workspaceSaveOpenFlow()
         QVERIFY(reopened.saveToPath(QUrl::fromLocalFile(path2).toString()));
         QVERIFY(QFile::exists(path2));
     }
+}
+
+void TestDocumentFile::providerUnknownSizeStream()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray valid = minimalValidV2();
+    UnknownSizeReadDevice source(valid);
+    QVERIFY(source.atEnd()); // misleading provider size, despite readable data
+    const QString path = dir.filePath(QStringLiteral("provider.koma"));
+    {
+        QSaveFile staged(path);
+        QVERIFY(staged.open(QIODevice::WriteOnly));
+        QString error;
+        QVERIFY2(platform::FileAccess::copyReadStream(source, staged, &error), qPrintable(error));
+        QVERIFY(staged.commit());
+    }
+    QFile copied(path);
+    QVERIFY(copied.open(QIODevice::ReadOnly));
+    QCOMPARE(copied.readAll(), valid);
+    copied.close();
+    WorkspaceState workspace;
+    QVERIFY(workspace.newDocument(8, 8, true, Qt::white));
+    auto* previous = workspace.document();
+    QVERIFY(workspace.openPath(path));
+    QVERIFY(workspace.document() != previous);
+    QCOMPARE(workspace.document()->width(), 4);
+
+    UnknownSizeReadDevice failing(valid, true);
+    {
+        QSaveFile staged(path);
+        QVERIFY(staged.open(QIODevice::WriteOnly));
+        QString error;
+        QVERIFY(!platform::FileAccess::copyReadStream(failing, staged, &error));
+        QVERIFY(!error.isEmpty());
+        // No commit: the original staged file must remain untouched.
+    }
+    QVERIFY(copied.open(QIODevice::ReadOnly));
+    QCOMPARE(copied.readAll(), valid);
+    QVERIFY(workspace.document() != previous);
 }
 
 void TestDocumentFile::workspaceProductionOpenRouting()

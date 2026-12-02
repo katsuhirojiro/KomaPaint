@@ -151,6 +151,28 @@ QString FileAccess::suffix(const QString& pathOrUrl)
     return dot >= 0 && dot + 1 < name.size() ? name.mid(dot + 1).toLower() : QString();
 }
 
+bool FileAccess::copyReadStream(QIODevice& source, QIODevice& destination, QString* error)
+{
+    char buffer[64 * 1024];
+    for (;;) {
+        const qint64 count = source.read(buffer, sizeof buffer);
+        if (count < 0) {
+            if (error) *error = QStringLiteral("The document provider stopped while reading this file.");
+            return false;
+        }
+        if (count == 0) return true;
+        qint64 written = 0;
+        while (written < count) {
+            const qint64 n = destination.write(buffer + written, count - written);
+            if (n <= 0) {
+                if (error) *error = QStringLiteral("The imported file could not be copied into the application cache.");
+                return false;
+            }
+            written += n;
+        }
+    }
+}
+
 QString FileAccess::materializeForRead(const QString& pathOrUrl, QString* error)
 {
     const auto fail = [error](const QString& message) {
@@ -182,13 +204,10 @@ QString FileAccess::materializeForRead(const QString& pathOrUrl, QString* error)
     copy.setDirectWriteFallback(false);
     if (!copy.open(QIODevice::WriteOnly))
         return fail(QStringLiteral("The imported file could not be copied into the application cache."));
-    while (!source.atEnd()) {
-        const QByteArray block = source.read(1 << 20);
-        if (block.isEmpty() && source.error() != QFileDevice::NoError)
-            return fail(QStringLiteral("The document provider stopped while reading this file."));
-        if (copy.write(block) != block.size())
-            return fail(QStringLiteral("The imported file could not be copied into the application cache."));
-    }
+    // SAF providers may report unknown/zero length even when their stream
+    // contains bytes. QFile::atEnd() can therefore be true before the first
+    // read; only the read result is authoritative for this blocking stream.
+    if (!copyReadStream(source, copy, error)) return {};
     if (!copy.commit())
         return fail(QStringLiteral("The imported file could not be finalized in the application cache."));
     return target;

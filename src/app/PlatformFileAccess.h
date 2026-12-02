@@ -2,6 +2,8 @@
 
 #include <QString>
 
+class QIODevice;
+
 namespace komapaint::platform {
 
 // Portable boundary for native file locations.
@@ -36,6 +38,11 @@ public:
     // Returns a local readable path. Local files are returned unchanged;
     // content:// URIs are copied into the cache. Remote schemes are rejected.
     static QString materializeForRead(const QString& pathOrUrl, QString* error = nullptr);
+
+    // Copy a blocking input until read returns EOF, rather than trusting a
+    // provider's optional size metadata. The caller controls publication.
+    static bool copyReadStream(QIODevice& source, QIODevice& destination,
+                               QString* error = nullptr);
 
     // Copies a fully written local file to an existing SAF document. The caller
     // must not treat this as atomic replacement: SAF does not offer one.

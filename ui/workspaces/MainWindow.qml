@@ -472,11 +472,11 @@ ApplicationWindow {
         objectName: "openImageDialog"
         title: qsTr("Open illustration or image")
         fileMode: FileDialog.OpenFile
-        // Android providers often report unknown .koma files as generic MIME
-        // data; restricting the picker to an extension-derived MIME can hide
-        // them before the user can select them. The reader validates content.
-        nameFilters: App.isMobile
-                     ? [qsTr("All files (*)"), qsTr("KomaPaint illustrations (*.koma)"), Workspace.supportedImageFileFilter()]
+        // Qt Android aggregates *all* extension filters into EXTRA_MIME_TYPES;
+        // adding an All files entry does not cancel the restrictive list.
+        // Use only the unrestricted filter there; readers validate the bytes.
+        nameFilters: Qt.platform.os === "android"
+                     ? [qsTr("All files (*)")]
                      : [qsTr("KomaPaint illustrations (*.koma)"), Workspace.supportedImageFileFilter(), qsTr("All files (*)")]
         onAccepted: Workspace.openPath(selectedFile.toString())
     }
