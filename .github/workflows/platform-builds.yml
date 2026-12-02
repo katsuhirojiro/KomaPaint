@@ -192,7 +192,9 @@ jobs:
           retention-days: 14
 
   android:
-    if: github.event_name != 'workflow_dispatch' || !inputs.artifact_hash_only
+    # Allow Windows/macOS verification of partial fixes without publishing an
+    # Android APK before the Android input implementation is ready.
+    if: (github.event_name != 'workflow_dispatch' || !inputs.artifact_hash_only) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[no android apk]'))
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45

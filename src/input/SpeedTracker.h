@@ -16,6 +16,8 @@ struct SpeedTrackerConfig {
     double referenceMaxSpeedPxPerSec = 2400.0;
     double smoothingSeconds = 0.045;
     double maxGapSeconds = 0.25;
+    // A 60 Hz reference displacement, used as a velocity dead zone so that
+    // smaller high-rate movements are not discarded solely due to sample rate.
     double stationaryEpsilonPx = 0.05;
 };
 
@@ -71,9 +73,10 @@ public:
         const double distance = std::hypot(x - m_lastX, y - m_lastY);
         if (!std::isfinite(distance)) return m_smoothed;
 
-        const double target = distance <= m_config.stationaryEpsilonPx
+        const double velocity = distance / std::max(dt, 1.0e-4);
+        const double target = velocity <= m_config.stationaryEpsilonPx * 60.0
             ? 0.0
-            : clamp01((distance / std::max(dt, 1.0e-4)) / m_config.referenceMaxSpeedPxPerSec);
+            : clamp01(velocity / m_config.referenceMaxSpeedPxPerSec);
         // A per-event minimum makes the response depend on event rate: at
         // 1000 Hz the old 0.05 floor reacted over twice as fast as intended.
         // The exponential coefficient already settles a stationary pointer in

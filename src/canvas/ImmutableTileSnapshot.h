@@ -25,8 +25,10 @@ class ImmutableTileSnapshot {
 public:
     ImmutableTileSnapshot(const ImmutableTileSnapshot&) = delete;
     ImmutableTileSnapshot& operator=(const ImmutableTileSnapshot&) = delete;
-    ImmutableTileSnapshot(ImmutableTileSnapshot&&) noexcept = default;
-    ImmutableTileSnapshot& operator=(ImmutableTileSnapshot&&) noexcept = default;
+    // Some standard libraries allocate a sentinel when moving a map. Let a
+    // bad_alloc propagate to capture's failure handler rather than terminate.
+    ImmutableTileSnapshot(ImmutableTileSnapshot&&) = default;
+    ImmutableTileSnapshot& operator=(ImmutableTileSnapshot&&) = default;
     static std::optional<ImmutableTileSnapshot> capture(const SparseTileStore& source) noexcept;
 
     const TileGeometry& geometry() const noexcept { return m_geometry; }

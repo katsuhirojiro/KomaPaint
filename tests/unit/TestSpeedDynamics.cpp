@@ -235,6 +235,23 @@ void sharpTurnsNoiseAndBadTimestampsStayBounded()
     CHECK(tracker.update(110 * kMs, NAN, 0.0) == before);
 }
 
+void slowMotionIsNotDiscardedAtHighSampleRates()
+{
+    auto run = [](int intervalUs) {
+        SpeedTracker tracker;
+        const std::uint64_t start = 1'000'000'000ULL;
+        tracker.begin(start, 0.0, 0.0);
+        constexpr double velocity = 40.0; // px/s: only 0.04 px per 1 ms
+        for (int us = intervalUs; us <= 400000; us += intervalUs)
+            tracker.update(start + std::uint64_t(us) * 1000, velocity * us / 1'000'000.0, 0.0);
+        return tracker.value();
+    };
+    const double lowRate = run(8000);
+    const double highRate = run(1000);
+    CHECK(lowRate > 0.01);
+    CHECK(std::abs(highRate - lowRate) < 1e-10);
+}
+
 void speedDoesNotDependOnCanvasZoom()
 {
     // The same hand movement on screen must give the same speed whether the
@@ -323,6 +340,7 @@ int main()
     stationaryShortAndInterruptedStrokesSettle();
     highRateSpeedResponseMatchesElapsedTime();
     sharpTurnsNoiseAndBadTimestampsStayBounded();
+    slowMotionIsNotDiscardedAtHighSampleRates();
     speedDoesNotDependOnCanvasZoom();
     arbiterPublishesSmoothedSpeedAndResetsAtStrokeBoundaries();
     if (g_failures) {

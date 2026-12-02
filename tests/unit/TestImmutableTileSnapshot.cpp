@@ -4,6 +4,13 @@
 #include <iostream>
 #include <new>
 #include <thread>
+#include <type_traits>
+
+#ifdef _MSC_VER
+// MSVC's std::map move allocates a sentinel and can throw. Capture must be
+// able to catch that failure, including when moving into its optional result.
+static_assert(!std::is_nothrow_move_constructible_v<komapaint::ImmutableTileSnapshot>);
+#endif
 
 // This executable owns its allocation-failure injection; never enable while
 // a worker is running. Tests run checks even in Release builds.
