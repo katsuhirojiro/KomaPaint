@@ -33,6 +33,10 @@ on:
         description: Exact source commit for Android APK verification
         type: string
         default: ''
+      inspect_windows_run_id:
+        description: Optional Windows run ID whose failed-test logs should be summarized
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -82,6 +86,29 @@ jobs:
           path: verified-apk/verification.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Summarize Windows test failures from run logs
+        if: inputs.inspect_windows_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.inspect_windows_run_id }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .head_sha)" = "$EXPECTED_COMMIT"
+          gh run view "$RUN_ID" --log-failed > windows-failed.log
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          lines = Path('windows-failed.log').read_text(errors='replace').splitlines()
+          matches = [line.split('\t')[-1] for line in lines
+                     if re.search(r'>>> .*\.exe FAILED|FAIL!|QFATAL|Actual\s*:|Expected\s*:|Loc:\s*\[', line)]
+          for line in matches:
+              text = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=Windows test diagnostic::' + text[:1500])
+          if not matches:
+              print('::warning::No failing-test details found in the Windows logs')
+          PY
 
   macos:
     if: github.event_name != 'workflow_dispatch' || !inputs.artifact_hash_only

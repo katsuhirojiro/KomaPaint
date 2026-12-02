@@ -16,7 +16,7 @@ namespace {
 int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (false)
 struct Point { double x, y; };
-struct Result { std::uint64_t hash = 0, dabs = 0; int received = 0, processed = 0; double ms = 0; bool covered = true; };
+struct Result { std::uint64_t hash = 0, dabs = 0; int received = 0, processed = 0; double ms = 0; bool covered = true; std::uint32_t turnPixel = 0; };
 
 Result run(const std::vector<Point>& path, std::uint64_t intervalMs, PointerType type,
            const SpeedDynamicsConfig& dynamics, double pressure = 0.75)
@@ -56,6 +56,7 @@ Result run(const std::vector<Point>& path, std::uint64_t intervalMs, PointerType
     }
     result.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     result.dabs = stroke.dabCount();
+    result.turnPixel = tiles.pixel({120, 150}).value_or(0);
     for (std::size_t i = 1; i < path.size(); ++i) {
         const double distance = std::hypot(path[i].x - path[i-1].x, path[i].y - path[i-1].y);
         const int steps = static_cast<int>(distance * 2) + 1;
@@ -101,6 +102,18 @@ void print(const char* name, const Result& r) {
 int main()
 {
     exactBoundaryDoesNotDuplicateDab();
+    // Model a batched Android move where the middle point is history. This is
+    // not an Android event test: it demonstrates what downstream interpolation
+    // can and cannot recover once the historical corner is already lost.
+    const auto history = run({{20,40},{120,150},{220,40}}, 8, PointerType::Touch, {});
+    const auto currentOnly = run({{20,40},{220,40}}, 16, PointerType::Touch, {});
+    CHECK(history.received == 3 && history.processed == 3);
+    CHECK(currentOnly.received == 2 && currentOnly.processed == 2);
+    CHECK((history.turnPixel >> 24) != 0);
+    CHECK((currentOnly.turnPixel >> 24) == 0);
+    CHECK(history.hash != currentOnly.hash);
+    std::printf("synthetic lost-turn: retained=%d current-only=%d corner-offset=110px\n",
+                history.processed, currentOnly.processed);
     const std::vector<Point> turn{{20,40},{160,40},{160,150},{260,150},{260,60},{450,60}};
     const SpeedDynamicsConfig neutral;
     const auto slow = run(turn, 100, PointerType::Mouse, neutral);
