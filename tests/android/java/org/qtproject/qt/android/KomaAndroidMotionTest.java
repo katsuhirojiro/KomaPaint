@@ -10,13 +10,17 @@ import android.view.View;
 // them into the same Qt adapter that QtWindow.onTouchEvent uses.
 public final class KomaAndroidMotionTest {
     private static MotionEvent event(long down, long at, int action, float x, float y, float pressure) {
+        return event(down, at, action, x, y, pressure, MotionEvent.TOOL_TYPE_FINGER);
+    }
+
+    private static MotionEvent event(long down, long at, int action, float x, float y, float pressure, int tool) {
         MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
         p.id = 0;
-        p.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        p.toolType = tool;
         MotionEvent.PointerCoords c = coords(x, y, pressure);
         return MotionEvent.obtain(down, at, action, 1, new MotionEvent.PointerProperties[]{p},
                 new MotionEvent.PointerCoords[]{c}, 0, 0, 1, 1, 1, 0,
-                InputDevice.SOURCE_TOUCHSCREEN, 0);
+                tool == MotionEvent.TOOL_TYPE_STYLUS ? InputDevice.SOURCE_STYLUS : InputDevice.SOURCE_TOUCHSCREEN, 0);
     }
 
     private static MotionEvent.PointerCoords coords(float x, float y, float pressure) {
@@ -47,6 +51,19 @@ public final class KomaAndroidMotionTest {
                 QtInputDelegate.sendTouchEvent(down2, id);
                 QtInputDelegate.sendTouchEvent(cancel, id);
             } finally { down2.recycle(); cancel.recycle(); }
+            long penTime = t + 72;
+            float penY = y + 35 * scale;
+            MotionEvent penDown = event(penTime, penTime, MotionEvent.ACTION_DOWN, x, penY, 0.3f, MotionEvent.TOOL_TYPE_STYLUS);
+            MotionEvent penMove = event(penTime, penTime + 8, MotionEvent.ACTION_MOVE, x + 10.25f * scale, penY, 0.4f, MotionEvent.TOOL_TYPE_STYLUS);
+            penMove.addBatch(penTime + 16, new MotionEvent.PointerCoords[]{coords(x + 10.25f * scale, penY + 18.75f * scale, 0.6f)}, 0);
+            penMove.addBatch(penTime + 24, new MotionEvent.PointerCoords[]{coords(x + 25.5f * scale, penY + 18.75f * scale, 0.8f)}, 0);
+            MotionEvent penUp = event(penTime, penTime + 32, MotionEvent.ACTION_UP, x + 30.5f * scale, penY + 18.75f * scale, 0.0f, MotionEvent.TOOL_TYPE_STYLUS);
+            try {
+                if (penMove.getHistorySize() != 2) return false;
+                QtInputDelegate.sendTouchEvent(penDown, id);
+                QtInputDelegate.sendTouchEvent(penMove, id);
+                QtInputDelegate.sendTouchEvent(penUp, id);
+            } finally { penDown.recycle(); penMove.recycle(); penUp.recycle(); }
             return true;
         } finally { down.recycle(); move.recycle(); up.recycle(); }
     }

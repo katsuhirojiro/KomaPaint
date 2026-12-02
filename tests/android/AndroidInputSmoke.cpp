@@ -11,6 +11,7 @@
 #include <QPointingDevice>
 #include <QQuickWindow>
 #include <QTimer>
+#include <QTabletEvent>
 #include <QTouchEvent>
 #include <QtCore/qcoreapplication_platform.h>
 #include <cmath>
@@ -22,8 +23,14 @@ class Capture final : public QObject {
 public:
     QList<Frame> frames;
     QList<Frame> windowFrames;
+    QList<Frame> penFrames;
     QObject* window = nullptr;
     bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched != window && (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove || event->type() == QEvent::TabletRelease)) {
+            auto* tablet = static_cast<QTabletEvent*>(event);
+            penFrames.append({event->type(), tablet->position(), tablet->timestamp(), tablet->pressure()});
+            return false;
+        }
         if (event->type() != QEvent::TouchBegin && event->type() != QEvent::TouchUpdate &&
             event->type() != QEvent::TouchEnd && event->type() != QEvent::TouchCancel) return false;
         auto* touch = static_cast<QTouchEvent*>(event);
@@ -76,12 +83,17 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     QTimer::singleShot(300, &drain, &QEventLoop::quit);
     drain.exec();
     settings->setTouchMode(oldMode);
-    if (capture.frames.size() != 7)
-        return QStringLiteral("Expected 7 canvas touch events, got %1; window events=%2 first=%3,%4; scene=%5,%6 dpr=%7")
-            .arg(capture.frames.size()).arg(capture.windowFrames.size())
-            .arg(capture.windowFrames.isEmpty() ? -1 : capture.windowFrames.first().pos.x())
-            .arg(capture.windowFrames.isEmpty() ? -1 : capture.windowFrames.first().pos.y())
-            .arg(scene.x()).arg(scene.y()).arg(scale);
+    if (capture.frames.size() != 7) {
+        auto describe = [](const QList<Frame>& frames) {
+            QStringList out;
+            for (const auto& f : frames)
+                out << QStringLiteral("%1@%2(%3,%4)").arg(int(f.type)).arg(f.timestamp).arg(f.pos.x()).arg(f.pos.y());
+            return out.join(u' ');
+        };
+        return QStringLiteral("Expected 7 canvas touch events, got %1: [%2]; window events=%3: [%4]; scene=%5,%6 dpr=%7")
+            .arg(capture.frames.size()).arg(describe(capture.frames)).arg(capture.windowFrames.size())
+            .arg(describe(capture.windowFrames)).arg(scene.x()).arg(scene.y()).arg(scale);
+    }
     const QPointF expected[] = {start, start + QPointF(10.25, 0), start + QPointF(10.25, 18.75),
                                 start + QPointF(25.5, 18.75), start + QPointF(30.5, 18.75)};
     const qreal pressure[] = {0.3, 0.4, 0.6, 0.8, 0.0};
@@ -100,6 +112,20 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
         capture.frames[5].type != QEvent::TouchBegin || capture.frames[6].type != QEvent::TouchCancel ||
         canvas->pointerArbiter().strokeActive())
         return QStringLiteral("Touch lifecycle or cancellation was not preserved");
+    if (capture.penFrames.size() != 5)
+        return QStringLiteral("Expected 5 stylus lifecycle events, got %1").arg(capture.penFrames.size());
+    for (int i = 0; i < 5; ++i) {
+        const auto penExpected = expected[i] + QPointF(0, 35);
+        if (std::hypot(capture.penFrames[i].pos.x() - penExpected.x(),
+                       capture.penFrames[i].pos.y() - penExpected.y()) > 0.2)
+            return QStringLiteral("Stylus coordinate mismatch at %1").arg(i);
+        if (i > 0 && capture.penFrames[i].timestamp - capture.penFrames[i - 1].timestamp != 8)
+            return QStringLiteral("Incorrect stylus historical timestamps at frame %1").arg(i);
+        if (i < 4 && std::abs(capture.penFrames[i].pressure - pressure[i]) > 0.02)
+            return QStringLiteral("Incorrect stylus historical pressure at frame %1").arg(i);
+    }
+    if (capture.penFrames.first().type != QEvent::TabletPress || capture.penFrames.last().type != QEvent::TabletRelease)
+        return QStringLiteral("Stylus lifecycle was not preserved");
     auto* document = qobject_cast<CanvasDocument*>(canvas->document());
     const QPointF turn = canvas->viewportToDocument(expected[2].x(), expected[2].y());
     const auto pixel = document->layers()->layerAt(0)->tiles().pixel({qint64(std::floor(turn.x())), qint64(std::floor(turn.y()))});
