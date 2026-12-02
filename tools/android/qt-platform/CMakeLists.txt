@@ -34,7 +34,8 @@ if(QT_FEATURE_vulkan)
 endif()
 add_library(komapaint_qtforandroid MODULE ${SOURCES})
 target_compile_features(komapaint_qtforandroid PRIVATE cxx_std_17)
-target_compile_definitions(komapaint_qtforandroid PRIVATE QT_PLUGIN)
+# Qt's own plugin build enables QStringBuilder globally for plugins.
+target_compile_definitions(komapaint_qtforandroid PRIVATE QT_PLUGIN QT_USE_QSTRINGBUILDER)
 target_include_directories(komapaint_qtforandroid PRIVATE "${ANDROID_QPA}"
     "${QTBASE_SOURCE}/src/3rdparty/android")
 target_link_libraries(komapaint_qtforandroid PRIVATE Qt6::Core Qt6::CorePrivate

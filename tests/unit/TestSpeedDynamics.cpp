@@ -4,6 +4,7 @@
 // both directions are symmetric, each property responds independently, and the
 // speed signal itself is the same physical value at any sample rate.
 #include "input/PointerInput.h"
+#include "input/AndroidInputTime.h"
 #include "input/SpeedDynamics.h"
 #include "input/SpeedTracker.h"
 
@@ -235,6 +236,18 @@ void sharpTurnsNoiseAndBadTimestampsStayBounded()
     CHECK(tracker.update(110 * kMs, NAN, 0.0) == before);
 }
 
+void androidHistoricalTimePreservesIntervals()
+{
+    constexpr auto older = androidUptimeMillisecondsToNs(10'000);
+    constexpr auto newer = androidUptimeMillisecondsToNs(10'008);
+    CHECK(newer - older == 8 * kMs);
+    CHECK(androidUptimeMillisecondsToNs(0) == 0);
+    CHECK(androidUptimeMillisecondsToNs(std::numeric_limits<std::uint64_t>::max()) == 0);
+    SpeedTracker tracker;
+    tracker.begin(older, 0.0, 0.0);
+    CHECK(tracker.update(newer, 12.0, 0.0) > 0.0);
+}
+
 void slowMotionIsNotDiscardedAtHighSampleRates()
 {
     auto run = [](int intervalUs) {
@@ -340,6 +353,7 @@ int main()
     stationaryShortAndInterruptedStrokesSettle();
     highRateSpeedResponseMatchesElapsedTime();
     sharpTurnsNoiseAndBadTimestampsStayBounded();
+    androidHistoricalTimePreservesIntervals();
     slowMotionIsNotDiscardedAtHighSampleRates();
     speedDoesNotDependOnCanvasZoom();
     arbiterPublishesSmoothedSpeedAndResetsAtStrokeBoundaries();

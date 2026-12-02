@@ -58,6 +58,7 @@ private slots:
     void compositeCacheAccounting();
     void qmlMouseStroke();
     void touchCancellationDoesNotLeaveStrokeOrCancelPen();
+    void speedSettingsReachViewportRasterizer();
     void speedDynamicsSettingsRoundTrip();
     void actualWindowShortcuts();
 };
@@ -654,6 +655,66 @@ void TestCanvasViewport::touchCancellationDoesNotLeaveStrokeOrCancelPen()
     QVERIFY(view.pointerArbiter().strokeActive());
     QVERIFY(history.strokeActive());
     view.cancelStroke();
+}
+
+void TestCanvasViewport::speedSettingsReachViewportRasterizer()
+{
+    struct Painted { quint64 hash = 1469598103934665603ULL; quint64 alpha = 0; bool committed = false; };
+    auto paint = [](int property, int master, input::PointerType type, double pressure) {
+        CanvasDocument doc; doc.setSize(QSize(256, 128));
+        UndoStack history;
+        BrushSettings brush;
+        brush.setSize(20); brush.setOpacity(80); brush.setFlow(80); brush.setSpacing(45);
+        brush.setPressureSize(70);
+        input::TabletInputSettings settings;
+        settings.setTouchMode(QStringLiteral("allow_all"));
+        settings.setSpeedDynamics(master);
+        settings.setSpeedAffectsSize(property == 0);
+        settings.setSpeedAffectsOpacity(property == 1);
+        settings.setSpeedAffectsFlow(property == 2);
+        settings.setSpeedAffectsSpacing(property == 3);
+        CanvasViewport view;
+        view.setWidth(256); view.setHeight(128); view.setDocument(&doc);
+        view.setHistory(&history); view.setBrushSettings(&brush); view.setInputSettings(&settings);
+        view.setActiveTool(QStringLiteral("brush"));
+        input::RawPointerEvent raw;
+        raw.deviceId = 1; raw.pointerId = 1; raw.pointerType = type;
+        raw.backend = type == input::PointerType::Pen ? input::InputBackend::AndroidStylus : input::InputBackend::QtNative;
+        raw.capabilities.hasPressure = type == input::PointerType::Pen;
+        raw.pressure = pressure;
+        for (int i = 0; i <= 10; ++i) {
+            const QPointF at = view.documentToViewport(32 + i * 18, 64);
+            raw.viewX = at.x(); raw.viewY = at.y();
+            raw.timestampNs = 1000000000ULL + quint64(i) * 10000000ULL;
+            raw.phase = i == 0 ? input::PointerPhase::Down : (i == 10 ? input::PointerPhase::Up : input::PointerPhase::Move);
+            raw.buttons = i == 10 ? input::NoButton : input::PrimaryButton;
+            view.injectRawPointerEvent(raw);
+        }
+        Painted out; out.committed = history.canUndo();
+        auto& tiles = doc.layers()->layerAt(0)->tiles();
+        for (int y = 0; y < 128; ++y) for (int x = 0; x < 256; ++x) {
+            const auto pixel = tiles.pixel({x, y}).value_or(0);
+            out.hash = (out.hash ^ pixel) * 1099511628211ULL;
+            out.alpha += pixel >> 24;
+        }
+        return out;
+    };
+    for (auto type : {input::PointerType::Mouse, input::PointerType::Touch, input::PointerType::Pen}) {
+        for (int property = 0; property < 4; ++property) {
+            const auto neutral = paint(property, 0, type, 0.8);
+            const auto negative = paint(property, -100, type, 0.8);
+            const auto positive = paint(property, 100, type, 0.8);
+            QVERIFY(neutral.committed && negative.committed && positive.committed);
+            QVERIFY(neutral.alpha > 0);
+            QVERIFY2(negative.hash != positive.hash, qPrintable(QStringLiteral("property %1 pointer %2").arg(property).arg(int(type))));
+            QVERIFY(neutral.hash != negative.hash || neutral.hash != positive.hash);
+        }
+        QCOMPARE(paint(-1, -100, type, 0.8).hash, paint(-1, 100, type, 0.8).hash);
+    }
+    // Pressure remains effective when speed is enabled on the same pen path.
+    const auto light = paint(0, -100, input::PointerType::Pen, 0.25);
+    const auto heavy = paint(0, -100, input::PointerType::Pen, 0.9);
+    QVERIFY(light.committed && heavy.committed && heavy.alpha > light.alpha);
 }
 
 void TestCanvasViewport::actualWindowShortcuts()

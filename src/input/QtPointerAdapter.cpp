@@ -1,4 +1,5 @@
 #include "QtPointerAdapter.h"
+#include "AndroidInputTime.h"
 
 #include <QHoverEvent>
 #include <QInputDevice>
@@ -58,6 +59,19 @@ std::uint64_t eventTimestampNs(quint64 qtTimestampMs) noexcept
     const std::uint64_t out = std::max(nowNs, s_lastOutNs);
     s_lastOutNs = out;
     return out;
+}
+
+// Only enabled when the matched patched Android platform plugin supplies
+// Android uptime for touch and tablet events. Other Qt mouse/hover clocks keep
+// the existing platform-neutral anchor.
+std::uint64_t pointerTimestampNs(quint64 timestampMs) noexcept
+{
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    const auto timestamp = androidUptimeMillisecondsToNs(timestampMs);
+    return timestamp ? timestamp : steadyNowNs();
+#else
+    return eventTimestampNs(timestampMs);
+#endif
 }
 
 std::uint32_t translateButtons(Qt::MouseButtons qtButtons) noexcept
@@ -194,7 +208,7 @@ RawPointerEvent QtPointerAdapter::fromTabletEvent(const QTabletEvent* event)
     const QPointingDevice* dev = event->pointingDevice();
     raw.deviceId = deviceIdentifier(dev);
     raw.pointerId = raw.deviceId != 0 ? raw.deviceId : 1;
-    raw.timestampNs = eventTimestampNs(event->timestamp());
+    raw.timestampNs = pointerTimestampNs(event->timestamp());
     raw.pointerType = (event->pointerType() == QPointingDevice::PointerType::Eraser)
         ? PointerType::Eraser
         : PointerType::Pen;
@@ -312,14 +326,14 @@ void QtPointerAdapter::fromTouchEvent(const QTouchEvent* event, std::vector<RawP
 
     const QPointingDevice* dev = event->pointingDevice();
     const std::uint64_t devId = deviceIdentifier(dev);
-    const std::uint64_t tsNs = eventTimestampNs(event->timestamp());
+    const std::uint64_t tsNs = pointerTimestampNs(event->timestamp());
     const auto baseCaps = capabilitiesFromDevice(dev);
 
     for (const QEventPoint& pt : event->points()) {
         RawPointerEvent raw;
         raw.deviceId = devId;
         raw.pointerId = static_cast<std::uint64_t>(pt.id()) + 10000ULL;
-        raw.timestampNs = pt.timestamp() > 0 ? eventTimestampNs(pt.timestamp()) : tsNs;
+        raw.timestampNs = pt.timestamp() > 0 ? pointerTimestampNs(pt.timestamp()) : tsNs;
 
         const QPointingDevice* ptDev = pt.device() ? pt.device() : dev;
         const auto ptType = ptDev ? ptDev->pointerType() : QPointingDevice::PointerType::Finger;

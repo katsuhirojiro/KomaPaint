@@ -4,6 +4,7 @@ add_library(komapaint_input_core STATIC
     PointerInput.h
     SpeedDynamics.h
     SpeedTracker.h
+    AndroidInputTime.h
 )
 
 target_include_directories(komapaint_input_core PUBLIC
@@ -36,3 +37,8 @@ target_link_libraries(komapaint_input PUBLIC
 )
 
 add_library(komapaint::input ALIAS komapaint_input)
+
+# The uptime clock is valid for touch only with our paired Qt Android patch.
+if(ANDROID AND KOMAPAINT_ANDROID_HISTORY_INPUT)
+    target_compile_definitions(komapaint_input PRIVATE KOMAPAINT_ANDROID_HISTORY_INPUT=1)
+endif()
