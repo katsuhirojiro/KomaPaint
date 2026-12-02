@@ -637,7 +637,7 @@ void TestCanvasViewport::touchCancellationDoesNotLeaveStrokeOrCancelPen()
     QPointingDevice device(QStringLiteral("touch"), 1, QInputDevice::DeviceType::TouchScreen,
                            QPointingDevice::PointerType::Finger,
                            QInputDevice::Capability::Position, 10, 0);
-    QTouchEvent cancel(QEvent::TouchCancel, &device, Qt::NoModifier, {});
+    QTouchEvent cancel(QEvent::TouchCancel, &device, Qt::NoModifier, QList<QEventPoint>{});
     QCoreApplication::sendEvent(&view, &cancel);
     QVERIFY(!view.pointerArbiter().strokeActive());
     QVERIFY(!history.strokeActive());
@@ -650,7 +650,7 @@ void TestCanvasViewport::touchCancellationDoesNotLeaveStrokeOrCancelPen()
     down.capabilities.hasPressure = true; down.pressure = 0.8;
     view.injectRawPointerEvent(down);
     QVERIFY(view.pointerArbiter().strokeActive());
-    QTouchEvent unrelated(QEvent::TouchCancel, &device, Qt::NoModifier, {});
+    QTouchEvent unrelated(QEvent::TouchCancel, &device, Qt::NoModifier, QList<QEventPoint>{});
     QCoreApplication::sendEvent(&view, &unrelated);
     QVERIFY(view.pointerArbiter().strokeActive());
     QVERIFY(history.strokeActive());
