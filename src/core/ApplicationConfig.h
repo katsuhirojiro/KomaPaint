@@ -3,6 +3,7 @@
 #include "Version.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QVersionNumber>
 
@@ -66,6 +67,21 @@ public:
     bool compactUi() const;
 
     static QVersionNumber versionNumber();
+
+    // Observe window presses without accepting or redirecting them. Used only
+    // to dismiss the optional menu overlay; drawing keeps its original event.
+    Q_INVOKABLE void watchMenuWindow(QObject* window);
+    Q_INVOKABLE void setMenuPressObservationEnabled(bool enabled) { m_observeMenuPress = enabled; }
+
+signals:
+    void menuWindowPressed(qreal x, qreal y);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    QPointer<QObject> m_menuWindow;
+    bool m_observeMenuPress = false;
 };
 
 }  // namespace komapaint

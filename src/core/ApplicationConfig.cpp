@@ -1,8 +1,12 @@
 #include "ApplicationConfig.h"
 
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <QScreen>
+#include <QTabletEvent>
+#include <QTouchEvent>
 #include <QVersionNumber>
+#include <QWindow>
 
 namespace komapaint {
 
@@ -23,6 +27,43 @@ bool ApplicationConfig::compactUi() const
     if (isMobile()) return true;
     const QScreen* screen = QGuiApplication::primaryScreen();
     return screen && screen->availableGeometry().width() < 900;
+}
+
+void ApplicationConfig::watchMenuWindow(QObject* window)
+{
+    auto* target = qobject_cast<QWindow*>(window);
+    if (m_menuWindow == target) return;
+    if (m_menuWindow) m_menuWindow->removeEventFilter(this);
+    m_menuWindow = target;
+    if (m_menuWindow) m_menuWindow->installEventFilter(this);
+}
+
+bool ApplicationConfig::eventFilter(QObject* watched, QEvent* event)
+{
+    if (m_observeMenuPress && watched == m_menuWindow && event) {
+        QPointF position;
+        bool press = true;
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+            position = static_cast<QMouseEvent*>(event)->position();
+            break;
+        case QEvent::TabletPress:
+            position = static_cast<QTabletEvent*>(event)->position();
+            break;
+        case QEvent::TouchBegin: {
+            const auto* touch = static_cast<QTouchEvent*>(event);
+            if (touch->points().isEmpty()) { press = false; break; }
+            position = touch->points().front().position();
+            break;
+        }
+        default:
+            press = false;
+            break;
+        }
+        if (press) emit menuWindowPressed(position.x(), position.y());
+    }
+    // Never consume, synthesize or alter the input event.
+    return QObject::eventFilter(watched, event);
 }
 
 QVersionNumber ApplicationConfig::versionNumber()

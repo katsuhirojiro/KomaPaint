@@ -50,7 +50,28 @@ ApplicationWindow {
     property bool desktopAutoHideMenu: settingIsTrue("ui/autoHideMenu", false)
     readonly property bool autoHideApplicationMenu: Qt.platform.os === "android" || desktopAutoHideMenu
     property bool menuExpanded: false
-    onAutoHideApplicationMenuChanged: if (!autoHideApplicationMenu) menuExpanded = false
+    onAutoHideApplicationMenuChanged: {
+        if (!autoHideApplicationMenu) menuExpanded = false
+        App.setMenuPressObservationEnabled(autoHideApplicationMenu && menuExpanded)
+    }
+    onMenuExpandedChanged: App.setMenuPressObservationEnabled(autoHideApplicationMenu && menuExpanded)
+    function applicationMenuPopupOpen() {
+        for (let i = 0; i < menuBar.count; ++i) {
+            const menu = menuBar.menuAt(i)
+            if (menu && menu.visible) return true
+        }
+        return false
+    }
+    Connections {
+        target: App
+        function onMenuWindowPressed(x, y) {
+            // Popup entries live in the window overlay, not inside menuHost.
+            // Let their normal dispatch finish; the menu's closed callback
+            // below handles dismissal without stealing an action.
+            if (root.applicationMenuPopupOpen()) return
+            if (y > menuHost.height + menuReveal.height) root.menuExpanded = false
+        }
+    }
     property bool allowCloseWithArtwork: false
     function requestNewDocument() {
         newProjectDialog.open()
@@ -625,6 +646,7 @@ ApplicationWindow {
             Dock.setAreaCollapsed("right", true)
         }
         root.loadThemePreferences()
+        App.watchMenuWindow(root)
         Qt.callLater(function() { root.beginRecoverySetup() })
     }
 
@@ -634,19 +656,8 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // Passive observation does not steal the canvas or controls' gesture.
-        // The menu overlays the toolbar on Android: collapsing it while a
-        // stroke starts therefore never moves the canvas underneath the pen.
-        TapHandler {
-            enabled: root.autoHideApplicationMenu && root.menuExpanded
-            acceptedButtons: Qt.LeftButton
-            gesturePolicy: TapHandler.DragThreshold
-            onPressedChanged: {
-                if (pressed && point.position.y > menuHost.height + menuReveal.height)
-                    root.menuExpanded = false
-            }
-        }
-
+        // The window-level observer never consumes input. The menu overlays
+        // the toolbar, so hiding it cannot move the canvas under the pen.
         Item {
             id: menuHost
             objectName: "applicationMenuHost"
@@ -695,6 +706,18 @@ ApplicationWindow {
         MenuBar {
             id: menuBar
             objectName: "applicationMenuBar"
+            Component.onCompleted: {
+                for (let i = 0; i < count; ++i) {
+                    const menu = menuAt(i)
+                    if (!menu) continue
+                    menu.closed.connect(function() {
+                        Qt.callLater(function() {
+                            if (root.autoHideApplicationMenu && !root.applicationMenuPopupOpen())
+                                root.menuExpanded = false
+                        })
+                    })
+                }
+            }
             width: Math.max(menuReveal.width, implicitWidth)
             height: KP.menubarHeight
             y: menuReveal.height - height

@@ -742,6 +742,9 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
     QTRY_VERIFY(fileMenu->property("visible").toBool());
     QTest::keyClick(app.window, Qt::Key_Escape);
     QTRY_VERIFY(!fileMenu->property("visible").toBool());
+    QTRY_VERIFY(!app.root->property("menuExpanded").toBool());
+    click(app.window, handle);
+    QTRY_VERIFY(app.root->property("menuExpanded").toBool());
 
     // An outside tap both dismisses the menu and reaches its original target.
     click(app.window, create);
