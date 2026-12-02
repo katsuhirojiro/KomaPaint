@@ -124,6 +124,7 @@ private slots:
     void startsAndReturnsToAnEmptyWorkspace();
     void sessionRestoresProjectsAndLayoutAtStartup();
     void toolbarOpenAndSaveAreConnected();
+    void androidMenuRevealDoesNotMoveOrBlockWorkspace();
 
 private:
     bool start(Running& app, const QString& settingsName, const QString& recovery, const QString& session,
@@ -687,6 +688,46 @@ void TestWorkspaceUi::toolbarOpenAndSaveAreConnected()
     QSignalSpy clicked(open, SIGNAL(clicked()));
     click(app.window, open);
     QCOMPARE(clicked.size(), 1);
+}
+
+void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
+{
+    QTemporaryDir dir; QVERIFY(dir.isValid());
+    Running app;
+    QVERIFY(start(app, QStringLiteral("WorkspaceUiAndroidMenu"), dir.filePath(QStringLiteral("recovery")),
+                  dir.filePath(QStringLiteral("session.json"))));
+    // Exercise the Android shell on desktop CI without changing the platform.
+    QVERIFY(app.root->setProperty("androidAutoHideMenu", true));
+    auto* handle = findInWindow(app.window, QStringLiteral("androidMenuHandle"));
+    auto* reveal = findInWindow(app.window, QStringLiteral("applicationMenuReveal"));
+    auto* create = findInWindow(app.window, QStringLiteral("emptyWorkspaceNewProjectButton"));
+    auto* empty = findInWindow(app.window, QStringLiteral("emptyWorkspace"));
+    QVERIFY(handle && reveal && create && empty);
+    QTRY_VERIFY(handle->isVisible());
+    QTRY_COMPARE(reveal->height(), 0.0);
+    const QPointF workspacePosition = empty->mapToScene(QPointF(0, 0));
+    click(app.window, handle);
+    QTRY_VERIFY(app.root->property("androidMenuExpanded").toBool());
+    QTRY_VERIFY(reveal->height() > 20);
+    QCOMPARE(empty->mapToScene(QPointF(0, 0)), workspacePosition);
+
+    // It is the same File menu as desktop, not replacement open/save buttons.
+    auto* fileEntry = findInWindow(app.window, QStringLiteral("applicationMenuEntry_File"));
+    auto* fileMenu = app.root->findChild<QObject*>(QStringLiteral("applicationFileMenu"));
+    QVERIFY(fileEntry && fileMenu);
+    click(app.window, fileEntry);
+    QTRY_VERIFY(fileMenu->property("visible").toBool());
+    QTest::keyClick(app.window, Qt::Key_Escape);
+    QTRY_VERIFY(!fileMenu->property("visible").toBool());
+
+    // An outside tap both dismisses the menu and reaches its original target.
+    click(app.window, create);
+    QTRY_VERIFY(!app.root->property("androidMenuExpanded").toBool());
+    auto* dialog = app.root->findChild<QObject*>(QStringLiteral("newProjectDialog"));
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QTRY_COMPARE(reveal->height(), 0.0);
+    QCOMPARE(empty->mapToScene(QPointF(0, 0)), workspacePosition);
 }
 
 QTEST_MAIN(TestWorkspaceUi)

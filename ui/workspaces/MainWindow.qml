@@ -45,6 +45,10 @@ ApplicationWindow {
     palette.dark: KP.border
     palette.light: KP.borderLight
 
+    // Android uses the same menus as desktop, revealed by a small top handle.
+    // Kept separate from compact layout so narrow desktop windows are unchanged.
+    property bool androidAutoHideMenu: Qt.platform.os === "android"
+    property bool androidMenuExpanded: false
     property bool allowCloseWithArtwork: false
     function requestNewDocument() {
         newProjectDialog.open()
@@ -627,16 +631,70 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // ------------------------------------------------------- Application menu
-        // Menus have a dedicated band above the command bar.
-        // Qt Quick menus cannot render `&` mnemonics, so the labels
-        // are shown as written ('File', not '&File') instead of leaking the raw
-        // ampersand into the interface.
+        // Passive observation does not steal the canvas or controls' gesture.
+        // The menu overlays the toolbar on Android: collapsing it while a
+        // stroke starts therefore never moves the canvas underneath the pen.
+        TapHandler {
+            enabled: root.androidAutoHideMenu && root.androidMenuExpanded
+            acceptedButtons: Qt.LeftButton
+            gesturePolicy: TapHandler.DragThreshold
+            onPressedChanged: {
+                if (pressed && point.position.y > menuHost.height + menuReveal.height)
+                    root.androidMenuExpanded = false
+            }
+        }
+
+        Item {
+            id: menuHost
+            objectName: "applicationMenuHost"
+            z: 2
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.androidAutoHideMenu ? 26 : (root.compact ? 0 : KP.menubarHeight)
+            visible: root.androidAutoHideMenu || !root.compact
+
+            Rectangle {
+                id: menuHandle
+                objectName: "androidMenuHandle"
+                visible: root.androidAutoHideMenu
+                width: parent.width
+                height: 26
+                color: KP.menubarBg
+                Text {
+                    anchors.centerIn: parent
+                    text: root.androidMenuExpanded ? qsTr("Hide menu  ▲") : qsTr("Menu  ▾")
+                    color: KP.textMuted
+                    font.pixelSize: KP.fontM
+                    font.family: KP.fontUi
+                }
+                TapHandler { onTapped: root.androidMenuExpanded = !root.androidMenuExpanded }
+            }
+
+            // Reserve only the handle in the layout. This clipped overlay
+            // slides over the toolbar instead of resizing the painting area.
+            Item {
+                id: menuReveal
+                objectName: "applicationMenuReveal"
+                y: root.androidAutoHideMenu ? menuHandle.height : 0
+                width: parent.width
+                height: root.androidAutoHideMenu ? (root.androidMenuExpanded ? KP.menubarHeight : 0) : KP.menubarHeight
+                clip: true
+                Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.InOutQuad } }
+
+                Flickable {
+                    anchors.fill: parent
+                    contentWidth: Math.max(width, menuBar.implicitWidth)
+                    contentHeight: height
+                    flickableDirection: Flickable.HorizontalFlick
+                    interactive: root.androidAutoHideMenu && contentWidth > width
+                    clip: true
+
+        // Qt Quick menus cannot render `&` mnemonics in this style.
         MenuBar {
             id: menuBar
-            visible: !root.compact
-            Layout.fillWidth: true
-            Layout.preferredHeight: KP.menubarHeight
+            objectName: "applicationMenuBar"
+            width: Math.max(menuReveal.width, implicitWidth)
+            height: KP.menubarHeight
+            y: menuReveal.height - height
             padding: 0
             leftPadding: KP.gapS
             rightPadding: KP.gapM
@@ -657,6 +715,7 @@ ApplicationWindow {
 
             delegate: MenuBarItem {
                 id: mbi
+                objectName: "applicationMenuEntry_" + text.replace(/&/g, "")
                 contentItem: Text {
                     text: mbi.text.replace(/&/g, "")
                     color: mbi.highlighted ? KP.text : KP.textMuted
@@ -682,6 +741,7 @@ ApplicationWindow {
             }
 
             KpMenu {
+                objectName: "applicationFileMenu"
                 title: qsTr("&File")
                 KpMenuItem {
                     text: qsTr("&New...") + root.menuShortcutSuffix("file.new")
@@ -1044,7 +1104,9 @@ ApplicationWindow {
                 }
             }
         }
-
+                }
+            }
+        }
 
         // ---------------------------------------------------------- Command bar
         MainToolbar {
