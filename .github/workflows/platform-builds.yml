@@ -20,15 +20,71 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
+    inputs:
+      artifact_hash_only:
+        description: Verify the existing Android APK artifact without rebuilding
+        type: boolean
+        default: false
+      artifact_run_id:
+        description: Source run ID for Android APK verification
+        type: string
+        default: ''
+      expected_commit:
+        description: Exact source commit for Android APK verification
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 env:
   QT_VERSION: 6.8.3
 
 jobs:
+  verify-existing-android-apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.artifact_hash_only
+    name: Verify existing Android APK artifact
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify source run and successful Android build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.artifact_run_id }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          REPO: ${{ github.repository }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .head_sha)" = "$EXPECTED_COMMIT"
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "Android arm64-v8a build and APK" and .conclusion == "success") | .id' | grep -q .
+      - uses: actions/download-artifact@v4
+        with:
+          name: KomaPaint-Android-arm64-v8a
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+          path: verified-apk
+      - name: Check recorded hash and compute APK digest
+        id: digest
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          RUN_ID: ${{ inputs.artifact_run_id }}
+        run: |
+          cd verified-apk
+          sha256sum --check SHA256SUMS-android.txt
+          hash=$(sha256sum KomaPaint-android-arm64-v8a-debug.apk | cut -d' ' -f1)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          printf 'source commit: %s\nsource run: %s\nsha256: %s\n' "$EXPECTED_COMMIT" "$RUN_ID" "$hash" > verification.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APK-SHA256-${{ steps.digest.outputs.hash }}
+          path: verified-apk/verification.txt
+          if-no-files-found: error
+          retention-days: 14
+
   macos:
+    if: github.event_name != 'workflow_dispatch' || !inputs.artifact_hash_only
     name: macOS ${{ matrix.arch }} build and packaged smoke
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -109,6 +165,7 @@ jobs:
           retention-days: 14
 
   android:
+    if: github.event_name != 'workflow_dispatch' || !inputs.artifact_hash_only
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -274,7 +331,7 @@ jobs:
 
   android-emulator:
     name: Android x86_64 emulator runtime smoke
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.artifact_hash_only
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
