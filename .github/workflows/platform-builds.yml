@@ -192,11 +192,25 @@ jobs:
           cmake --build build-android --target apk --parallel 3 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            diagnostics=$(grep -E 'error:|fatal error|FAILED:' build.log | tail -25 | tr '\n' ' ' | cut -c1-3500)
-            [ -n "$diagnostics" ] || diagnostics=$(tail -30 build.log | tr '\n' ' ' | cut -c1-3500)
+            # Ninja prints a terse FAILED: line for the apk target; the actual
+            # Gradle/androiddeployqt cause is in the lines that follow it.
+            matches=$(grep -E 'error:|fatal error|FAILED:|FAILURE:|Caused by|What went wrong' build.log | tail -20)
+            tail_context=$(tail -40 build.log)
+            diagnostics=$(printf '%s\n-- tail --\n%s' "$matches" "$tail_context" | tr '\n' ' ' | cut -c1-6000)
             echo "::error title=Android build diagnostics::$diagnostics"
             exit "$status"
           fi
+
+      - name: Upload Android build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-arm64-build-log
+          path: |
+            build.log
+            configure.log
+          if-no-files-found: warn
+          retention-days: 5
 
       - name: Record the packaged APK
         run: |
@@ -300,11 +314,23 @@ jobs:
           cmake --build build-android --target apk --parallel 3 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            diagnostics=$(grep -E 'error:|fatal error|FAILED:' build.log | tail -25 | tr '\n' ' ' | cut -c1-3500)
-            [ -n "$diagnostics" ] || diagnostics=$(tail -30 build.log | tr '\n' ' ' | cut -c1-3500)
-            echo "::error title=Android build diagnostics::$diagnostics"
+            matches=$(grep -E 'error:|fatal error|FAILED:|FAILURE:|Caused by|What went wrong' build.log | tail -20)
+            tail_context=$(tail -40 build.log)
+            diagnostics=$(printf '%s\n-- tail --\n%s' "$matches" "$tail_context" | tr '\n' ' ' | cut -c1-6000)
+            echo "::error title=Android emulator build diagnostics::$diagnostics"
             exit "$status"
           fi
+
+      - name: Upload Android emulator build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-emulator-build-log
+          path: |
+            build.log
+            configure.log
+          if-no-files-found: warn
+          retention-days: 5
 
       - name: Enable KVM for the emulator
         run: |
