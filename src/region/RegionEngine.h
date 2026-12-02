@@ -192,7 +192,6 @@ private:
     std::vector<std::uint8_t> m_workBarrier;
     std::vector<std::uint8_t> m_workUncertain;
     std::vector<std::uint8_t> m_workBoundary;
-    std::vector<std::int64_t> m_workQueue;
 };
 
 } // namespace komapaint::region

@@ -276,6 +276,51 @@ void testDefault256TileStoreSmartFill()
     assert(res.coverageAt(420, 420) == 0);
 }
 
+void testFloodFrontierAndSmartLeakClassification()
+{
+    constexpr int W = 260, H = 100;
+    SparseTileStore blank(W, H, 256);
+    ReferenceSet refs;
+    refs.docWidth = W;
+    refs.docHeight = H;
+    refs.layersTopFirst.push_back({&blank, &blank, {}, blank.dirtyVersion(),
+                                   1.0, BlendMode::Normal, true, true, true});
+    RegionEngine engine;
+    FillParams conventional;
+    conventional.areaScaling = 0;
+    conventional.antialiasing = false;
+    conventional.colorBleeding = false;
+    auto full = engine.computeConventionalFill(refs, 129, 50, conventional);
+    assert(full.filledPixels == W * H);
+    assert(full.coverageAt(0, 0) == 255 && full.coverageAt(259, 99) == 255);
+
+    SmartFillParams smart;
+    smart.gapTolerance = 0;
+    smart.areaScaling = 0;
+    smart.antialiasing = false;
+    smart.colorBleeding = false;
+    smart.edgeQuality = 0;
+    auto open = engine.computeSmartFill(refs, 129, 50, smart);
+    assert(open.filledPixels == W * H);
+    assert(open.status == RegionStatus::AmbiguousLeak);
+    assert(open.confidence == 0.35);
+
+    // The classification uses the total number visited, not remaining queue
+    // entries. It must also not leak the previous invocation's count.
+    SparseTileStore wall(W, H, 256);
+    for (int y = 0; y < H; ++y) wall.setPixel({60, y}, 0xff000000U);
+    refs.layersTopFirst[0] = {&wall, &wall, {}, wall.dirtyVersion(),
+                              1.0, BlendMode::Normal, true, true, true};
+    auto small = engine.computeSmartFill(refs, 10, 10, smart);
+    assert(small.status == RegionStatus::Enclosed);
+    assert(small.coverageAt(10, 10) == 255 && small.coverageAt(100, 50) == 0);
+    refs.layersTopFirst[0] = {&blank, &blank, {}, blank.dirtyVersion(),
+                              1.0, BlendMode::Normal, true, true, true};
+    auto again = engine.computeSmartFill(refs, 129, 50, smart);
+    assert(again.status == RegionStatus::AmbiguousLeak);
+    assert(again.coverage == open.coverage);
+}
+
 } // namespace
 
 int main()
@@ -285,6 +330,7 @@ int main()
     testColoredAndMultiLayerAndCacheInvalidation();
     testProtectedRegionAndMagneticLasso();
     testDefault256TileStoreSmartFill();
+    testFloodFrontierAndSmartLeakClassification();
     std::cout << "TestRegionEngine PASSED\n";
     return 0;
 }

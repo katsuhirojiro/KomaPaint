@@ -1,6 +1,7 @@
 #include "RegionEngine.h"
 
 #include <algorithm>
+#include <deque>
 #include <cmath>
 #include <limits>
 #include <queue>
@@ -723,12 +724,14 @@ RegionResult RegionEngine::computeConventionalFill(const ReferenceSet& refs,
     m_workBarrier[seedIdx] = 0; // Seed itself is always fillable if inside selection.
 
     if (params.contiguous) {
-        m_workQueue.clear();
-        m_workQueue.push_back(static_cast<std::int64_t>(seedIdx));
+        // Keep only the pending frontier, not every pixel already visited.
+        // FIFO order remains identical to the previous vector-backed queue.
+        std::deque<std::int64_t> queue;
+        queue.push_back(static_cast<std::int64_t>(seedIdx));
         m_workVisited[seedIdx] = 255;
-        std::size_t head = 0;
-        while (head < m_workQueue.size()) {
-            const std::int64_t cur = m_workQueue[head++];
+        while (!queue.empty()) {
+            const std::int64_t cur = queue.front();
+            queue.pop_front();
             const std::int64_t cx = cur % winW;
             const std::int64_t cy = cur / winW;
             const std::int64_t nx[4] = {cx - 1, cx + 1, cx, cx};
@@ -738,7 +741,7 @@ RegionResult RegionEngine::computeConventionalFill(const ReferenceSet& refs,
                 const std::size_t nidx = static_cast<std::size_t>(ny[k] * winW + nx[k]);
                 if (m_workVisited[nidx] || m_workBarrier[nidx]) continue;
                 m_workVisited[nidx] = 255;
-                m_workQueue.push_back(static_cast<std::int64_t>(nidx));
+                queue.push_back(static_cast<std::int64_t>(nidx));
             }
         }
     } else {
@@ -1024,13 +1027,15 @@ RegionResult RegionEngine::computeSmartFill(const ReferenceSet& refs,
     m_workBarrier[seedIdx] = 0;
 
     bool touchedOuterEdge = false;
+    std::size_t visitedCount = 0;
     if (params.contiguous) {
-        m_workQueue.clear();
-        m_workQueue.push_back(static_cast<std::int64_t>(seedIdx));
+        std::deque<std::int64_t> queue;
+        queue.push_back(static_cast<std::int64_t>(seedIdx));
         m_workVisited[seedIdx] = 255;
-        std::size_t head = 0;
-        while (head < m_workQueue.size()) {
-            const std::int64_t cur = m_workQueue[head++];
+        visitedCount = 1;
+        while (!queue.empty()) {
+            const std::int64_t cur = queue.front();
+            queue.pop_front();
             const std::int64_t cx = cur % winW;
             const std::int64_t cy = cur / winW;
             if (cx == 0 || cy == 0 || cx == winW - 1 || cy == winH - 1) {
@@ -1043,7 +1048,8 @@ RegionResult RegionEngine::computeSmartFill(const ReferenceSet& refs,
                 const std::size_t nidx = static_cast<std::size_t>(ny[k] * winW + nx[k]);
                 if (m_workVisited[nidx] || m_workBarrier[nidx]) continue;
                 m_workVisited[nidx] = 255;
-                m_workQueue.push_back(static_cast<std::int64_t>(nidx));
+                queue.push_back(static_cast<std::int64_t>(nidx));
+                ++visitedCount;
             }
         }
     } else {
@@ -1114,7 +1120,7 @@ RegionResult RegionEngine::computeSmartFill(const ReferenceSet& refs,
 
     RegionStatus status = RegionStatus::Enclosed;
     double confidence = 0.96;
-    if (touchedOuterEdge && m_workQueue.size() > static_cast<std::size_t>(winW * winH) / 2) {
+    if (touchedOuterEdge && visitedCount > total / 2) {
         // Flood escaped across outer border into most of the canvas: mark ambiguous leak!
         status = RegionStatus::AmbiguousLeak;
         confidence = 0.35;
