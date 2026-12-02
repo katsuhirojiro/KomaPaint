@@ -13,6 +13,8 @@
 #include <QQmlContext>
 #include <QQmlComponent>
 #include <QQuickWindow>
+#include <QPointingDevice>
+#include <QTouchEvent>
 #include <QSGRendererInterface>
 #include <algorithm>
 #include "canvas/CanvasDocument.h"
@@ -55,6 +57,7 @@ private slots:
     void largestBrushStrokesAndPressure();
     void compositeCacheAccounting();
     void qmlMouseStroke();
+    void touchCancellationDoesNotLeaveStrokeOrCancelPen();
     void speedDynamicsSettingsRoundTrip();
     void actualWindowShortcuts();
 };
@@ -602,6 +605,55 @@ void TestCanvasViewport::qmlMouseStroke()
     workspace.history()->redo(); canvas->refreshNow();
     QCOMPARE(tiles.pixel({static_cast<int>(point.x()) + 25, static_cast<int>(point.y())}).value(), after);
     delete root;
+}
+
+void TestCanvasViewport::touchCancellationDoesNotLeaveStrokeOrCancelPen()
+{
+    CanvasDocument doc;
+    doc.setSize(QSize(256, 256));
+    UndoStack history;
+    BrushSettings brush;
+    CanvasViewport view;
+    view.setWidth(256); view.setHeight(256);
+    view.setDocument(&doc); view.setHistory(&history); view.setBrushSettings(&brush);
+    view.setActiveTool(QStringLiteral("brush"));
+    auto config = view.pointerArbiter().config();
+    config.touchMode = input::TouchCanvasMode::AllowAll;
+    view.pointerArbiter().setConfig(config);
+    const auto p = view.documentToViewport(128, 128);
+    input::RawPointerEvent down;
+    down.deviceId = 7; down.pointerId = 7;
+    down.timestampNs = 1000000000ULL;
+    down.phase = input::PointerPhase::Down;
+    down.pointerType = input::PointerType::Touch;
+    down.backend = input::InputBackend::QtNative;
+    down.viewX = p.x(); down.viewY = p.y(); down.buttons = input::PrimaryButton;
+    view.injectRawPointerEvent(down);
+    QVERIFY(view.pointerArbiter().strokeActive());
+    QVERIFY(history.strokeActive());
+    auto* layer = doc.layers()->layerAt(0);
+    QVERIFY(layer->tiles().pixel({128, 128}).value_or(0) != 0);
+    QPointingDevice device(QStringLiteral("touch"), 1, QInputDevice::DeviceType::TouchScreen,
+                           QPointingDevice::PointerType::Finger,
+                           QInputDevice::Capability::Position, 10, 0);
+    QTouchEvent cancel(QEvent::TouchCancel, &device, Qt::NoModifier, {});
+    QCoreApplication::sendEvent(&view, &cancel);
+    QVERIFY(!view.pointerArbiter().strokeActive());
+    QVERIFY(!history.strokeActive());
+    QCOMPARE(layer->tiles().pixel({128, 128}).value_or(0), 0U);
+
+    // An unrelated finger cancellation must not discard an active pen stroke.
+    down.deviceId = 8; down.pointerId = 8; down.timestampNs += 1000000;
+    down.pointerType = input::PointerType::Pen;
+    down.backend = input::InputBackend::AndroidStylus;
+    down.capabilities.hasPressure = true; down.pressure = 0.8;
+    view.injectRawPointerEvent(down);
+    QVERIFY(view.pointerArbiter().strokeActive());
+    QTouchEvent unrelated(QEvent::TouchCancel, &device, Qt::NoModifier, {});
+    QCoreApplication::sendEvent(&view, &unrelated);
+    QVERIFY(view.pointerArbiter().strokeActive());
+    QVERIFY(history.strokeActive());
+    view.cancelStroke();
 }
 
 void TestCanvasViewport::actualWindowShortcuts()

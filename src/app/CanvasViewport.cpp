@@ -1713,6 +1713,17 @@ void CanvasViewport::keyPressEvent(QKeyEvent* e)
 void CanvasViewport::touchEvent(QTouchEvent* e)
 {
     if (!e) return;
+    // TouchCancel commonly carries no points. Do not leave a finger stroke or
+    // navigation grab latched just because there is no sample to adapt. A
+    // separate active pen must not be cancelled by an unrelated finger.
+    if (e->type() == QEvent::TouchCancel) {
+        m_touchNavActive = false;
+        m_touchAnchors = {};
+        if (m_arbiter.strokeActive() && m_arbiter.activePointerType() == input::PointerType::Touch)
+            cancelStroke();
+        e->accept();
+        return;
+    }
     input::QtPointerAdapter::fromTouchEvent(e, m_touchScratch);
     if (m_touchScratch.empty()) {
         e->ignore();
