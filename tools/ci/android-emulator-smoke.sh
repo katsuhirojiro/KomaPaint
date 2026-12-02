@@ -78,9 +78,13 @@ if [ ! -s android-app-log.txt ]; then
 fi
 
 found=0
-for _ in $(seq 1 90); do
+for i in $(seq 1 90); do
     if adb shell run-as "$PKG" test -f files/verification/smoke-report.txt; then
         found=1
+        break
+    fi
+    if ! adb shell pidof "$PKG" >/dev/null 2>&1; then
+        stage "process exited while waiting (iteration $i)"
         break
     fi
     sleep 2
