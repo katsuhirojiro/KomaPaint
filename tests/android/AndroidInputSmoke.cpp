@@ -21,14 +21,17 @@ struct Frame { QEvent::Type type; QPointF pos; ulong timestamp; qreal pressure; 
 class Capture final : public QObject {
 public:
     QList<Frame> frames;
-    bool eventFilter(QObject*, QEvent* event) override {
+    QList<Frame> windowFrames;
+    QObject* window = nullptr;
+    bool eventFilter(QObject* watched, QEvent* event) override {
         if (event->type() != QEvent::TouchBegin && event->type() != QEvent::TouchUpdate &&
             event->type() != QEvent::TouchEnd && event->type() != QEvent::TouchCancel) return false;
         auto* touch = static_cast<QTouchEvent*>(event);
-        if (event->type() == QEvent::TouchCancel) frames.append({event->type(), {}, touch->timestamp(), 0});
+        auto& output = watched == window ? windowFrames : frames;
+        if (event->type() == QEvent::TouchCancel) output.append({event->type(), {}, touch->timestamp(), 0});
         else if (!touch->points().isEmpty()) {
             const auto& point = touch->points().first();
-            frames.append({event->type(), point.position(), touch->timestamp(), point.pressure()});
+            output.append({event->type(), point.position(), touch->timestamp(), point.pressure()});
         }
         return false;
     }
@@ -44,6 +47,8 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     settings->setTouchMode(QStringLiteral("allow_all"));
     canvas->setActiveTool(QStringLiteral("brush"));
     Capture capture;
+    capture.window = window;
+    window->installEventFilter(&capture);
     canvas->installEventFilter(&capture);
     const QPointF start(canvas->width() / 2.0 - 30.25, canvas->height() / 2.0 - 20.125);
     const QPointF scene = canvas->mapToScene(start);
@@ -72,7 +77,11 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     drain.exec();
     settings->setTouchMode(oldMode);
     if (capture.frames.size() != 7)
-        return QStringLiteral("Expected 7 touch lifecycle events, got %1").arg(capture.frames.size());
+        return QStringLiteral("Expected 7 canvas touch events, got %1; window events=%2 first=%3,%4; scene=%5,%6 dpr=%7")
+            .arg(capture.frames.size()).arg(capture.windowFrames.size())
+            .arg(capture.windowFrames.isEmpty() ? -1 : capture.windowFrames.first().pos.x())
+            .arg(capture.windowFrames.isEmpty() ? -1 : capture.windowFrames.first().pos.y())
+            .arg(scene.x()).arg(scene.y()).arg(scale);
     const QPointF expected[] = {start, start + QPointF(10.25, 0), start + QPointF(10.25, 18.75),
                                 start + QPointF(25.5, 18.75), start + QPointF(30.5, 18.75)};
     const qreal pressure[] = {0.3, 0.4, 0.6, 0.8, 0.0};

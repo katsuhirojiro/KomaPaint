@@ -419,6 +419,13 @@ void KomaPaintApp::runSmokeVerification()
                   .arg(canvas->width()).arg(canvas->height());
 
 #if defined(KOMAPAINT_ANDROID_INPUT_SELFTEST)
+    // A first-run recovery popup is modal and would correctly intercept the
+    // synthetic touch instead of allowing it to reach the canvas.
+    if (auto* recoveryDialog = m_window->findChild<QObject*>(QStringLiteral("recoverySettingsDialog")))
+        QMetaObject::invokeMethod(recoveryDialog, "close");
+    QEventLoop closeWait;
+    QTimer::singleShot(300, &closeWait, &QEventLoop::quit);
+    closeWait.exec();
     const QString inputError = verifyAndroidMotionHistory(m_window, canvas);
     if (!inputError.isEmpty()) { fail(inputError); return; }
     report << QStringLiteral("2b. Android historical MotionEvent path, turn and cancellation verified.");
