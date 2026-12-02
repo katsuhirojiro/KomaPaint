@@ -458,6 +458,7 @@ jobs:
             android-packages.txt
             android-runas.txt
             android-app-log.txt
+            android-app-log-after.txt
             android-crash-context.txt
             android-files.txt
             android-package-info.txt

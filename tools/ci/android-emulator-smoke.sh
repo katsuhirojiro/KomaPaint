@@ -87,6 +87,12 @@ for _ in $(seq 1 90); do
 done
 stage "report_found=$found"
 
+pid=$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')
+stage "pid_after_wait=${pid:-<none>}"
+if [ -n "${pid:-}" ]; then
+    adb logcat -d --pid="$pid" > android-app-log-after.txt 2>&1 || true
+fi
+
 adb shell run-as "$PKG" cat files/verification/smoke-report.txt > android-smoke-report.txt 2>&1 || true
 cat android-smoke-report.txt || true
 
