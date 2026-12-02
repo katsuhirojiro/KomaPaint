@@ -24,11 +24,13 @@ public:
     QList<Frame> frames;
     QList<Frame> windowFrames;
     QList<Frame> penFrames;
+    QList<Frame> windowPenFrames;
     QObject* window = nullptr;
     bool eventFilter(QObject* watched, QEvent* event) override {
-        if (watched != window && (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove || event->type() == QEvent::TabletRelease)) {
+        if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove || event->type() == QEvent::TabletRelease) {
             auto* tablet = static_cast<QTabletEvent*>(event);
-            penFrames.append({event->type(), tablet->position(), tablet->timestamp(), tablet->pressure()});
+            auto& output = watched == window ? windowPenFrames : penFrames;
+            output.append({event->type(), tablet->position(), tablet->timestamp(), tablet->pressure()});
             return false;
         }
         if (event->type() != QEvent::TouchBegin && event->type() != QEvent::TouchUpdate &&
@@ -112,8 +114,13 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
         capture.frames[5].type != QEvent::TouchBegin || capture.frames[6].type != QEvent::TouchCancel ||
         canvas->pointerArbiter().strokeActive())
         return QStringLiteral("Touch lifecycle or cancellation was not preserved");
-    if (capture.penFrames.size() != 5)
-        return QStringLiteral("Expected 5 stylus lifecycle events, got %1").arg(capture.penFrames.size());
+    if (capture.penFrames.size() != 5) {
+        QStringList out;
+        for (const auto& frame : capture.windowPenFrames)
+            out << QStringLiteral("%1@%2(%3,%4)").arg(int(frame.type)).arg(frame.timestamp).arg(frame.pos.x()).arg(frame.pos.y());
+        return QStringLiteral("Expected 5 canvas stylus events, got %1; window pen events=%2: [%3]")
+            .arg(capture.penFrames.size()).arg(capture.windowPenFrames.size()).arg(out.join(u' '));
+    }
     for (int i = 0; i < 5; ++i) {
         const auto penExpected = expected[i] + QPointF(0, 35);
         if (std::hypot(capture.penFrames[i].pos.x() - penExpected.x(),
@@ -126,6 +133,10 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     }
     if (capture.penFrames.first().type != QEvent::TabletPress || capture.penFrames.last().type != QEvent::TabletRelease)
         return QStringLiteral("Stylus lifecycle was not preserved");
+    const auto& telemetry = canvas->pointerArbiter().telemetry();
+    if (!telemetry.hasLastSample() ||
+        telemetry.lastSample().timestampNs != quint64(capture.penFrames.last().timestamp) * 1000000ULL)
+        return QStringLiteral("Android uptime did not reach the production pointer arbiter");
     auto* document = qobject_cast<CanvasDocument*>(canvas->document());
     const QPointF turn = canvas->viewportToDocument(expected[2].x(), expected[2].y());
     const auto pixel = document->layers()->layerAt(0)->tiles().pixel({qint64(std::floor(turn.x())), qint64(std::floor(turn.y()))});
