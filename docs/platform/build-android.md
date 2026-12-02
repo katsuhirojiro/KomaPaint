@@ -44,8 +44,27 @@ Production signing is deliberately not part of this foundation.
 The APK target is verified by CI, not just configured: run
 [46814494545](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46814494545)
 compiled and packaged `android-build/build/outputs/apk/debug/*.apk` for
-arm64-v8a and uploaded it as `KomaPaint-Android-arm64-v8a` (17 MB). It has not
-been installed on a physical device.
+arm64-v8a and uploaded it as `KomaPaint-Android-arm64-v8a`. It has not been
+installed on a physical device.
+
+The x86_64 build is additionally launched in CI's emulator job. Run
+[46844300947](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46844300947)
+installed the APK on an API 34 Pixel 6 image and the in-app verification
+printed `PASS:` after opening the real QML window, painting, erasing, saving,
+closing/reopening and importing an image. Trigger it with
+`gh workflow run "macOS and Android Platform Builds" --ref <branch>`; it is
+skipped on push runs.
+
+### Two Android-specific requirements
+
+* `apps/desktop/CMakeLists.txt` sets `QT_QML_ROOT_PATH` to `ui/`. The QML is
+  compiled into the executable, so without that hint `androiddeployqt` scans
+  no QML and ships QtQuick.Controls' libraries without its QML module or
+  plugin — `MainWindow.qml` then fails to load and the process exits with
+  code 255.
+* `apps/desktop/main.cpp` routes the Qt message handler to `liblog` on
+  Android. stderr is invisible there, so `adb logcat -s KomaPaint` is the
+  supported way to read startup and QML diagnostics.
 
 ## Runtime smoke verification
 

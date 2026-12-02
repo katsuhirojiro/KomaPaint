@@ -59,16 +59,18 @@ launched in an emulator without ever touching a physical device.
 | Target | Compiled | Packaged | Launched from package | Emulator | Device | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | Windows x64 | Yes | Yes (staged ZIP + `windeployqt`) | Yes (packaged smoke) | n/a | Not claimed | `windows-build.yml` run [46814494256](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46814494256) (2026-11-18): full test and benchmark suite, packaged launch, smoke verification. |
-| macOS arm64 | Yes | Yes (`.app` after `macdeployqt`) | Yes (native Cocoa smoke `PASS:`) | n/a | Not claimed | `platform-builds.yml` run [46814494545](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46814494545), artifact `KomaPaint-macOS-arm64` (132 MB) with the smoke log and report. |
-| macOS x86_64 | Yes | Yes (`.app` after `macdeployqt`) | Yes (native Cocoa smoke `PASS:`) | n/a | Not claimed | Same run, artifact `KomaPaint-macOS-x86_64` (132 MB). Built on an Intel runner, not as a universal binary. |
-| Android arm64-v8a | Yes | Yes (debug APK) | Not launched | Not claimed for arm64 | **Not claimed** | Same run, artifact `KomaPaint-Android-arm64-v8a` (17 MB). Compile/package only; no physical arm64 device is attached to CI. |
-| Android x86_64 | Yes | Yes (debug APK) | Emulator smoke (manual) | Runtime smoke report | Not claimed | `android-emulator` job runs on `workflow_dispatch` only, so it is `skipped` on push runs. Emulator is evidence of the Android code path, not of a tablet. |
+| macOS arm64 | Yes | Yes (`.app` after `macdeployqt`) | Yes (native Cocoa smoke `PASS:`) | n/a | Not claimed | `platform-builds.yml` run [46844300947](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46844300947), artifact `KomaPaint-macOS-arm64` with the smoke log and report. |
+| macOS x86_64 | Yes | Yes (`.app` after `macdeployqt`) | Yes (native Cocoa smoke `PASS:`) | n/a | Not claimed | Same run, artifact `KomaPaint-macOS-x86_64`. Built on an Intel runner, not as a universal binary. |
+| Android arm64-v8a | Yes | Yes (debug APK) | Not launched on arm64 | Not claimed for arm64 | **Not claimed** | Same run, artifact `KomaPaint-Android-arm64-v8a`. Compile/package only; no physical arm64 device is attached to CI. |
+| Android x86_64 | Yes | Yes (debug APK) | **Yes — emulator smoke `PASS:`** | **Yes** (API 34, Pixel 6 profile) | Not claimed | Same run, manual `workflow_dispatch`: `1.`–`7.` steps passed through the real QML window (411×914), brush, eraser, SAF-free app-private save, close/reopen with 4 painted tiles, and image import. Artifact `KomaPaint-Android-emulator-smoke`. |
 
-The first push-invoked run that is green on every automated job is
-`46814494545` for macOS/Android and `46814494256` for Windows, both on commit
-`733f921` (2026-11-18). The Android emulator job is intentionally skipped on
-push runs; it is a manual `workflow_dispatch` check and its last completed
-verdict should be read from the run it was actually invoked on.
+The push-invoked runs that are green on every automated job are
+[46814494545](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46814494545)
+(macOS/Android) and 46814494256 (Windows) on `733f921`, plus the manual
+dispatch [46844300947](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46844300947)
+on `a46462e`, which is the first run where the Android emulator job was
+invoked and passed. The emulator job is `workflow_dispatch`-only by design;
+push runs skip it.
 
 No universal macOS binary is produced or claimed. No physical Android device
 run is claimed until a real tablet/phone run has actually been made.
