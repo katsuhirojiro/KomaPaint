@@ -5,6 +5,9 @@
 #include "BrushStudioModel.h"
 #include "BrushStudioPad.h"
 #include "CanvasViewport.h"
+#if defined(KOMAPAINT_ANDROID_INPUT_SELFTEST)
+#include "../../tests/android/AndroidInputSmoke.h"
+#endif
 #include "MixerSurfaceItem.h"
 #include "PaintMixerController.h"
 #include "PerformanceSettings.h"
@@ -414,6 +417,12 @@ void KomaPaintApp::runSmokeVerification()
     QCoreApplication::processEvents();
     report << QStringLiteral("2. Document created and live canvas initialized (%1x%2).")
                   .arg(canvas->width()).arg(canvas->height());
+
+#if defined(KOMAPAINT_ANDROID_INPUT_SELFTEST)
+    const QString inputError = verifyAndroidMotionHistory(m_window, canvas);
+    if (!inputError.isEmpty()) { fail(inputError); return; }
+    report << QStringLiteral("2b. Android historical MotionEvent path, turn and cancellation verified.");
+#endif
 
     const QPointF center(canvas->width() / 2.0, canvas->height() / 2.0);
     m_workspace.setActiveTool(QStringLiteral("brush"));

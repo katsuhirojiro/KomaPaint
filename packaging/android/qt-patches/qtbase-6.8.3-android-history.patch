@@ -134,22 +134,29 @@
 @@ -260 +260 @@
 -    static void touchAdd(JNIEnv */*env*/, jobject /*thiz*/, jint winId, jint id, jint action, jboolean /*primary*/, jint x, jint y,
 +    static void touchAdd(JNIEnv */*env*/, jobject /*thiz*/, jint winId, jint id, jint action, jboolean /*primary*/, jfloat x, jfloat y,
-@@ -305 +305 @@
+@@ -287 +287,5 @@
+-        QPointF mappedTouchPoint = window->mapToGlobal(QPointF(x, y));
++        // MotionEvent positions are native window pixels. QWindow::mapToGlobal
++        // expects logical pixels; use the platform map before QWSI scales them.
++        const QPointF localPos(x, y);
++        const QPointF mappedTouchPoint = window->handle()
++                ? window->handle()->mapToGlobalF(localPos) : localPos;
+@@ -305 +309 @@
 -                QMetaObject::invokeMethod(inputContext, "touchDown", Q_ARG(int, x), Q_ARG(int, y));
 +                QMetaObject::invokeMethod(inputContext, "touchDown", Q_ARG(int, int(x)), Q_ARG(int, int(y)));
-@@ -332 +332 @@
+@@ -332 +336 @@
 -    static void touchEnd(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jint /*action*/)
 +    static void touchEnd(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jint /*action*/, jlong time)
-@@ -345 +345 @@
+@@ -345 +349 @@
 -        QWindowSystemInterface::handleTouchEvent(window, touchDevice, m_touchPoints);
 +        QWindowSystemInterface::handleTouchEvent(window, ulong(time), touchDevice, m_touchPoints);
-@@ -348 +348 @@
+@@ -348 +352 @@
 -    static void touchCancel(JNIEnv * /*env*/, jobject /*thiz*/, jint winId)
 +    static void touchCancel(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jlong time)
-@@ -361 +361 @@
+@@ -361 +365 @@
 -        QWindowSystemInterface::handleTouchCancelEvent(window, touchDevice);
 +        QWindowSystemInterface::handleTouchCancelEvent(window, ulong(time), touchDevice);
-@@ -907,3 +907,3 @@
+@@ -907,3 +911,3 @@
 -        {"touchAdd","(IIIZIIFFFF)V",(void*)touchAdd},
 -        {"touchEnd","(II)V",(void*)touchEnd},
 -        {"touchCancel", "(I)V", (void *)touchCancel},

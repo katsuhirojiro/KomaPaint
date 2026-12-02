@@ -21,6 +21,10 @@ on:
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
     inputs:
+      android_input_emulator_only:
+        description: Test patched Android input in the x86_64 emulator without an arm64 APK
+        type: boolean
+        default: false
       android_input_validation_only:
         description: Compile the isolated Qt Android input patch without building an APK
         type: boolean
@@ -154,7 +158,7 @@ jobs:
           echo "::error title=Qt Android input build::$diagnostics"
 
   macos:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only)
     name: macOS ${{ matrix.arch }} build and packaged smoke
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -237,7 +241,7 @@ jobs:
   android:
     # Allow Windows/macOS verification of partial fixes without publishing an
     # Android APK before the Android input implementation is ready.
-    if: (github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only)) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[no android apk]'))
+    if: (github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only)) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[no android apk]'))
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -473,6 +477,13 @@ jobs:
             --outputdir "$QT_ROOT"
           test -f "$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake"
 
+      - name: Install patched Qt Android input for emulator verification
+        if: inputs.android_input_emulator_only
+        env:
+          ANDROID_ABI: x86_64
+          KOMAPAINT_DISPOSABLE_QT_ROOT: 1
+        run: tools/android/build-patched-qt-platform.sh "$RUNNER_TEMP/qt-input-build" --install
+
       - name: Configure Android (Debug, x86_64 for the emulator only)
         run: |
           set +e
@@ -486,6 +497,8 @@ jobs:
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
             -DKOMAPAINT_BUILD_TESTS=OFF \
+            -DKOMAPAINT_ANDROID_HISTORY_INPUT=${{ inputs.android_input_emulator_only && 'ON' || 'OFF' }} \
+            -DKOMAPAINT_ANDROID_INPUT_SELFTEST=${{ inputs.android_input_emulator_only && 'ON' || 'OFF' }} \
             -DKOMAPAINT_ANDROID_ABIS=x86_64 \
             -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
           status=${PIPESTATUS[0]}
@@ -604,6 +617,7 @@ jobs:
           fi
           grep -q '^PASS:' android-smoke-report.txt
           grep -q '^7\. ' android-smoke-report.txt
+          if [[ '${{ inputs.android_input_emulator_only }}' == 'true' ]]; then grep -q '^2b\. Android historical MotionEvent' android-smoke-report.txt; fi
 
       - name: Upload emulator smoke evidence
         if: always()

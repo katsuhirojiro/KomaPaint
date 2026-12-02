@@ -44,9 +44,15 @@ if(ANDROID)
     # androiddeployqt has no QML files to scan unless told where the sources
     # are. Without this the APK ships QtQuick.Controls' libraries but not its
     # QML module or plugin, and MainWindow.qml fails to load on the device.
+    set(android_package_source "${CMAKE_SOURCE_DIR}/packaging/android")
+    if(KOMAPAINT_ANDROID_INPUT_SELFTEST)
+        set(android_package_source "${CMAKE_BINARY_DIR}/android-input-test-package")
+        file(COPY "${CMAKE_SOURCE_DIR}/packaging/android/" DESTINATION "${android_package_source}")
+        file(COPY "${CMAKE_SOURCE_DIR}/tests/android/java/" DESTINATION "${android_package_source}/src")
+    endif()
     set_target_properties(komapaint PROPERTIES
         QT_QML_ROOT_PATH "${CMAKE_SOURCE_DIR}/ui"
-        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/packaging/android"
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package_source}"
         QT_ANDROID_PACKAGE_NAME "app.komapaint.koma"
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
         QT_ANDROID_VERSION_CODE 1

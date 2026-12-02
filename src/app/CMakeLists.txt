@@ -101,3 +101,8 @@ target_compile_definitions(komapaint_app PRIVATE
 )
 
 add_library(komapaint::app ALIAS komapaint_app)
+
+if(ANDROID AND KOMAPAINT_ANDROID_INPUT_SELFTEST)
+    target_sources(komapaint_app PRIVATE "${CMAKE_SOURCE_DIR}/tests/android/AndroidInputSmoke.cpp")
+    target_compile_definitions(komapaint_app PRIVATE KOMAPAINT_ANDROID_INPUT_SELFTEST=1)
+endif()
