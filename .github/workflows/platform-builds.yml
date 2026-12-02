@@ -126,6 +126,31 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Cache Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('packaging/android/**') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Prefer a Maven Central mirror for Gradle
+        run: |
+          # Maven Central answered GitHub runners with HTTP 429 during the APK
+          # build. Gradle reads this init script before the project, so the
+          # mirror is consulted first and mavenCentral() stays as a fallback.
+          mkdir -p "$HOME/.gradle"
+          {
+            echo "def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'"
+            echo "settingsEvaluated { settings -> settings.pluginManagement.repositories { maven { url mirror } } }"
+            echo "allprojects {"
+            echo "  buildscript { repositories { maven { url mirror } } }"
+            echo "  repositories { maven { url mirror } }"
+            echo "}"
+          } > "$HOME/.gradle/init.gradle"
+          cat "$HOME/.gradle/init.gradle"
+
       - name: Install Android SDK platform, build tools and NDK
         run: |
           # The ubuntu runner image already carries the Android command-line
@@ -249,6 +274,31 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Cache Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('packaging/android/**') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Prefer a Maven Central mirror for Gradle
+        run: |
+          # Maven Central answered GitHub runners with HTTP 429 during the APK
+          # build. Gradle reads this init script before the project, so the
+          # mirror is consulted first and mavenCentral() stays as a fallback.
+          mkdir -p "$HOME/.gradle"
+          {
+            echo "def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'"
+            echo "settingsEvaluated { settings -> settings.pluginManagement.repositories { maven { url mirror } } }"
+            echo "allprojects {"
+            echo "  buildscript { repositories { maven { url mirror } } }"
+            echo "  repositories { maven { url mirror } }"
+            echo "}"
+          } > "$HOME/.gradle/init.gradle"
+          cat "$HOME/.gradle/init.gradle"
+
       - name: Install Android SDK platform, build tools and NDK
         run: |
           # The ubuntu runner image already carries the Android command-line
@@ -348,69 +398,35 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
-            # Collect evidence at every stage: the action reports only "exit 1"
-            # when its script fails, so the uploaded files are the diagnostic.
-            set -u
-            : > android-stage.txt
-            collect() {
-              status=$?
-              adb devices > android-devices.txt 2>&1 || true
-              adb shell pm list packages > android-packages.txt 2>&1 || true
-              adb shell run-as app.komapaint.koma cat files/verification/smoke-report.txt \
-                > android-smoke-report.txt 2>&1 || true
-              adb logcat -d -b crash > android-logcat-crash.txt 2>&1 || true
-              adb logcat -d -s KomaPaint:V Qt:V AndroidRuntime:E DEBUG:E libc:F \
-                > android-logcat.txt 2>&1 || true
-              echo "--- stages ---" >&2
-              cat android-stage.txt >&2 || true
-              echo "--- smoke report ---" >&2
-              cat android-smoke-report.txt >&2 || true
-              echo "--- logcat (tail) ---" >&2
-              tail -120 android-logcat.txt >&2 || true
-              exit $status
-            }
-            trap collect EXIT
+            bash tools/ci/android-emulator-smoke.sh
+            echo $? > emulator-status.txt
 
-            APK=$(find build-android -name '*.apk' -type f | head -1)
-            echo "APK=$APK"
-            test -n "$APK"
-
-            echo "install" >> android-stage.txt
-            adb install -r "$APK" > android-install.txt 2>&1
-            cat android-install.txt
-            grep -q "Success" android-install.txt
-
-            echo "prepare" >> android-stage.txt
-            adb shell run-as app.komapaint.koma mkdir -p files/verification \
-              >> android-stage.txt 2>&1
-            adb shell run-as app.komapaint.koma rm -f files/verification/smoke-report.txt \
-              >> android-stage.txt 2>&1
-            adb shell run-as app.komapaint.koma touch files/android-verify.request \
-              >> android-stage.txt 2>&1
-
-            echo "launch" >> android-stage.txt
-            adb shell am force-stop app.komapaint.koma >> android-stage.txt 2>&1
-            adb shell am start -W -n app.komapaint.koma/org.qtproject.qt.android.bindings.QtActivity \
-              >> android-stage.txt 2>&1
-            adb shell pidof app.komapaint.koma >> android-stage.txt 2>&1 || true
-
-            echo "await report" >> android-stage.txt
-            found=0
-            for i in $(seq 1 90); do
-              if adb shell run-as app.komapaint.koma test -f files/verification/smoke-report.txt; then
-                found=1
-                break
-              fi
-              sleep 2
-            done
-            echo "report_found=$found" >> android-stage.txt
-
-            if [ "$found" != "1" ]; then
-              echo "The in-app verification report was not written." >&2
-              exit 1
-            fi
-            grep -q '^PASS:' android-smoke-report.txt
-            grep -q '^7\. ' android-smoke-report.txt
+      - name: Report the emulator smoke result
+        if: always()
+        run: |
+          status=$(cat emulator-status.txt 2>/dev/null || echo 1)
+          echo "--- stages ---"
+          cat android-stage.txt 2>/dev/null || true
+          echo "--- install ---"
+          cat android-install.txt 2>/dev/null || true
+          echo "--- run-as ---"
+          cat android-runas.txt 2>/dev/null || true
+          echo "--- smoke report ---"
+          cat android-smoke-report.txt 2>/dev/null || true
+          if [ "$status" != "0" ]; then
+            detail=$( { cat android-stage.txt
+                        cat android-install.txt
+                        cat android-runas.txt
+                        cat android-smoke-report.txt
+                        tail -40 android-logcat-crash.txt
+                        tail -120 android-logcat.txt
+                      } 2>/dev/null | tr '\n' ' ' | cut -c1-6000 )
+            [ -n "$detail" ] || detail="the emulator step failed before the smoke script wrote evidence"
+            echo "::error title=Android emulator smoke (exit $status)::$detail"
+            exit 1
+          fi
+          grep -q '^PASS:' android-smoke-report.txt
+          grep -q '^7\. ' android-smoke-report.txt
 
       - name: Upload emulator smoke evidence
         if: always()
@@ -425,5 +441,9 @@ jobs:
             android-stage.txt
             android-devices.txt
             android-packages.txt
+            android-runas.txt
+            android-first-launch.txt
+            android-launch.txt
+            emulator-status.txt
           if-no-files-found: warn
           retention-days: 14

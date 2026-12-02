@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Install the emulator APK, run KomaPaint's in-app verification and leave the
+# evidence next to the workspace. The workflow annotates any failure from these
+# files, because the emulator action itself only reports "exit 1".
+set -u
+
+PKG="app.komapaint.koma"
+ACTIVITY="$PKG/org.qtproject.qt.android.bindings.QtActivity"
+
+stage() {
+    printf '%s\n' "$*" | tee -a android-stage.txt
+}
+
+collect_logs() {
+    adb devices > android-devices.txt 2>&1 || true
+    adb shell pm list packages > android-packages.txt 2>&1 || true
+    adb logcat -d -b crash > android-logcat-crash.txt 2>&1 || true
+    adb logcat -d > android-logcat.txt 2>&1 || true
+}
+
+: > android-stage.txt
+
+APK=$(find build-android -name '*.apk' -type f | head -1)
+stage "apk=${APK:-<none>}"
+if [ -z "$APK" ]; then
+    collect_logs
+    exit 1
+fi
+
+stage "install $(basename "$APK")"
+adb install -r "$APK" > android-install.txt 2>&1
+cat android-install.txt
+if ! grep -q "Success" android-install.txt; then
+    collect_logs
+    exit 1
+fi
+
+# The first launch creates the app's private directory, which `run-as` needs.
+stage "first launch"
+adb shell am start -W -n "$ACTIVITY" > android-first-launch.txt 2>&1 || true
+sleep 8
+adb shell am force-stop "$PKG" >> android-first-launch.txt 2>&1 || true
+
+stage "prepare verification marker"
+adb shell run-as "$PKG" mkdir -p files/verification >> android-runas.txt 2>&1 || true
+adb shell run-as "$PKG" rm -f files/verification/smoke-report.txt >> android-runas.txt 2>&1 || true
+adb shell run-as "$PKG" touch files/android-verify.request >> android-runas.txt 2>&1 || true
+cat android-runas.txt
+
+stage "launch with verification marker"
+adb shell am start -W -n "$ACTIVITY" > android-launch.txt 2>&1 || true
+cat android-launch.txt
+adb shell pidof "$PKG" >> android-launch.txt 2>&1 || true
+
+found=0
+for _ in $(seq 1 90); do
+    if adb shell run-as "$PKG" test -f files/verification/smoke-report.txt; then
+        found=1
+        break
+    fi
+    sleep 2
+done
+stage "report_found=$found"
+
+adb shell run-as "$PKG" cat files/verification/smoke-report.txt > android-smoke-report.txt 2>&1 || true
+cat android-smoke-report.txt || true
+
+collect_logs
+
+if [ "$found" != "1" ]; then
+    stage "the in-app verification report was not written"
+    exit 1
+fi
+grep -q '^PASS:' android-smoke-report.txt || exit 1
+grep -q '^7\. ' android-smoke-report.txt || exit 1
+exit 0
