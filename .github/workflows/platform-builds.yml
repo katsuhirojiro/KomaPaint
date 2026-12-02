@@ -21,6 +21,10 @@ on:
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
     inputs:
+      skip_android_apk:
+        description: Run macOS checks without producing an Android APK
+        type: boolean
+        default: false
       artifact_hash_only:
         description: Verify the existing Android APK artifact without rebuilding
         type: boolean
@@ -194,7 +198,7 @@ jobs:
   android:
     # Allow Windows/macOS verification of partial fixes without publishing an
     # Android APK before the Android input implementation is ready.
-    if: (github.event_name != 'workflow_dispatch' || !inputs.artifact_hash_only) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[no android apk]'))
+    if: (github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.skip_android_apk)) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[no android apk]'))
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -363,7 +367,7 @@ jobs:
 
   android-emulator:
     name: Android x86_64 emulator runtime smoke
-    if: github.event_name == 'workflow_dispatch' && !inputs.artifact_hash_only
+    if: github.event_name == 'workflow_dispatch' && !inputs.artifact_hash_only && !inputs.skip_android_apk
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
