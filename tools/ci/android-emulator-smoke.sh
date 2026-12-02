@@ -14,8 +14,14 @@ stage() {
 collect_logs() {
     adb devices > android-devices.txt 2>&1 || true
     adb shell pm list packages > android-packages.txt 2>&1 || true
+    adb shell ps -A > android-processes.txt 2>&1 || true
     adb logcat -d -b crash > android-logcat-crash.txt 2>&1 || true
     adb logcat -d > android-logcat.txt 2>&1 || true
+    # The unfiltered buffer is dominated by Play services; keep the lines that
+    # belong to KomaPaint or to a native crash.
+    adb logcat -d 2>/dev/null \
+        | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|libc *: Fatal|Qt ' \
+        > android-app-log.txt || true
 }
 
 : > android-stage.txt
@@ -51,6 +57,12 @@ stage "launch with verification marker"
 adb shell am start -W -n "$ACTIVITY" > android-launch.txt 2>&1 || true
 cat android-launch.txt
 adb shell pidof "$PKG" >> android-launch.txt 2>&1 || true
+adb shell ps -A 2>/dev/null | grep -i komapaint > android-process.txt 2>&1 || true
+sleep 10
+adb shell ps -A 2>/dev/null | grep -i komapaint >> android-process.txt 2>&1 || true
+adb logcat -d 2>/dev/null \
+    | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|Qt ' \
+    > android-app-log.txt || true
 
 found=0
 for _ in $(seq 1 90); do

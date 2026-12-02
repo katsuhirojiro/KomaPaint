@@ -411,15 +411,23 @@ jobs:
           cat android-install.txt 2>/dev/null || true
           echo "--- run-as ---"
           cat android-runas.txt 2>/dev/null || true
+          echo "--- launch ---"
+          cat android-launch.txt 2>/dev/null || true
+          echo "--- process ---"
+          cat android-process.txt 2>/dev/null || true
+          echo "--- app log ---"
+          tail -80 android-app-log.txt 2>/dev/null || true
           echo "--- smoke report ---"
           cat android-smoke-report.txt 2>/dev/null || true
           if [ "$status" != "0" ]; then
             detail=$( { cat android-stage.txt
                         cat android-install.txt
                         cat android-runas.txt
+                        cat android-launch.txt
+                        cat android-process.txt
                         cat android-smoke-report.txt
-                        tail -40 android-logcat-crash.txt
-                        tail -120 android-logcat.txt
+                        tail -50 android-app-log.txt
+                        tail -20 android-logcat-crash.txt
                       } 2>/dev/null | tr '\n' ' ' | cut -c1-6000 )
             [ -n "$detail" ] || detail="the emulator step failed before the smoke script wrote evidence"
             echo "::error title=Android emulator smoke (exit $status)::$detail"
@@ -442,6 +450,9 @@ jobs:
             android-devices.txt
             android-packages.txt
             android-runas.txt
+            android-app-log.txt
+            android-process.txt
+            android-processes.txt
             android-first-launch.txt
             android-launch.txt
             emulator-status.txt
