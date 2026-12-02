@@ -155,6 +155,12 @@ int main(int argc, char* argv[])
 
     // Preserve high-frequency stylus/pointer samples without Qt move compression.
     QCoreApplication::setAttribute(Qt::AA_CompressHighFrequencyEvents, false);
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    // Qt Quick has a separate frame-synchronous touch coalescer, independent
+    // of AA_CompressHighFrequencyEvents. Disable it before Qt Quick starts so
+    // historical frames from the platform plugin reach the grabbed item.
+    qputenv("QML_NO_TOUCH_COMPRESSION", QByteArrayLiteral("1"));
+#endif
 
 #if defined(Q_OS_WIN)
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) {

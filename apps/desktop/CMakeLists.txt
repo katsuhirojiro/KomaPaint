@@ -40,6 +40,9 @@ if(ANDROID)
     # __android_log_print lives in liblog; the log sink in main.cpp uses it so
     # startup and QML failures reach logcat instead of being dropped.
     target_link_libraries(komapaint PRIVATE log)
+    if(KOMAPAINT_ANDROID_HISTORY_INPUT)
+        target_compile_definitions(komapaint PRIVATE KOMAPAINT_ANDROID_HISTORY_INPUT=1)
+    endif()
     # The UI is compiled into the executable through resources/qml.qrc, so
     # androiddeployqt has no QML files to scan unless told where the sources
     # are. Without this the APK ships QtQuick.Controls' libraries but not its
