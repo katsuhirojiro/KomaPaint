@@ -1,0 +1,158 @@
+--- a/src/android/jar/src/org/qtproject/qt/android/QtInputDelegate.java
++++ b/src/android/jar/src/org/qtproject/qt/android/QtInputDelegate.java
+@@ -524 +524 @@
+-                                       int x, int y, float major, float minor, float rotation,
++                                       float x, float y, float major, float minor, float rotation,
+@@ -526,2 +526,2 @@
+-    static native void touchEnd(int winId, int action);
+-    static native void touchCancel(int winId);
++    static native void touchEnd(int winId, int action, long time);
++    static native void touchCancel(int winId, long time);
+@@ -531 +531,3 @@
+-    static private int getAction(int index, MotionEvent event)
++    // Feed each real historical frame through Qt's normal platform dispatch.
++    // Do not replay current coordinates or invent interpolated samples.
++    private static void sendTouchFrame(MotionEvent event, int id, int history)
+@@ -533,12 +535,12 @@
+-        int action = event.getActionMasked();
+-        if (action == MotionEvent.ACTION_MOVE) {
+-            int hsz = event.getHistorySize();
+-            if (hsz > 0) {
+-                float x = event.getX(index);
+-                float y = event.getY(index);
+-                for (int h = 0; h < hsz; ++h) {
+-                    if ( event.getHistoricalX(index, h) != x ||
+-                            event.getHistoricalY(index, h) != y )
+-                        return 1;
+-                }
+-                return 2;
++        touchBegin(id);
++        final int action = event.getActionMasked();
++        for (int i = 0; i < event.getPointerCount(); ++i) {
++            int state = 2; // stationary
++            if (history >= 0 || action == MotionEvent.ACTION_MOVE) {
++                state = 1;
++            } else if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
++                       && i == event.getActionIndex()) {
++                state = 0;
++            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
++                       && i == event.getActionIndex()) {
++                state = 3;
+@@ -546 +548,7 @@
+-            return 1;
++            touchAdd(id, event.getPointerId(i), state, i == 0,
++                     history < 0 ? event.getX(i) : event.getHistoricalX(i, history),
++                     history < 0 ? event.getY(i) : event.getHistoricalY(i, history),
++                     history < 0 ? event.getTouchMajor(i) : event.getHistoricalTouchMajor(i, history),
++                     history < 0 ? event.getTouchMinor(i) : event.getHistoricalTouchMinor(i, history),
++                     history < 0 ? event.getOrientation(i) : event.getHistoricalOrientation(i, history),
++                     history < 0 ? event.getPressure(i) : event.getHistoricalPressure(i, history));
+@@ -548,8 +556,5 @@
+-        if (action == MotionEvent.ACTION_DOWN
+-                || action == MotionEvent.ACTION_POINTER_DOWN && index == event.getActionIndex()) {
+-            return 0;
+-        } else if (action == MotionEvent.ACTION_UP
+-                || action == MotionEvent.ACTION_POINTER_UP && index == event.getActionIndex()) {
+-            return 3;
+-        }
+-        return 2;
++        final long time = history < 0 ? event.getEventTime() : event.getHistoricalEventTime(history);
++        if (history < 0 && action == MotionEvent.ACTION_CANCEL)
++            touchCancel(id, time);
++        else
++            touchEnd(id, action, time);
+@@ -561 +565,0 @@
+-
+@@ -564 +567,0 @@
+-
+@@ -566,6 +569,2 @@
+-            case MotionEvent.TOOL_TYPE_STYLUS:
+-                pointerType = 1; // QTabletEvent::Pen
+-                break;
+-            case MotionEvent.TOOL_TYPE_ERASER:
+-                pointerType = 3; // QTabletEvent::Eraser
+-                break;
++            case MotionEvent.TOOL_TYPE_STYLUS: pointerType = 1; break;
++            case MotionEvent.TOOL_TYPE_ERASER: pointerType = 3; break;
+@@ -573 +571,0 @@
+-
+@@ -577,33 +575,6 @@
+-            tabletEvent(id, event.getDeviceId(), event.getEventTime(), event.getActionMasked(),
+-                    pointerType, event.getButtonState(),
+-                    event.getX(), event.getY(), event.getPressure());
+-        } else {
+-            touchBegin(id);
+-            for (int i = 0; i < event.getPointerCount(); ++i) {
+-                touchAdd(id,
+-                        event.getPointerId(i),
+-                        getAction(i, event),
+-                        i == 0,
+-                        (int)event.getX(i),
+-                        (int)event.getY(i),
+-                        event.getTouchMajor(i),
+-                        event.getTouchMinor(i),
+-                        event.getOrientation(i),
+-                        event.getPressure(i));
+-            }
+-
+-            switch (event.getAction()) {
+-                case MotionEvent.ACTION_DOWN:
+-                    touchEnd(id, 0);
+-                    break;
+-
+-                case MotionEvent.ACTION_UP:
+-                    touchEnd(id, 2);
+-                    break;
+-
+-                case MotionEvent.ACTION_CANCEL:
+-                    touchCancel(id);
+-                    break;
+-
+-                default:
+-                    touchEnd(id, 1);
++            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
++                for (int h = 0; h < event.getHistorySize(); ++h)
++                    tabletEvent(id, event.getDeviceId(), event.getHistoricalEventTime(h),
++                                MotionEvent.ACTION_MOVE, pointerType, event.getButtonState(),
++                                event.getHistoricalX(0, h), event.getHistoricalY(0, h),
++                                event.getHistoricalPressure(0, h));
+@@ -610,0 +582,12 @@
++            // Qt's tablet protocol has no cancellation event; release the grab
++            // on Android cancellation, as for an interrupted stylus stroke.
++            int action = event.getActionMasked() == MotionEvent.ACTION_CANCEL
++                    ? MotionEvent.ACTION_UP : event.getActionMasked();
++            tabletEvent(id, event.getDeviceId(), event.getEventTime(), action,
++                        pointerType, event.getButtonState(),
++                        event.getX(), event.getY(), event.getPressure());
++        } else {
++            if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
++                for (int h = 0; h < event.getHistorySize(); ++h)
++                    sendTouchFrame(event, id, h);
++            sendTouchFrame(event, id, -1);
+--- a/src/plugins/platforms/android/androidjniinput.cpp
++++ b/src/plugins/platforms/android/androidjniinput.cpp
+@@ -260 +260 @@
+-    static void touchAdd(JNIEnv */*env*/, jobject /*thiz*/, jint winId, jint id, jint action, jboolean /*primary*/, jint x, jint y,
++    static void touchAdd(JNIEnv */*env*/, jobject /*thiz*/, jint winId, jint id, jint action, jboolean /*primary*/, jfloat x, jfloat y,
+@@ -305 +305 @@
+-                QMetaObject::invokeMethod(inputContext, "touchDown", Q_ARG(int, x), Q_ARG(int, y));
++                QMetaObject::invokeMethod(inputContext, "touchDown", Q_ARG(int, int(x)), Q_ARG(int, int(y)));
+@@ -332 +332 @@
+-    static void touchEnd(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jint /*action*/)
++    static void touchEnd(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jint /*action*/, jlong time)
+@@ -345 +345 @@
+-        QWindowSystemInterface::handleTouchEvent(window, touchDevice, m_touchPoints);
++        QWindowSystemInterface::handleTouchEvent(window, ulong(time), touchDevice, m_touchPoints);
+@@ -348 +348 @@
+-    static void touchCancel(JNIEnv * /*env*/, jobject /*thiz*/, jint winId)
++    static void touchCancel(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jlong time)
+@@ -361 +361 @@
+-        QWindowSystemInterface::handleTouchCancelEvent(window, touchDevice);
++        QWindowSystemInterface::handleTouchCancelEvent(window, ulong(time), touchDevice);
+@@ -907,3 +907,3 @@
+-        {"touchAdd","(IIIZIIFFFF)V",(void*)touchAdd},
+-        {"touchEnd","(II)V",(void*)touchEnd},
+-        {"touchCancel", "(I)V", (void *)touchCancel},
++        {"touchAdd","(IIIZFFFFFF)V",(void*)touchAdd},
++        {"touchEnd","(IIJ)V",(void*)touchEnd},
++        {"touchCancel", "(IJ)V", (void *)touchCancel},
