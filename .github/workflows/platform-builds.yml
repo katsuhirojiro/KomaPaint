@@ -348,15 +348,53 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
-            set -e
+            # Collect evidence at every stage: the action reports only "exit 1"
+            # when its script fails, so the uploaded files are the diagnostic.
+            set -u
+            : > android-stage.txt
+            collect() {
+              status=$?
+              adb devices > android-devices.txt 2>&1 || true
+              adb shell pm list packages > android-packages.txt 2>&1 || true
+              adb shell run-as app.komapaint.koma cat files/verification/smoke-report.txt \
+                > android-smoke-report.txt 2>&1 || true
+              adb logcat -d -b crash > android-logcat-crash.txt 2>&1 || true
+              adb logcat -d -s KomaPaint:V Qt:V AndroidRuntime:E DEBUG:E libc:F \
+                > android-logcat.txt 2>&1 || true
+              echo "--- stages ---" >&2
+              cat android-stage.txt >&2 || true
+              echo "--- smoke report ---" >&2
+              cat android-smoke-report.txt >&2 || true
+              echo "--- logcat (tail) ---" >&2
+              tail -120 android-logcat.txt >&2 || true
+              exit $status
+            }
+            trap collect EXIT
+
             APK=$(find build-android -name '*.apk' -type f | head -1)
+            echo "APK=$APK"
             test -n "$APK"
-            adb install -r "$APK"
-            adb shell run-as app.komapaint.koma mkdir -p files/verification
-            adb shell run-as app.komapaint.koma rm -f files/verification/smoke-report.txt
-            adb shell run-as app.komapaint.koma touch files/android-verify.request
-            adb shell am force-stop app.komapaint.koma
-            adb shell am start -W -n app.komapaint.koma/org.qtproject.qt.android.bindings.QtActivity
+
+            echo "install" >> android-stage.txt
+            adb install -r "$APK" > android-install.txt 2>&1
+            cat android-install.txt
+            grep -q "Success" android-install.txt
+
+            echo "prepare" >> android-stage.txt
+            adb shell run-as app.komapaint.koma mkdir -p files/verification \
+              >> android-stage.txt 2>&1
+            adb shell run-as app.komapaint.koma rm -f files/verification/smoke-report.txt \
+              >> android-stage.txt 2>&1
+            adb shell run-as app.komapaint.koma touch files/android-verify.request \
+              >> android-stage.txt 2>&1
+
+            echo "launch" >> android-stage.txt
+            adb shell am force-stop app.komapaint.koma >> android-stage.txt 2>&1
+            adb shell am start -W -n app.komapaint.koma/org.qtproject.qt.android.bindings.QtActivity \
+              >> android-stage.txt 2>&1
+            adb shell pidof app.komapaint.koma >> android-stage.txt 2>&1 || true
+
+            echo "await report" >> android-stage.txt
             found=0
             for i in $(seq 1 90); do
               if adb shell run-as app.komapaint.koma test -f files/verification/smoke-report.txt; then
@@ -365,13 +403,10 @@ jobs:
               fi
               sleep 2
             done
-            adb shell run-as app.komapaint.koma cat files/verification/smoke-report.txt \
-              > android-smoke-report.txt || true
-            adb logcat -d -s KomaPaint:V > android-logcat.txt || true
-            cat android-smoke-report.txt || true
+            echo "report_found=$found" >> android-stage.txt
+
             if [ "$found" != "1" ]; then
               echo "The in-app verification report was not written." >&2
-              tail -200 android-logcat.txt >&2 || true
               exit 1
             fi
             grep -q '^PASS:' android-smoke-report.txt
@@ -385,5 +420,10 @@ jobs:
           path: |
             android-smoke-report.txt
             android-logcat.txt
+            android-logcat-crash.txt
+            android-install.txt
+            android-stage.txt
+            android-devices.txt
+            android-packages.txt
           if-no-files-found: warn
           retention-days: 14
