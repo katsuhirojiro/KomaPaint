@@ -15,15 +15,22 @@ collect_logs() {
     adb devices > android-devices.txt 2>&1 || true
     adb shell pm list packages > android-packages.txt 2>&1 || true
     adb shell ps -A > android-processes.txt 2>&1 || true
-    adb logcat -d -b crash > android-logcat-crash.txt 2>&1 || true
-    adb logcat -d > android-logcat.txt 2>&1 || true
+    adb logcat -d -b crash -v threadtime > android-logcat-crash.txt 2>&1 || true
+    adb logcat -d -v threadtime > android-logcat.txt 2>&1 || true
     # The unfiltered buffer is dominated by Play services; keep the lines that
     # belong to KomaPaint or to a native crash.
-    adb logcat -d 2>/dev/null \
-        | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|libc *: Fatal|Qt ' \
-        > android-app-log.txt || true
-    adb logcat -d 2>/dev/null \
-        | grep -Ei -B3 -A25 'Fatal signal|beginning of crash|komapaint.*(died|WIN DEATH)|SIGSEGV|SIGABRT' \
+    # threadtime columns: time PID TID level tag. Keep every line the app
+    # itself printed, including Qt's warnings and the QML engine's errors.
+    if [ -n "${APP_PID:-}" ] && [ -s android-logcat.txt ]; then
+        awk -v p="$APP_PID" '$3 == p' android-logcat.txt > android-app-log.txt || true
+    fi
+    if [ ! -s android-app-log.txt ]; then
+        adb logcat -d -v threadtime 2>/dev/null \
+            | grep -Ei 'KomaPaint|AndroidRuntime|FATAL|SIGSEGV|SIGABRT| QQml| Qt ' \
+            > android-app-log.txt || true
+    fi
+    adb logcat -d -v threadtime 2>/dev/null \
+        | grep -Ei -B5 -A30 'Fatal signal|beginning of crash|SIGSEGV|SIGABRT' \
         > android-crash-context.txt || true
     adb shell run-as "$PKG" ls -lR files > android-files.txt 2>&1 || true
     adb shell dumpsys package "$PKG" 2>/dev/null | grep -E 'dataDir|codePath|versionName' \
@@ -64,6 +71,8 @@ stage "launch with verification marker"
 adb shell am start -W -n "$ACTIVITY" > android-launch.txt 2>&1 || true
 cat android-launch.txt
 adb shell pidof "$PKG" >> android-launch.txt 2>&1 || true
+APP_PID=$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')
+stage "app_pid=${APP_PID:-<none>}"
 adb shell ps -A 2>/dev/null | grep -i komapaint > android-process.txt 2>&1 || true
 sleep 10
 adb shell ps -A 2>/dev/null | grep -i komapaint >> android-process.txt 2>&1 || true
