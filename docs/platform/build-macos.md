@@ -27,14 +27,21 @@ Intel build. CI does exactly that for `macos-15-intel`.
 ```bash
 KOMAPAINT_VERIFY_SMOKE=1 \
 KOMAPAINT_VERIFY_REPORT="$PWD/smoke-report.txt" \
-QT_QPA_PLATFORM=offscreen \
 QT_QUICK_BACKEND=software \
 build/bin/KomaPaint.app/Contents/MacOS/KomaPaint
 cat smoke-report.txt
 ```
 
+Run the check on the normal macOS (Cocoa) platform. Forcing
+`QT_QPA_PLATFORM=offscreen` on a `macdeployqt`-packaged bundle aborts during
+platform startup (exit 134) before the report is written, so CI uses the
+default platform and treats a missing `PASS:` line as a failure.
+
 The same check runs on the deployed `.app` before CI uploads it: launch, blank
-document, brush, eraser, save, close/reopen and image import.
+document, brush, eraser, save, close/reopen and image import. Both
+architectures pass it in CI (run
+[46814494545](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46814494545));
+the smoke log and report are uploaded with the bundle.
 
 ## Platform integration
 

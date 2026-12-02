@@ -41,6 +41,12 @@ The APK is under `build-android/android-build/build/outputs/apk/`. The CI job
 uploads the **debug** APK, which is installable without a signing identity.
 Production signing is deliberately not part of this foundation.
 
+The APK target is verified by CI, not just configured: run
+[46814494545](https://github.com/katsuhirojiro/KomaPaint/actions/runs/46814494545)
+compiled and packaged `android-build/build/outputs/apk/debug/*.apk` for
+arm64-v8a and uploaded it as `KomaPaint-Android-arm64-v8a` (17 MB). It has not
+been installed on a physical device.
+
 ## Runtime smoke verification
 
 The packaged app contains a host-triggered check that launches the real QML
