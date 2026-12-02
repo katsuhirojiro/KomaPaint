@@ -23,8 +23,12 @@ collect_logs() {
         | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|libc *: Fatal|Qt ' \
         > android-app-log.txt || true
     adb logcat -d 2>/dev/null \
-        | grep -Ei -B3 -A30 'Fatal signal|beginning of crash|WIN DEATH|has died|SIGSEGV|SIGABRT' \
+        | grep -Ei -B3 -A25 'Fatal signal|beginning of crash|komapaint.*(died|WIN DEATH)|SIGSEGV|SIGABRT' \
         > android-crash-context.txt || true
+    adb shell run-as "$PKG" ls -lR files > android-files.txt 2>&1 || true
+    adb shell dumpsys package "$PKG" 2>/dev/null | grep -E 'dataDir|codePath|versionName' \
+        > android-package-info.txt 2>&1 || true
+    timeout 30 adb exec-out screencap -p > android-screen.png 2>/dev/null || true
 }
 
 : > android-stage.txt
@@ -63,9 +67,15 @@ adb shell pidof "$PKG" >> android-launch.txt 2>&1 || true
 adb shell ps -A 2>/dev/null | grep -i komapaint > android-process.txt 2>&1 || true
 sleep 10
 adb shell ps -A 2>/dev/null | grep -i komapaint >> android-process.txt 2>&1 || true
-adb logcat -d 2>/dev/null \
-    | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|Qt ' \
-    > android-app-log.txt || true
+pid=$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')
+if [ -n "${pid:-}" ]; then
+    adb logcat -d --pid="$pid" > android-app-log.txt 2>&1 || true
+fi
+if [ ! -s android-app-log.txt ]; then
+    adb logcat -d 2>/dev/null \
+        | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|Qt ' \
+        > android-app-log.txt || true
+fi
 
 found=0
 for _ in $(seq 1 90); do
