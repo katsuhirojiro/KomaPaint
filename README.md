@@ -313,3 +313,11 @@ See `docs/development/building.md` for more detail.
 KomaPaint is not yet accepting external contributions during its early
 foundation phase. Once the codebase reaches its first public beta,
 contribution guidelines will be published.
+
+## Stage 1 evidence and platform verification
+
+For current, revision-specific build/test evidence and practical Windows and
+Android checks, see [Stage 1 evidence and release safety](docs/stage-1/README.md).
+The older examples above are historical; the Stage 1 runbook states the current
+CI reference toolchains and packaging assumptions. A passing build or CI job is
+not a physical-device test or production release qualification.
