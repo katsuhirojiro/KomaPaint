@@ -22,6 +22,9 @@ collect_logs() {
     adb logcat -d 2>/dev/null \
         | grep -Ei 'komapaint|AndroidRuntime|FATAL|DEBUG *:|linker|libc *: Fatal|Qt ' \
         > android-app-log.txt || true
+    adb logcat -d 2>/dev/null \
+        | grep -Ei -B3 -A30 'Fatal signal|beginning of crash|WIN DEATH|has died|SIGSEGV|SIGABRT' \
+        > android-crash-context.txt || true
 }
 
 : > android-stage.txt
