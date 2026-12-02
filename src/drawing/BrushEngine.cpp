@@ -932,6 +932,7 @@ bool BrushStroke::extend(InputSample p) {
     }
 
     double at = m_remaining;
+    double endpointStep = 0.0;
     while (at <= last) {
         const double t = at / distance;
         InputSample interp;
@@ -948,8 +949,10 @@ bool BrushStroke::extend(InputSample p) {
         place(interp, segmentStart + at);
         if (m_failed) return false;
         if (at >= distance - 1.0e-9) m_endpointStamped = true;
-        if (at >= last) break;
 
+        // Advance the phase even when this dab lands exactly on a segment
+        // endpoint. Otherwise the next input segment repeats the same dab,
+        // making coverage and opacity depend on sampling frequency.
         // The next step is decided by the dab just placed, which is what keeps
         // the spacing/diameter ratio constant through a pressure transition.
         double step = spacingFor(interp);
@@ -961,6 +964,12 @@ bool BrushStroke::extend(InputSample p) {
             m_failed = true;
             m_failureReason = SparseTileStore::WriteResult::InvalidPixel;
             return false;
+        }
+        if (at >= last) {
+            // Do not add a small step to a huge travelled distance: it may
+            // round back to the same double. Carry the step directly instead.
+            endpointStep = step;
+            break;
         }
         const double next = at + step;
         if (!(next > at)) {
@@ -974,7 +983,8 @@ bool BrushStroke::extend(InputSample p) {
     // If the visible range ended before the segment did, the remaining phase is
     // outside the document; reset it for the next entry. If the whole segment
     // was visible, keep the exact distance to the next stamp.
-    m_remaining = (last >= distance - 1.0e-9) ? at - distance : 0.0;
+    m_remaining = (last >= distance - 1.0e-9)
+        ? (endpointStep > 0.0 ? endpointStep : at - distance) : 0.0;
     m_travelled = segmentStart + distance;
     m_previous = p;
     if (!flushPending(false)) return false;

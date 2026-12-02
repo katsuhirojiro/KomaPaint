@@ -1,0 +1,158 @@
+// Production pointer arbiter -> document brush -> tile rasterizer regression.
+// This does not emulate Android's MotionEvent delivery or measure screen latency.
+#include "input/PointerInput.h"
+#include "drawing/BrushDocumentAdapter.h"
+#include "brush/BrushModel.h"
+#include "canvas/SparseTileStore.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <vector>
+
+using namespace komapaint;
+using namespace komapaint::input;
+namespace {
+int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); ++failures; } } while (false)
+struct Point { double x, y; };
+struct Result { std::uint64_t hash = 0, dabs = 0; int received = 0, processed = 0; double ms = 0; bool covered = true; };
+
+Result run(const std::vector<Point>& path, std::uint64_t intervalMs, PointerType type,
+           const SpeedDynamicsConfig& dynamics, double pressure = 0.75)
+{
+    SparseTileStore tiles(512, 256);
+    brush::LegacyBrush legacy;
+    legacy.size = 12; legacy.hardness = 100; legacy.spacing = 15;
+    legacy.pressureSize = 0; legacy.pressureOpacity = 0; legacy.pressureFlow = 0;
+    legacy.speedSize = 100; legacy.speedOpacity = 100; legacy.speedFlow = 100; legacy.speedSpacing = 100;
+    auto doc = std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy, "fidelity", "Fidelity"));
+    StrokeRuntime runtime; runtime.color = 0xff000000; runtime.speed = dynamics;
+    const auto brush = drawing::digitalDefinition(*doc, runtime);
+    drawing::DocumentStroke stroke(tiles, doc, brush, 42);
+    PointerStrokeArbiter arbiter;
+    InputConfig cfg = arbiter.config(); cfg.touchMode = TouchCanvasMode::AllowAll; arbiter.setConfig(cfg);
+    Result result;
+    const auto start = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        RawPointerEvent raw;
+        raw.deviceId = 1; raw.pointerId = 1; raw.pointerType = type;
+        raw.backend = type == PointerType::Pen ? InputBackend::AndroidStylus : InputBackend::QtNative;
+        raw.timestampNs = (100 + i * intervalMs) * 1000000ULL;
+        raw.phase = i == 0 ? PointerPhase::Down : (i + 1 == path.size() ? PointerPhase::Up : PointerPhase::Move);
+        raw.buttons = raw.phase == PointerPhase::Up ? NoButton : PrimaryButton;
+        raw.viewX = path[i].x; raw.viewY = path[i].y;
+        raw.capabilities.hasPressure = type == PointerType::Pen; raw.pressure = pressure;
+        ++result.received;
+        const auto accepted = arbiter.process(raw, raw.viewX, raw.viewY);
+        CHECK(accepted.decision == ArbiterDecision::Accept);
+        const auto& s = accepted.sample;
+        InputSample p{s.docX, s.docY, s.pressure, s.tiltX, s.tiltY, s.rotationRadians,
+                      s.tangentialPressure, s.capabilities.hasTilt, s.capabilities.hasRotation,
+                      s.speedNormalized, s.capabilities.hasPressure};
+        if (accepted.shouldBeginStroke) { CHECK(stroke.begin(p)); ++result.processed; }
+        else if (accepted.shouldExtendStroke) { CHECK(stroke.extend(p)); ++result.processed; }
+        else if (accepted.shouldEndStroke) { CHECK(stroke.end(p)); ++result.processed; }
+    }
+    result.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    result.dabs = stroke.dabCount();
+    for (std::size_t i = 1; i < path.size(); ++i) {
+        const double distance = std::hypot(path[i].x - path[i-1].x, path[i].y - path[i-1].y);
+        const int steps = static_cast<int>(distance * 2) + 1;
+        for (int j = 0; j <= steps; ++j) {
+            const double t = double(j) / steps;
+            const auto x = static_cast<std::int64_t>(std::lround(path[i-1].x + t * (path[i].x - path[i-1].x)));
+            const auto y = static_cast<std::int64_t>(std::lround(path[i-1].y + t * (path[i].y - path[i-1].y)));
+            if ((tiles.pixel({x, y}).value_or(0) >> 24) == 0) result.covered = false;
+        }
+    }
+    result.hash = 1469598103934665603ULL;
+    for (int y = 0; y < 256; ++y) for (int x = 0; x < 512; ++x) {
+        result.hash ^= tiles.pixel({x,y}).value_or(0); result.hash *= 1099511628211ULL;
+    }
+    return result;
+}
+
+SparseTileStore::WriteResult countStamp(SparseTileStore&, const BrushDefinition&, InputSample p,
+                                               double, std::uint32_t, bool, void* context) {
+    static_cast<std::vector<double>*>(context)->push_back(p.x);
+    return SparseTileStore::WriteResult::Unchanged;
+}
+void exactBoundaryDoesNotDuplicateDab() {
+    SparseTileStore tiles(128, 32);
+    BrushDefinition brush; brush.size = 10; brush.spacing = 0.5; brush.pressureSize = 0;
+    std::vector<double> positions;
+    BrushStroke stroke(tiles, brush, countStamp, &positions);
+    InputSample p; p.x = 10; p.y = 10;
+    CHECK(stroke.begin(p));
+    p.x = 15; CHECK(stroke.extend(p));
+    p.x = 20; CHECK(stroke.extend(p));
+    CHECK(stroke.end(p));
+    CHECK(positions.size() == 3);
+    if (positions.size() == 3) {
+        CHECK(positions[0] == 10); CHECK(positions[1] == 15); CHECK(positions[2] == 20);
+    }
+}
+void print(const char* name, const Result& r) {
+    std::printf("%s: received=%d processed=%d dabs=%llu cpu-stroke-ms=%.3f covered=%d\n", name,
+                r.received, r.processed, static_cast<unsigned long long>(r.dabs), r.ms, r.covered);
+}
+}
+int main()
+{
+    exactBoundaryDoesNotDuplicateDab();
+    const std::vector<Point> turn{{20,40},{160,40},{160,150},{260,150},{260,60},{450,60}};
+    const SpeedDynamicsConfig neutral;
+    const auto slow = run(turn, 100, PointerType::Mouse, neutral);
+    const auto fast = run(turn, 4, PointerType::Mouse, neutral);
+    print("slow turns", slow); print("fast turns", fast);
+    CHECK(slow.received == slow.processed); CHECK(fast.received == fast.processed);
+    CHECK(slow.covered && fast.covered); CHECK(slow.hash == fast.hash);
+    std::vector<Point> dense{turn.front()};
+    for (std::size_t i = 1; i < turn.size(); ++i) {
+        for (int k = 1; k <= 4; ++k) {
+            const double t = double(k) / 4;
+            dense.push_back({turn[i-1].x + (turn[i].x - turn[i-1].x) * t,
+                             turn[i-1].y + (turn[i].y - turn[i-1].y) * t});
+        }
+    }
+    const auto moreSamples = run(dense, 1, PointerType::Mouse, neutral);
+    print("dense turns", moreSamples);
+    CHECK(moreSamples.received == moreSamples.processed && moreSamples.covered);
+    // Floating point accumulation can change the endpoint by one dab; all
+    // segments must still have continuous coverage.
+    CHECK(std::abs(static_cast<long long>(moreSamples.dabs) - static_cast<long long>(fast.dabs)) <= 1);
+    const std::vector<Point> scribble{{40,110},{46,100},{51,115},{56,101},{62,116},{67,102}};
+    const auto shortResult = run(scribble, 3, PointerType::Mouse, neutral);
+    print("short scribble", shortResult);
+    CHECK(shortResult.received == shortResult.processed && shortResult.covered);
+    const auto touch = run(turn, 4, PointerType::Touch, neutral);
+    const auto pen = run(turn, 4, PointerType::Pen, neutral);
+    print("fast touch", touch); print("fast pen", pen);
+    CHECK(touch.received == touch.processed && touch.covered);
+    CHECK(pen.received == pen.processed && pen.covered);
+    SpeedDynamicsConfig enabled; enabled.master = 1; enabled.opacityEnabled = false;
+    const auto dynamic = run(turn, 4, PointerType::Pen, enabled);
+    CHECK(dynamic.hash != pen.hash);
+    for (int property = 0; property < 4; ++property) {
+        for (double direction : {-1.0, 1.0}) {
+            SpeedDynamicsConfig one;
+            one.master = direction;
+            one.sizeEnabled = property == 0;
+            one.opacityEnabled = property == 1;
+            one.flowEnabled = property == 2;
+            one.spacingEnabled = property == 3;
+            const auto low = run(turn, 100, PointerType::Pen, one, 0.4);
+            const auto high = run(turn, 4, PointerType::Pen, one, 0.4);
+            CHECK(low.hash != high.hash);
+        }
+    }
+    std::vector<Point> longLine;
+    for (int x = 10; x <= 490; x += 2) longLine.push_back({double(x), 220});
+    const auto longResult = run(longLine, 2, PointerType::Mouse, neutral);
+    print("long sampled line", longResult);
+    CHECK(longResult.received == longResult.processed && longResult.covered);
+    if (failures) { std::printf("%d fidelity checks failed\n", failures); return 1; }
+    std::puts("Stroke fidelity checks passed");
+    return 0;
+}

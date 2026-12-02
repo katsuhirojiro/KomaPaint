@@ -178,6 +178,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Android .koma integration contract
+        run: python3 tests/integration/test_android_koma_contract.py
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

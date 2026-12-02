@@ -204,6 +204,19 @@ void stationaryShortAndInterruptedStrokesSettle()
     CHECK(gap.update(1520 * kMs, 20.0, 0.0) > 0.0);
 }
 
+void highRateSpeedResponseMatchesElapsedTime()
+{
+    auto run = [](std::uint64_t intervalUs) {
+        SpeedTracker tracker;
+        tracker.begin(1000000, 0.0, 0.0);
+        for (std::uint64_t us = intervalUs; us <= 40000; us += intervalUs)
+            tracker.update(1000000 + us * 1000, double(us) * 0.0012, 0.0);
+        return tracker.value();
+    };
+    // Same 1200 px/s over the same 40ms at 125Hz and 1000Hz.
+    CHECK(std::abs(run(8000) - run(1000)) < 1e-6);
+}
+
 void sharpTurnsNoiseAndBadTimestampsStayBounded()
 {
     SpeedTracker tracker;
@@ -308,6 +321,7 @@ int main()
     invalidInputsStayFiniteAndNeutral();
     sampleRateDoesNotChangeTheSpeedSignal();
     stationaryShortAndInterruptedStrokesSettle();
+    highRateSpeedResponseMatchesElapsedTime();
     sharpTurnsNoiseAndBadTimestampsStayBounded();
     speedDoesNotDependOnCanvasZoom();
     arbiterPublishesSmoothedSpeedAndResetsAtStrokeBoundaries();

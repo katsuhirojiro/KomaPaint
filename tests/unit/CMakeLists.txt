@@ -1,4 +1,9 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Test Gui)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME test_android_koma_contract
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_android_koma_contract.py)
+endif()
 
 # Put test executables in their own directory so they never get swept into the
 # application deployment or the release ZIP. Qt6::Test is a test-only library
@@ -122,6 +127,10 @@ target_link_libraries(test_speed_rendering PRIVATE komapaint::drawing)
 set_target_properties(test_speed_rendering PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
 add_test(NAME test_speed_rendering COMMAND test_speed_rendering)
+add_executable(test_stroke_fidelity TestStrokeFidelity.cpp)
+target_link_libraries(test_stroke_fidelity PRIVATE komapaint::drawing komapaint::input_core)
+set_target_properties(test_stroke_fidelity PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
+add_test(NAME test_stroke_fidelity COMMAND test_stroke_fidelity)
 add_executable(test_digital_capabilities TestDigitalCapabilities.cpp)
 target_link_libraries(test_digital_capabilities PRIVATE komapaint::drawing)
 set_target_properties(test_digital_capabilities PROPERTIES

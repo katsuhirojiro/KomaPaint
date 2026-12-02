@@ -74,12 +74,11 @@ public:
         const double target = distance <= m_config.stationaryEpsilonPx
             ? 0.0
             : clamp01((distance / std::max(dt, 1.0e-4)) / m_config.referenceMaxSpeedPxPerSec);
-        double alpha = 1.0 - std::exp(-dt / std::max(m_config.smoothingSeconds, 1.0e-4));
-        alpha = std::clamp(alpha, 0.05, 1.0);
-        // A held pointer should visibly settle rather than freezing at its last
-        // speed forever; at very high sample rates the normal alpha would take
-        // seconds to do that.
-        if (target == 0.0) alpha = std::max(alpha, 0.15);
+        // A per-event minimum makes the response depend on event rate: at
+        // 1000 Hz the old 0.05 floor reacted over twice as fast as intended.
+        // The exponential coefficient already settles a stationary pointer in
+        // real time and composes consistently across different sample rates.
+        const double alpha = 1.0 - std::exp(-dt / std::max(m_config.smoothingSeconds, 1.0e-4));
         m_smoothed += (target - m_smoothed) * alpha;
         m_smoothed = clamp01(m_smoothed);
         m_lastTimestampNs = timestampNs;
