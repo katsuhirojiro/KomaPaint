@@ -40,7 +40,12 @@ if(ANDROID)
     # __android_log_print lives in liblog; the log sink in main.cpp uses it so
     # startup and QML failures reach logcat instead of being dropped.
     target_link_libraries(komapaint PRIVATE log)
+    # The UI is compiled into the executable through resources/qml.qrc, so
+    # androiddeployqt has no QML files to scan unless told where the sources
+    # are. Without this the APK ships QtQuick.Controls' libraries but not its
+    # QML module or plugin, and MainWindow.qml fails to load on the device.
     set_target_properties(komapaint PROPERTIES
+        QT_QML_ROOT_PATH "${CMAKE_SOURCE_DIR}/ui"
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/packaging/android"
         QT_ANDROID_PACKAGE_NAME "app.komapaint.koma"
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
