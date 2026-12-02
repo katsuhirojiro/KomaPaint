@@ -237,6 +237,23 @@ jobs:
           if-no-files-found: warn
           retention-days: 5
 
+      - name: Inspect the packaged QML payload
+        if: always()
+        run: |
+          APK=$(find build-android -name '*.apk' -type f | head -1)
+          {
+            echo "apk=$APK"
+            echo "--- Qt for Android QML modules ---"
+            ls "$QT_ANDROID/qml/QtQuick" 2>/dev/null | head -20
+            echo "--- Qt for Android Controls libraries ---"
+            ls "$QT_ANDROID/lib" 2>/dev/null | grep -i quickcontrols | head -10
+            echo "--- APK entries (controls) ---"
+            unzip -l "$APK" 2>/dev/null | grep -Ei 'QtQuick/Controls|QuickControls' | head -20
+          } > qml-payload.txt 2>&1 || true
+          payload=$(tr '\n' ' ' < qml-payload.txt | cut -c1-3000)
+          echo "::notice title=Android QML payload::$payload"
+          cat qml-payload.txt
+
       - name: Record the packaged APK
         run: |
           APK=$(find build-android -name '*.apk' -type f | head -1)
@@ -381,6 +398,23 @@ jobs:
             configure.log
           if-no-files-found: warn
           retention-days: 5
+
+      - name: Inspect the emulator QML payload
+        if: always()
+        run: |
+          APK=$(find build-android -name '*.apk' -type f | head -1)
+          {
+            echo "apk=$APK"
+            echo "--- Qt for Android QML modules ---"
+            ls "$QT_ANDROID/qml/QtQuick" 2>/dev/null | head -20
+            echo "--- Qt for Android Controls libraries ---"
+            ls "$QT_ANDROID/lib" 2>/dev/null | grep -i quickcontrols | head -10
+            echo "--- APK entries (controls) ---"
+            unzip -l "$APK" 2>/dev/null | grep -Ei 'QtQuick/Controls|QuickControls' | head -20
+          } > qml-payload-emulator.txt 2>&1 || true
+          payload=$(tr '\n' ' ' < qml-payload-emulator.txt | cut -c1-3000)
+          echo "::notice title=Android emulator QML payload::$payload"
+          cat qml-payload-emulator.txt
 
       - name: Enable KVM for the emulator
         run: |
