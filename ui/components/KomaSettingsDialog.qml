@@ -64,6 +64,7 @@ KpDialog {
 
     property var draft: ({
         theme: "dark",
+        autoHideMenu: false,
         defaultTool: "brush",
         brushEngine: "digital",
         realisticEngineEnabled: false,
@@ -242,6 +243,7 @@ KpDialog {
 
     function loadDraft() {
         const savedTheme = String(Settings.value("ui/theme", "dark"))
+        const savedAutoHide = Settings.value("ui/autoHideMenu", false)
         const savedTool = String(Settings.value("tools/defaultTool", "brush"))
         const rawEnabled = Settings.value("tools/realisticEngineEnabled", Workspace.realisticEngineEnabled)
         const savedRealisticEnabled = rawEnabled === true || String(rawEnabled).toLowerCase() === "true"
@@ -249,6 +251,7 @@ KpDialog {
         const savedInterval = Number(Settings.value("recovery/intervalMinutes", 10))
         draft = {
             theme: savedTheme === "light" ? "light" : "dark",
+            autoHideMenu: savedAutoHide === true || String(savedAutoHide).toLowerCase() === "true" || savedAutoHide === 1,
             defaultTool: toolIds.indexOf(savedTool) >= 0 ? savedTool : "brush",
             realisticEngineEnabled: savedRealisticEnabled,
             brushEngine: (savedEngine === "realistic" && savedRealisticEnabled) ? "realistic" : "digital",
@@ -347,6 +350,7 @@ KpDialog {
     function restoreDraftDefaults() {
         draft = {
             theme: "dark",
+            autoHideMenu: false,
             defaultTool: "brush",
             brushEngine: "digital",
             realisticEngineEnabled: false,
@@ -375,6 +379,7 @@ KpDialog {
         const inputDraft = Object.assign(defaultInputDraft(), draft.input || {})
         const perfDraft = Object.assign(defaultPerformanceDraft(), draft.performance || {})
         const oldTheme = Settings.value("ui/theme", "dark")
+        const oldAutoHideMenu = Settings.value("ui/autoHideMenu", false)
         const oldTool = Settings.value("tools/defaultTool", "brush")
         const oldEnabled = Settings.value("tools/realisticEngineEnabled", false)
         const oldEngine = Settings.value("tools/brushEngine", "digital")
@@ -423,7 +428,9 @@ KpDialog {
             validationMessage = qsTr("Shortcut bindings contain duplicate keys or could not be saved.")
             return false
         }
+        Settings.setValue("ui/autoHideMenu", Boolean(draft.autoHideMenu))
         if (!Settings.sync()) {
+            Settings.setValue("ui/autoHideMenu", oldAutoHideMenu)
             Settings.setValue("ui/theme", oldTheme)
             Settings.setValue("tools/defaultTool", oldTool)
             Settings.setValue("tools/realisticEngineEnabled", oldEnabled)
@@ -559,6 +566,19 @@ KpDialog {
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("Default tool applies to newly created projects; each open project keeps its own active tool.")
+                        color: KP.textSubtle; font.pixelSize: KP.fontXS; wrapMode: Text.WordWrap
+                    }
+                    CheckBox {
+                        objectName: "komaSettingsAutoHideMenu"
+                        visible: Qt.platform.os !== "android"
+                        text: qsTr("Auto-hide the application menu")
+                        checked: Boolean(dialog.draft.autoHideMenu)
+                        onToggled: dialog.setDraft("autoHideMenu", checked)
+                    }
+                    Text {
+                        visible: Qt.platform.os !== "android"
+                        Layout.fillWidth: true
+                        text: qsTr("Show the File and Edit menus from the top handle; they hide when you use the workspace.")
                         color: KP.textSubtle; font.pixelSize: KP.fontXS; wrapMode: Text.WordWrap
                     }
                     RowLayout {

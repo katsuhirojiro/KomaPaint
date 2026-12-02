@@ -696,8 +696,31 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
     Running app;
     QVERIFY(start(app, QStringLiteral("WorkspaceUiAndroidMenu"), dir.filePath(QStringLiteral("recovery")),
                   dir.filePath(QStringLiteral("session.json"))));
-    // Exercise the Android shell on desktop CI without changing the platform.
-    QVERIFY(app.root->setProperty("androidAutoHideMenu", true));
+    // Desktop starts with the regular menu; the General setting opts in to
+    // the same behavior used by Android, without a restart.
+    m_settings->setValue(QStringLiteral("ui/autoHideMenu"), false);
+    QVERIFY(!app.root->property("autoHideApplicationMenu").toBool());
+    auto* settingsDialog = app.root->findChild<QObject*>(QStringLiteral("komaSettingsDialog"));
+    QVERIFY(settingsDialog);
+    QVERIFY(QMetaObject::invokeMethod(settingsDialog, "open"));
+    QTRY_VERIFY(settingsDialog->property("opened").toBool());
+    auto* check = findInWindow(app.window, QStringLiteral("komaSettingsAutoHideMenu"));
+    auto* cancel = findInWindow(app.window, QStringLiteral("komaSettingsCancel"));
+    QVERIFY(check && cancel && check->isVisible());
+    click(app.window, check);
+    click(app.window, cancel);
+    QTRY_VERIFY(!settingsDialog->property("opened").toBool());
+    QVERIFY(!m_settings->value(QStringLiteral("ui/autoHideMenu"), false).toBool());
+    QVERIFY(!app.root->property("autoHideApplicationMenu").toBool());
+    QVERIFY(QMetaObject::invokeMethod(settingsDialog, "open"));
+    QTRY_VERIFY(settingsDialog->property("opened").toBool());
+    click(app.window, check);
+    auto* apply = findInWindow(app.window, QStringLiteral("komaSettingsApply"));
+    QVERIFY(apply);
+    click(app.window, apply);
+    QTRY_VERIFY(!settingsDialog->property("opened").toBool());
+    QVERIFY(m_settings->value(QStringLiteral("ui/autoHideMenu"), false).toBool());
+    QTRY_VERIFY(app.root->property("autoHideApplicationMenu").toBool());
     auto* handle = findInWindow(app.window, QStringLiteral("androidMenuHandle"));
     auto* reveal = findInWindow(app.window, QStringLiteral("applicationMenuReveal"));
     auto* create = findInWindow(app.window, QStringLiteral("emptyWorkspaceNewProjectButton"));
@@ -707,7 +730,7 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
     QTRY_COMPARE(reveal->height(), 0.0);
     const QPointF workspacePosition = empty->mapToScene(QPointF(0, 0));
     click(app.window, handle);
-    QTRY_VERIFY(app.root->property("androidMenuExpanded").toBool());
+    QTRY_VERIFY(app.root->property("menuExpanded").toBool());
     QTRY_VERIFY(reveal->height() > 20);
     QCOMPARE(empty->mapToScene(QPointF(0, 0)), workspacePosition);
 
@@ -722,12 +745,25 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
 
     // An outside tap both dismisses the menu and reaches its original target.
     click(app.window, create);
-    QTRY_VERIFY(!app.root->property("androidMenuExpanded").toBool());
+    QTRY_VERIFY(!app.root->property("menuExpanded").toBool());
     auto* dialog = app.root->findChild<QObject*>(QStringLiteral("newProjectDialog"));
     QVERIFY(dialog);
     QTRY_VERIFY(dialog->property("opened").toBool());
     QTRY_COMPARE(reveal->height(), 0.0);
     QCOMPARE(empty->mapToScene(QPointF(0, 0)), workspacePosition);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+    QTRY_VERIFY(!dialog->property("opened").toBool());
+    Settings reloaded(QStringLiteral("KomaPaintTests"), QStringLiteral("WorkspaceUiAndroidMenu"));
+    QVERIFY(reloaded.value(QStringLiteral("ui/autoHideMenu"), false).toBool());
+    QVERIFY(QMetaObject::invokeMethod(settingsDialog, "open"));
+    QTRY_VERIFY(settingsDialog->property("opened").toBool());
+    QVERIFY(check->property("checked").toBool());
+    click(app.window, check);
+    click(app.window, apply);
+    QTRY_VERIFY(!settingsDialog->property("opened").toBool());
+    QTRY_VERIFY(!app.root->property("autoHideApplicationMenu").toBool());
+    QTRY_VERIFY(!handle->isVisible());
+    QVERIFY(!m_settings->value(QStringLiteral("ui/autoHideMenu"), true).toBool());
 }
 
 QTEST_MAIN(TestWorkspaceUi)

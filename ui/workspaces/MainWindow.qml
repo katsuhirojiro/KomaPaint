@@ -45,10 +45,12 @@ ApplicationWindow {
     palette.dark: KP.border
     palette.light: KP.borderLight
 
-    // Android uses the same menus as desktop, revealed by a small top handle.
-    // Kept separate from compact layout so narrow desktop windows are unchanged.
-    property bool androidAutoHideMenu: Qt.platform.os === "android"
-    property bool androidMenuExpanded: false
+    // Android always uses the collapsible menu. Desktop can opt in via
+    // File > Koma Settings > General; its default remains the normal menu.
+    property bool desktopAutoHideMenu: settingIsTrue("ui/autoHideMenu", false)
+    readonly property bool autoHideApplicationMenu: Qt.platform.os === "android" || desktopAutoHideMenu
+    property bool menuExpanded: false
+    onAutoHideApplicationMenuChanged: if (!autoHideApplicationMenu) menuExpanded = false
     property bool allowCloseWithArtwork: false
     function requestNewDocument() {
         newProjectDialog.open()
@@ -548,6 +550,7 @@ ApplicationWindow {
     Connections {
         target: Settings
         function onValueChanged(key) {
+            if (key === "ui/autoHideMenu") root.desktopAutoHideMenu = root.settingIsTrue(key, false)
             if (String(key).indexOf("ui/") === 0) root.loadThemePreferences()
         }
     }
@@ -635,12 +638,12 @@ ApplicationWindow {
         // The menu overlays the toolbar on Android: collapsing it while a
         // stroke starts therefore never moves the canvas underneath the pen.
         TapHandler {
-            enabled: root.androidAutoHideMenu && root.androidMenuExpanded
+            enabled: root.autoHideApplicationMenu && root.menuExpanded
             acceptedButtons: Qt.LeftButton
             gesturePolicy: TapHandler.DragThreshold
             onPressedChanged: {
                 if (pressed && point.position.y > menuHost.height + menuReveal.height)
-                    root.androidMenuExpanded = false
+                    root.menuExpanded = false
             }
         }
 
@@ -649,24 +652,24 @@ ApplicationWindow {
             objectName: "applicationMenuHost"
             z: 2
             Layout.fillWidth: true
-            Layout.preferredHeight: root.androidAutoHideMenu ? 26 : (root.compact ? 0 : KP.menubarHeight)
-            visible: root.androidAutoHideMenu || !root.compact
+            Layout.preferredHeight: root.autoHideApplicationMenu ? 26 : (root.compact ? 0 : KP.menubarHeight)
+            visible: root.autoHideApplicationMenu || !root.compact
 
             Rectangle {
                 id: menuHandle
                 objectName: "androidMenuHandle"
-                visible: root.androidAutoHideMenu
+                visible: root.autoHideApplicationMenu
                 width: parent.width
                 height: 26
                 color: KP.menubarBg
                 Text {
                     anchors.centerIn: parent
-                    text: root.androidMenuExpanded ? qsTr("Hide menu  ▲") : qsTr("Menu  ▾")
+                    text: root.menuExpanded ? qsTr("Hide menu  ▲") : qsTr("Menu  ▾")
                     color: KP.textMuted
                     font.pixelSize: KP.fontM
                     font.family: KP.fontUi
                 }
-                TapHandler { onTapped: root.androidMenuExpanded = !root.androidMenuExpanded }
+                TapHandler { onTapped: root.menuExpanded = !root.menuExpanded }
             }
 
             // Reserve only the handle in the layout. This clipped overlay
@@ -674,9 +677,9 @@ ApplicationWindow {
             Item {
                 id: menuReveal
                 objectName: "applicationMenuReveal"
-                y: root.androidAutoHideMenu ? menuHandle.height : 0
+                y: root.autoHideApplicationMenu ? menuHandle.height : 0
                 width: parent.width
-                height: root.androidAutoHideMenu ? (root.androidMenuExpanded ? KP.menubarHeight : 0) : KP.menubarHeight
+                height: root.autoHideApplicationMenu ? (root.menuExpanded ? KP.menubarHeight : 0) : KP.menubarHeight
                 clip: true
                 Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.InOutQuad } }
 
@@ -685,7 +688,7 @@ ApplicationWindow {
                     contentWidth: Math.max(width, menuBar.implicitWidth)
                     contentHeight: height
                     flickableDirection: Flickable.HorizontalFlick
-                    interactive: root.androidAutoHideMenu && contentWidth > width
+                    interactive: root.autoHideApplicationMenu && contentWidth > width
                     clip: true
 
         // Qt Quick menus cannot render `&` mnemonics in this style.
