@@ -16,7 +16,7 @@ cmake -S "$root/tools/android/qt-platform" -B "$work/build" -G Ninja \
     -DQT_HOST_PATH="$QT_HOST" -DCMAKE_PREFIX_PATH="$QT_ANDROID" \
     -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI="${ANDROID_ABI:-arm64-v8a}" \
     -DANDROID_PLATFORM=android-26 -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
-    -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DQTBASE_SOURCE="$src"
+    -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DQTBASE_SOURCE="$src" -DQT_ANDROID_PATH="$QT_ANDROID"
 cmake --build "$work/build" --parallel 3
 # Compile only QtInputDelegate and its nested classes against Qt's exact jar.
 qtjar=""

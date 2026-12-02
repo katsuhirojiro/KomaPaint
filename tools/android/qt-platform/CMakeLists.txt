@@ -37,6 +37,8 @@ target_compile_features(komapaint_qtforandroid PRIVATE cxx_std_17)
 # Qt's own plugin build enables QStringBuilder globally for plugins.
 target_compile_definitions(komapaint_qtforandroid PRIVATE QT_PLUGIN QT_USE_QSTRINGBUILDER)
 target_include_directories(komapaint_qtforandroid PRIVATE "${ANDROID_QPA}"
-    "${QTBASE_SOURCE}/src/3rdparty/android")
+    "${QTBASE_SOURCE}/src/3rdparty/android"
+    "${QT_ANDROID_PATH}/include/QtGui/6.8.3/QtGui/qpa")
+target_link_options(komapaint_qtforandroid PRIVATE -Wl,--no-undefined)
 target_link_libraries(komapaint_qtforandroid PRIVATE Qt6::Core Qt6::CorePrivate
     Qt6::Gui Qt6::GuiPrivate android jnigraphics EGL log)
