@@ -405,39 +405,23 @@ jobs:
         if: always()
         run: |
           status=$(cat emulator-status.txt 2>/dev/null || echo 1)
+          # One annotation per topic: GitHub truncates a single message, and a
+          # combined dump hid the app's own log behind system chatter.
+          emit() {
+            title=$1
+            shift
+            message=$( { "$@"; } 2>/dev/null | tr '\n' ' ' | cut -c1-3000 )
+            [ -n "$message" ] || message="(no output)"
+            echo "::error title=$title::$message"
+          }
+          emit "Android emulator stages" \
+            sh -c 'cat android-stage.txt android-install.txt android-runas.txt android-launch.txt android-process.txt android-files.txt android-package-info.txt android-smoke-report.txt emulator-status.txt 2>/dev/null'
+          emit "Android app log" tail -60 android-app-log.txt
+          emit "Android app log (after the wait)" tail -40 android-app-log-after.txt
+          emit "Android crash context" sh -c 'tail -30 android-logcat-crash.txt 2>/dev/null; tail -40 android-crash-context.txt 2>/dev/null'
           echo "--- stages ---"
           cat android-stage.txt 2>/dev/null || true
-          echo "--- install ---"
-          cat android-install.txt 2>/dev/null || true
-          echo "--- run-as ---"
-          cat android-runas.txt 2>/dev/null || true
-          echo "--- launch ---"
-          cat android-launch.txt 2>/dev/null || true
-          echo "--- process ---"
-          cat android-process.txt 2>/dev/null || true
-          echo "--- crash context ---"
-          tail -80 android-crash-context.txt 2>/dev/null || true
-          echo "--- app log ---"
-          tail -80 android-app-log.txt 2>/dev/null || true
-          echo "--- app files ---"
-          cat android-files.txt 2>/dev/null || true
-          echo "--- smoke report ---"
-          cat android-smoke-report.txt 2>/dev/null || true
           if [ "$status" != "0" ]; then
-            detail=$( { cat android-stage.txt
-                        cat android-install.txt
-                        cat android-runas.txt
-                        cat android-launch.txt
-                        cat android-process.txt
-                        cat android-smoke-report.txt
-                        cat android-files.txt
-                        cat android-package-info.txt
-                        tail -60 android-crash-context.txt
-                        tail -60 android-app-log.txt
-                        tail -40 android-logcat-crash.txt
-                      } 2>/dev/null | tr '\n' ' ' | cut -c1-6000 )
-            [ -n "$detail" ] || detail="the emulator step failed before the smoke script wrote evidence"
-            echo "::error title=Android emulator smoke (exit $status)::$detail"
             exit 1
           fi
           grep -q '^PASS:' android-smoke-report.txt
