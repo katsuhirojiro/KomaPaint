@@ -37,6 +37,9 @@ if(ANDROID)
     # tested exception; it is not a second architecture fork.
     set(KOMAPAINT_ANDROID_ABIS "arm64-v8a" CACHE STRING
         "Android ABIs to package (semicolon-separated).")
+    # __android_log_print lives in liblog; the log sink in main.cpp uses it so
+    # startup and QML failures reach logcat instead of being dropped.
+    target_link_libraries(komapaint PRIVATE log)
     set_target_properties(komapaint PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/packaging/android"
         QT_ANDROID_PACKAGE_NAME "app.komapaint.koma"

@@ -15,6 +15,10 @@
 #include <cstdio>
 #include <cstring>
 
+#if defined(Q_OS_ANDROID)
+#include <android/log.h>
+#endif
+
 #if defined(Q_OS_WIN)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -72,6 +76,16 @@ void komaPaintMessageHandler(QtMsgType type, const QMessageLogContext& context,
         }
     }
     OutputDebugStringW(text.toStdWString().c_str());
+#elif defined(Q_OS_ANDROID)
+    // Android has no visible stderr: Qt's own startup warnings and ours would
+    // be discarded before anyone could read them. Logcat is the platform's
+    // development log, and `adb logcat -s KomaPaint` is the field-report path.
+    const int priority = type == QtFatalMsg    ? ANDROID_LOG_FATAL
+                         : type == QtCriticalMsg ? ANDROID_LOG_ERROR
+                         : type == QtWarningMsg  ? ANDROID_LOG_WARN
+                         : type == QtInfoMsg     ? ANDROID_LOG_INFO
+                                                 : ANDROID_LOG_DEBUG;
+    __android_log_print(priority, "KomaPaint", "%s", text.toUtf8().constData());
 #else
     const QByteArray utf8 = text.toLocal8Bit();
     std::fprintf(stderr, "%s", utf8.constData());
