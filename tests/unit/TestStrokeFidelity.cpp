@@ -294,7 +294,7 @@ static void continuousCoverageComparison()
     std::puts("fidelity: negative tile coordinates");
     // Negative document coordinates and off-canvas clipping remain translation
     // equivalent across coverage chunks and differently sized artwork tiles.
-    if (!std::getenv("KOMAPAINT_DIAG_SKIP_NEGATIVE")) {
+    {
     SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget);
     Trace negTrace{"negative store"};
     SparseTileStore translated(128,128,32);
