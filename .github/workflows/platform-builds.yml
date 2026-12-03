@@ -113,7 +113,7 @@ jobs:
           set -e
           while IFS= read -r line; do echo "::notice title=Slider synthetic measurement::$line"; done < <(grep 'MEASURE slider_' slider-test.log || true)
           if [ "$test_status" -ne 0 ]; then
-            echo "::error title=Brush UI test failure::$(grep -E 'FAIL!|Loc:|QWARN|Totals:' slider-test.log | tail -20 | tr '\n' ' ' | cut -c1-3500)"
+            echo "::error title=Brush UI test failure::$(grep -E 'FAIL!|Loc:|QWARN|Totals:|SLIDER_DIAGNOSTIC' slider-test.log | tail -20 | tr '\n' ' ' | cut -c1-3500)"
             exit "$test_status"
           fi
           build/tests/bin/test_native_brush_controls

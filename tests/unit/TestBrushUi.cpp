@@ -1691,7 +1691,9 @@ void TestBrushUi::nativeSliderDragRemainsLive()
     QTest::mouseMove(app.window,first); QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,first);
     QTest::mouseMove(app.window,middle,10); QTest::qWait(70);
     QVERIFY(slider); const int mid=settings->size();
+    qInfo() << "SLIDER_DIAGNOSTIC mid" << mid << "display" << slider->property("displayValue") << "dragging" << slider->property("_dragging") << "positions" << first << middle << last << "changes" << changes.size() << "error" << library->lastError();
     QTest::mouseMove(app.window,last,10); QTest::qWait(180);
+    if (slider) qInfo() << "SLIDER_DIAGNOSTIC last" << settings->size() << "display" << slider->property("displayValue") << "dragging" << slider->property("_dragging") << "changes" << changes.size() << "error" << library->lastError();
     QVERIFY(slider); QVERIFY(settings->size()>mid);
     QCOMPARE(slider->property("displayValue").toInt(), settings->size());
     QCOMPARE(changes.size(),0); // no Repeater replacement during pointer grab
