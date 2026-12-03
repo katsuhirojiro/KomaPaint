@@ -78,3 +78,15 @@ ideal hard circular dabs implies a theoretical overlap-edge sag of approximately
 antialiasing; that is a geometry observation, not a measurement of the reported
 Redmi jaggedness. Device capture is still required to distinguish this from input,
 rendering load and presentation effects without guessing or simply adding dabs.
+
+`bench/material_scale_bench.cpp` also runs the production material stroke and
+renderer at 12, 60 and 200px, over a turn and a continuous curve, with low/high
+speed sensor values and texture off/on. A single untuned local run (not a
+statistical benchmark) gave the texture-off turn: 12px 21.54ms stroke/1.32ms
+render, 60px 82.20ms/8.00ms, 200px 242.58ms/22.67ms; the 200px textured turn
+was 321.62ms/29.95ms. The selected wash preset does not enable speed transfer,
+so changing the speed sensor did not change its hash; this does not test a
+speed-enabled material brush. The Realistic engine's physical deposit is not
+identical to digital opacity, and this sweep does not establish its performance
+on Android or exercise every material or texture. The optimization does not
+alter any material-engine code.
