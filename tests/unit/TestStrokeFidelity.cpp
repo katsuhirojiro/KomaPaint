@@ -171,7 +171,7 @@ static void continuousCoverageComparison()
 {
     BrushDefinition b; b.size=8; b.spacing=.3; b.pressureOpacity=0; b.color=0xff183060;
     CHECK(ContinuousInkStroke::supports(b));
-    SparseTileStore one(128,96), split(128,96), reverse(128,96), legacy(128,96);
+    SparseTileStore one(128,96,16), split(128,96,32), reverse(128,96,64), legacy(128,96);
     const InputSample a{10.25,30.25}, mid{55.25,30.25}, z{100.25,30.25};
     { ContinuousInkStroke s(one,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
     { ContinuousInkStroke s(split,b); CHECK(s.begin(a)); CHECK(s.extend(mid)); CHECK(s.end(z)); }
@@ -200,7 +200,7 @@ static void continuousCoverageComparison()
                                   {70.6,20.3,.9,30,10,0,0,true},
                                   {45.1,70.8,.4,0,15,0,0,true},
                                   {10.3,15.4,1,0,0,0,0,true}};
-    SparseTileStore corners(128,96), replay(128,96);
+    SparseTileStore corners(128,96,16), replay(128,96,32);
     auto draw=[&](SparseTileStore& target) {
         ContinuousInkStroke stroke(target,dynamic); CHECK(stroke.begin(path.front()));
         for(std::size_t i=1;i<path.size();++i) CHECK(stroke.extend(path[i]));
