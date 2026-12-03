@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "app/BrushLibraryStore.h"
+#include "brush/BrushFormat.h"
 #include "app/BrushSettings.h"
 #include "app/BrushStudioModel.h"
 #include "app/BrushStudioPad.h"
@@ -459,6 +460,7 @@ private slots:
     void iconFilesAreRegisteredSizedAndCentred();
     void subToolLibraryLoadsRemembersAndResets();
     void interactiveBrushSettingsAreDurablyFlushed();
+    void nativeSliderDragRemainsLive();
     void paletteShowsEveryToolAndSelectsOnlyWorkingOnes();
     void brushStudioWindowIsIndependentAndReusable();
     void brushStudioCommandsAndCompactLayout();
@@ -1668,6 +1670,41 @@ void TestBrushUi::iconFilesAreRegisteredSizedAndCentred()
 }
 
 // ------------------------------------------------------------- sub tools
+void TestBrushUi::nativeSliderDragRemainsLive()
+{
+    Running app; QVERIFY(start(app, QStringLiteral("NativeSliderDrag")));
+    QTemporaryDir temp; QVERIFY(temp.isValid());
+    auto* library=app.workspace.subTools(); auto* settings=app.workspace.brush();
+    const QString manifest=temp.filePath(QStringLiteral("library.json"));
+    QVERIFY(library->initializePersistence(manifest)); app.workspace.setActiveTool(QStringLiteral("brush"));
+    auto doc=brush::BrushDocument::fromLegacy({},"native-slider","Native slider");
+    const QString file=temp.filePath(QStringLiteral("slider.kb"));
+    QVERIFY(brush::saveBrushFile(QFileInfo(file).filesystemFilePath(),doc));
+    const auto outcome=library->installNativeBrush(QUrl::fromLocalFile(file));
+    QVERIFY2(outcome.value(QStringLiteral("installed")).toBool(),qPrintable(outcome.value(QStringLiteral("error")).toString()));
+    QPointer<QQuickItem> slider;
+    QTRY_VERIFY((slider=item(app,QStringLiteral("nativeSlider_size"))) && slider->isVisible());
+    scrollIntoView(slider); QCoreApplication::processEvents();
+    auto point=[&](double t) { return slider->mapToScene(QPointF(1+t*(slider->width()-2),slider->height()-7)).toPoint(); };
+    const QPoint first=point(.15), middle=point(.45), last=point(.8);
+    QSignalSpy changes(library,&SubToolLibrary::currentChanged);
+    QTest::mouseMove(app.window,first); QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,first);
+    QTest::mouseMove(app.window,middle,10); QTest::qWait(70);
+    QVERIFY(slider); const int mid=settings->size();
+    QTest::mouseMove(app.window,last,10); QTest::qWait(180);
+    QVERIFY(slider); QVERIFY(settings->size()>mid);
+    QCOMPARE(slider->property("displayValue").toInt(), settings->size());
+    QCOMPARE(changes.size(),0); // no Repeater replacement during pointer grab
+    const int finalSize=settings->size();
+    QTest::mouseRelease(app.window,Qt::LeftButton,Qt::NoModifier,last);
+    QTRY_VERIFY(changes.size()>=1); QCOMPARE(settings->size(),finalSize);
+    BrushSettings reloaded; SubToolLibrary restart(&reloaded);
+    QVERIFY(restart.initializePersistence(manifest)); restart.setTool(QStringLiteral("brush"));
+    restart.selectById(outcome.value(QStringLiteral("id")).toString());
+    QCOMPARE(reloaded.size(),finalSize);
+    QVERIFY2(app.warnings.isEmpty(),qPrintable(app.warnings.join(QLatin1Char('\n'))));
+}
+
 void TestBrushUi::interactiveBrushSettingsAreDurablyFlushed()
 {
     QTemporaryDir temp; QVERIFY(temp.isValid());

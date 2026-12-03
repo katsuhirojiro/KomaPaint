@@ -179,7 +179,9 @@ SubToolLibrary::SubToolLibrary(BrushSettings* brush, QObject* parent)
     m_editNotifyTimer.setInterval(50);
     m_editNotifyTimer.setSingleShot(false);
     connect(&m_editNotifyTimer, &QTimer::timeout, this, [this] {
-        if (!m_editNeedsNotify) return;
+        // Native controls are a Repeater model. Replacing that model while
+        // dragging destroys its delegate and cancels the active pointer grab.
+        if (!m_editNeedsNotify || (m_brush && m_brush->hasNativeBrush())) return;
         m_editNeedsNotify = false;
         emit subToolsChanged();
         emit currentChanged();
@@ -1058,16 +1060,22 @@ bool SubToolLibrary::setNativeControl(const QString& key, double value) try
     auto& entry = tab->brushes[idx];
     const auto previous = entry.nativeOverrides;
     entry.nativeOverrides.insert(key, value);
-    if (!persist()) {
+    const bool interactive = m_interactiveEdits > 0;
+    if (!interactive && !persist()) {
         entry.nativeOverrides = previous;
         return false;
     }
     m_applying = true;
     m_brush->setNativeBrush(std::move(next));
     m_applying = false;
-    setLastError({});
-    emit subToolsChanged();
-    emit currentChanged();
+    if (interactive) {
+        m_editNeedsSave = true;
+        m_editNeedsNotify = true;
+    } else {
+        setLastError({});
+        emit subToolsChanged();
+        emit currentChanged();
+    }
     return true;
 } catch (const std::bad_alloc&) {
     setLastError(tr("Not enough memory to adjust the native brush."));

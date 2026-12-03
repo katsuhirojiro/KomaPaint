@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QSignalSpy>
 
 #include <cstdio>
 
@@ -93,6 +94,24 @@ int main(int argc, char** argv)
     CHECK(bytesOf(source) == assetBefore); // the user's .kb is untouched
     // The private library snapshot is untouched as well.
     CHECK(settings.nativeBrushDocument()->parameters.value("aspect") == 220);
+
+    // During a drag, publish each validated native value immediately, but do
+    // not reload texture resources, rewrite the manifest on every tick, or
+    // rebuild the Repeater that owns the pointer grab.
+    const QByteArray manifestBeforeDrag = bytesOf(manifest);
+    QSignalSpy changed(&library, &SubToolLibrary::currentChanged);
+    library.beginInteractiveEdit();
+    for (int angle = 56; angle <= 70; ++angle) {
+        CHECK(library.setNativeControl(QStringLiteral("tip-angle"), angle));
+        CHECK(settings.nativeBrushDocument()->parameters.value("tip-angle") == angle);
+        CHECK(settings.nativeBrushDocument()->resource("shared-grain")->pixels().data() == sharedPixels);
+    }
+    CHECK(changed.size() == 0);
+    CHECK(bytesOf(manifest) == manifestBeforeDrag);
+    library.endInteractiveEdit();
+    CHECK(changed.size() == 1);
+    CHECK(bytesOf(manifest) != manifestBeforeDrag);
+    CHECK(library.setNativeControl(QStringLiteral("tip-angle"), 55));
 
     {
         SubToolLibrary restarted(&settings);

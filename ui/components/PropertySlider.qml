@@ -41,14 +41,20 @@ Item {
     // Optional persistence batching; the value itself remains live on each move.
     property var interactionTarget: null
     property var _interactionOwner: null
+    property bool _dragging: false
+    property int _dragValue: value
+    readonly property int displayValue: _dragging ? _dragValue : value
     signal edited(int value)
     function beginInteraction() {
+        _dragValue = value
+        _dragging = true
         if (!_interactionOwner && interactionTarget) {
             _interactionOwner = interactionTarget
             _interactionOwner.beginInteractiveEdit()
         }
     }
     function endInteraction() {
+        _dragging = false
         if (_interactionOwner) {
             const owner = _interactionOwner
             _interactionOwner = null
@@ -75,7 +81,13 @@ Item {
         if (logarithmic && from > 0) return clamp(from * Math.pow(to / from, Math.pow(t, curve)))
         return clamp(from + Math.pow(t, curve) * (to - from))
     }
-    function commit(v) { const next = clamp(v); if (next !== value) edited(next) }
+    function commit(v) {
+        const next = clamp(v)
+        if (next !== displayValue) {
+            if (_dragging) _dragValue = next
+            edited(next)
+        }
+    }
 
     Row {
         id: captionRow
@@ -160,7 +172,7 @@ Item {
         anchors.top: parent.top
         width: root.fieldWidth
         height: KP.controlHeightSmall + 2
-        value: root.value
+        value: root.displayValue
         from: root.from
         to: root.to
         step: root.step
@@ -178,7 +190,7 @@ Item {
         height: 6
 
         readonly property real travel: Math.max(0, width - 2)
-        readonly property real knobX: 1 + travel * root.positionFor(root.value)
+        readonly property real knobX: 1 + travel * root.positionFor(root.displayValue)
 
         Rectangle {
             id: groove
@@ -244,7 +256,7 @@ Item {
             onPressed: function(mouse) {
                 root.beginInteraction()
                 dragStartX = mouse.x
-                dragStartValue = root.value
+                dragStartValue = root.displayValue
                 tuning = (mouse.modifiers & Qt.ShiftModifier) !== 0
                 forceActiveFocus(Qt.MouseFocusReason)
                 if (!tuning) root.commit(root.valueFor(positionAt(mouse.x)))

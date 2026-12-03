@@ -173,7 +173,8 @@ Rectangle {
                                 objectName: "nativeControl_" + modelData.key
                                 Layout.fillWidth: true
                                 spacing: KP.gapXS
-                                PropertySlider {
+                                BrushPropertySlider {
+                                    objectName: "nativeSlider_" + modelData.key
                                     Layout.fillWidth: true
                                     visible: modelData.control !== "toggle"
                                     label: modelData.label
