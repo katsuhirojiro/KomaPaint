@@ -97,9 +97,20 @@ jobs:
         run: |
           cd verified-apk
           sha256sum --check SHA256SUMS-android.txt
-          hash=$(sha256sum KomaPaint-android-arm64-v8a-debug.apk | cut -d' ' -f1)
+          mapfile -t apks < <(find . -maxdepth 1 -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          hash=$(sha256sum "${apks[0]}" | cut -d' ' -f1)
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Verified APK SHA-256::$hash (commit $EXPECTED_COMMIT; run $RUN_ID)"
+          signer=$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f | sort -V | tail -1)
+          if [[ -n "$signer" ]] && "$signer" verify --print-certs "${apks[0]}" > signing.txt 2>&1; then
+            echo "::notice title=APK signing::Signature verification passed; see artifact for certificate details"
+          else
+            echo "::warning title=APK signing::APK has no verified Android signature and is not installable as-is"
+          fi
           printf 'source commit: %s\nsource run: %s\nsha256: %s\n' "$EXPECTED_COMMIT" "$RUN_ID" "$hash" > verification.txt
+          cat signing.txt >> verification.txt
       - uses: actions/upload-artifact@v4
         with:
           name: APK-SHA256-${{ steps.digest.outputs.hash }}
