@@ -739,6 +739,11 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
     auto* fileMenu = app.root->findChild<QObject*>(QStringLiteral("applicationFileMenu"));
     QVERIFY(fileEntry && fileMenu);
     click(app.window, fileEntry);
+    if (!fileMenu->property("visible").toBool())
+        qInfo() << "MAC_TEST_DIAG file menu" << "window" << app.window->size()
+                << "entry" << fileEntry->mapToScene(QPointF(fileEntry->width()/2,fileEntry->height()/2))
+                << "size" << fileEntry->size() << "visible" << fileEntry->isVisible()
+                << "enabled" << fileEntry->isEnabled() << "reveal" << reveal->height();
     QTRY_VERIFY(fileMenu->property("visible").toBool());
     QTest::keyClick(app.window, Qt::Key_Escape);
     QTRY_VERIFY(!fileMenu->property("visible").toBool());
