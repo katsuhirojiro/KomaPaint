@@ -146,12 +146,13 @@ cause is not established, so the canvas route is compiled out of normal builds
 as a safety precaution. Do not ship an experimental-enabled build.
 
 An x86 synthetic 200-event path (seven-run medians, `-O2`, not a device
-measurement) showed dab/swept times of 1.605/0.810 ms at 2 px, 0.914/1.864 ms
-at 8 px, 1.417/15.536 ms at 64 px and 3.296/75.156 ms at 200 px. The 200 px
-swept runs ranged from 59.618 to 84.832 ms; peak accounted memory was 3,552 KiB
-versus 2,048 KiB for dabs (including the same 2,048 KiB artwork). A previous
-single-run version without chunk skipping and tile-row editing took 112.188 ms;
-these are noisy separate runs, not a controlled device benchmark. The severe large-tip
+measurement) showed dab/swept times of 2.212/1.494 ms at 2 px, 1.256/3.604 ms
+at 8 px, 2.224/18.742 ms at 64 px and 3.435/70.218 ms at 200 px. The 200 px
+swept runs ranged from 69.546 to 75.802 ms; peak accounted memory was 3,552 KiB
+versus 2,048 KiB for dabs (including the same 2,048 KiB artwork). These are
+noisy local runs, not a controlled device benchmark. The tile-row optimization
+was removed during investigation of the Windows crash; it was not established
+as its cause. The severe large-tip
 cost rules out shipping this mode as a general replacement; no size threshold
 is silently introduced. Further optimization and real hardware measurements are
 required. The nearest-vs-filtered viewport test isolates a presentation
