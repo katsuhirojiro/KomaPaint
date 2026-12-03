@@ -206,7 +206,7 @@ static void testResampledSensors()
     // Compare real raster output with an equivalent unwrapped rotation stream.
     auto paint = [&](double endAngle) {
         auto result=std::make_unique<SparseTileStore>(128,128);
-        BrushDefinition tip=b; tip.aspectRatio=.3; tip.stylusRotation=true;
+        BrushDefinition tip=b; tip.aspectRatio=3.0; tip.stylusRotation=true;
         BrushStroke path(*result,tip); InputSample end=z; end.rotationRadians=endAngle;
         CHECK(path.begin(a)); CHECK(path.end(end)); return result;
     };
@@ -215,9 +215,65 @@ static void testResampledSensors()
         CHECK(wrapped->pixel({x,y}) == unwrapped->pixel({x,y}));
 }
 
+// Sparse samples of a known arc are compared against an independently dense
+// production raster, rather than asserting only the number of emitted dabs.
+static void testCausalCurveRaster()
+{
+    auto paint = [](int n, bool curve) {
+        auto canvas=std::make_unique<SparseTileStore>(256,256);
+        BrushDefinition b=continuityBrush(12,.15,0); b.pressureOpacity=0; b.reconstructCurves=curve;
+        BrushStroke path(*canvas,b);
+        auto sample = [n](int i) { const double a=-1.05+2.1*i/n;
+            InputSample p; p.x=128+80*std::cos(a); p.y=128+80*std::sin(a); return p; };
+        CHECK(path.begin(sample(0)));
+        for(int i=1;i<n;++i) CHECK(path.extend(sample(i)));
+        CHECK(path.end(sample(n))); return canvas;
+    };
+    auto dense=paint(128,false), linear=paint(8,false), curve=paint(8,true);
+    long long errorLinear=0,errorCurve=0;
+    for(int y=0;y<256;++y) for(int x=0;x<256;++x) {
+        const int ref=alphaAt(*dense,x,y);
+        errorLinear += std::abs(ref-alphaAt(*linear,x,y));
+        errorCurve += std::abs(ref-alphaAt(*curve,x,y));
+    }
+    CHECK(errorCurve < errorLinear * 3 / 4);
+    // Check actual dab positions and phase on the same arc. No input or future
+    // samples are held: each extend emits its stamps synchronously.
+    SparseTileStore store(256,256); std::vector<InputSample> dabs;
+    BrushDefinition b=continuityBrush(20,.15,0); b.pressureOpacity=0;
+    BrushStroke measured(store,b,captureSamples,&dabs);
+    auto pt=[](int i){ double a=-1.05+2.1*i/8; InputSample p;
+        p.x=128+80*std::cos(a); p.y=128+80*std::sin(a); return p; };
+    CHECK(measured.begin(pt(0)));
+    for(int i=1;i<8;++i) CHECK(measured.extend(pt(i)));
+    CHECK(measured.end(pt(8)));
+    double maxDeviation=0;
+    for(std::size_t i=0;i<dabs.size();++i) {
+        maxDeviation=std::max(maxDeviation,std::abs(std::hypot(dabs[i].x-128,dabs[i].y-128)-80));
+        if(i>0 && i+1<dabs.size()) {
+            const double gap=std::hypot(dabs[i].x-dabs[i-1].x,dabs[i].y-dabs[i-1].y);
+            CHECK(gap <= 3.000001 && gap >= 2.90);
+        }
+    }
+    CHECK(maxDeviation < .8);
+
+    // A 90 degree turn is not rounded by the curve reconstruction.
+    auto corner = [](bool curveEnabled) {
+        auto canvas=std::make_unique<SparseTileStore>(128,128);
+        BrushDefinition b=continuityBrush(12,.15,0); b.reconstructCurves=curveEnabled;
+        BrushStroke path(*canvas,b);
+        CHECK(path.begin({20,50,1})); CHECK(path.extend({60,50,1}));
+        CHECK(path.extend({60,90,1})); CHECK(path.end({60,90,1})); return canvas;
+    };
+    auto preserved=corner(true), original=corner(false);
+    for(int y=0;y<128;++y) for(int x=0;x<128;++x)
+        CHECK(preserved->pixel({x,y}) == original->pixel({x,y}));
+}
+
 int main() {
     testSaturatedOverlapIsPixelExact();
     testResampledSensors();
+    testCausalCurveRaster();
     using W = SparseTileStore::WriteResult;
     BrushDefinition brush; brush.size = 8; brush.spacing = 0.25; brush.color = 0xffff0000;
     SparseTileStore store(128, 40, 16);

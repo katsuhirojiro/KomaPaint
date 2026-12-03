@@ -18,3 +18,5 @@ komapaint_add_bench(bench_viewport viewport_bench.cpp)
 komapaint_add_bench(bench_memory memory_bench.cpp)
 komapaint_add_bench(bench_brush_dab brush_dab_bench.cpp)
 komapaint_add_bench(bench_material_scale material_scale_bench.cpp)
+
+komapaint_add_bench(bench_curve_geometry curve_geometry_bench.cpp)

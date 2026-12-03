@@ -103,3 +103,7 @@ compiler does to this code", not as a statement about a workstation.
 Never change a hot loop to make a number smaller at the cost of rendered
 pixels. Brush changes were verified pixel-identical; anything that alters output
 needs its own validation.
+
+**`bench_curve_geometry`** — compares sparse circular paths with a dense
+production-raster reference for round hard/soft and translucent/opaque brushes.
+Its alpha error and CPU times are synthetic, not display or device metrics.

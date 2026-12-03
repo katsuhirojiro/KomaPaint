@@ -43,6 +43,7 @@ struct BrushDefinition {
     double bristleSpread = 0.0;   // 0..1 how deeply the tufts separate
     double hardness = 1;          // 1 = crisp edge; 0 = fades from the centre to the rim
     bool antialias = true;        // false = hard one-bit coverage on the tip rim
+    bool reconstructCurves = true; // causal, bounded interpolation for eligible round tips
     bool erase = false;           // remove paint from the layer instead of depositing colour
 
     // Tip geometry & directionality
@@ -173,6 +174,7 @@ public:
     SparseTileStore::WriteResult failureReason() const { return m_failureReason; }
 private:
     struct PendingStamp { InputSample sample; double travelled = 0.0; };
+    bool extendLine(InputSample sample);
     bool stamp(InputSample sample, double taper = 1.0);
     double taperInAt(double travelled) const;
     double randomUnit();
@@ -185,6 +187,8 @@ private:
     StampSink m_sink = nullptr;
     void* m_sinkContext = nullptr;
     InputSample m_previous{};
+    double m_inputDx = 0, m_inputDy = 0;
+    bool m_hasInputDirection = false;
     double m_remaining = 0;
     double m_strokeAngle = 0;
     bool m_hasAngle = false;

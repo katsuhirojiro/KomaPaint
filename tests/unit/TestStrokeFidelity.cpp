@@ -74,6 +74,33 @@ Result run(const std::vector<Point>& path, std::uint64_t intervalMs, PointerType
     return result;
 }
 
+void productionDocumentArcComparison()
+{
+    brush::LegacyBrush legacy; legacy.size=12; legacy.hardness=100; legacy.spacing=15;
+    legacy.pressureSize=0; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+    auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"arc","Arc"));
+    auto paint=[&](int n, bool reconstruct) {
+        auto canvas=std::make_unique<SparseTileStore>(256,256);
+        StrokeRuntime runtime; runtime.color=0xff000000;
+        auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructCurves=reconstruct;
+        drawing::DocumentStroke stroke(*canvas,doc,def,42);
+        auto sample=[n](int i) { double a=-1.05+2.1*i/n; InputSample p;
+            p.x=128+80*std::cos(a); p.y=128+80*std::sin(a); return p; };
+        CHECK(stroke.begin(sample(0)));
+        for(int i=1;i<n;++i) CHECK(stroke.extend(sample(i)));
+        CHECK(stroke.end(sample(n))); return canvas;
+    };
+    auto ref=paint(128,false), old=paint(8,false), updated=paint(8,true);
+    long long oldError=0,newError=0;
+    for(int y=0;y<256;++y) for(int x=0;x<256;++x) {
+        int expected=int(ref->pixel({x,y}).value_or(0)>>24);
+        oldError+=std::abs(expected-int(old->pixel({x,y}).value_or(0)>>24));
+        newError+=std::abs(expected-int(updated->pixel({x,y}).value_or(0)>>24));
+    }
+    std::printf("production document arc alpha error: straight=%lld reconstructed=%lld\n",oldError,newError);
+    CHECK(newError < oldError*3/4);
+}
+
 SparseTileStore::WriteResult countStamp(SparseTileStore&, const BrushDefinition&, InputSample p,
                                                double, std::uint32_t, bool, void* context) {
     static_cast<std::vector<double>*>(context)->push_back(p.x);
@@ -102,6 +129,7 @@ void print(const char* name, const Result& r) {
 int main()
 {
     exactBoundaryDoesNotDuplicateDab();
+    productionDocumentArcComparison();
     // Model a batched Android move where the middle point is history. This is
     // not an Android event test: it demonstrates what downstream interpolation
     // can and cannot recover once the historical corner is already lost.

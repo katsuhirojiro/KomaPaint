@@ -544,6 +544,20 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const bru
     }
     if (!gates.empty())
         m_base.textureGates = std::make_shared<const std::vector<TextureGate>>(std::move(gates));
+    // Complex component generators, masks and per-stamp randomisation can
+    // deliberately make marks direction-dependent; leave their paths alone.
+    if (m_document->components.size() != 1 || !m_document->randomization.empty() ||
+        m_document->generators.size() != 1 ||
+        m_document->generators.front().kind != brush::GeneratorKind::Continuous ||
+        stored(*m_document, "scatter-x") != 0 || stored(*m_document, "scatter-y") != 0) {
+        m_base.reconstructCurves = false;
+    } else {
+        const auto& c = m_document->components.front();
+        if (c.kind != brush::ComponentKind::ProceduralShape || !c.resourceId.empty() ||
+            !c.maskComponentId.empty() || c.erases || c.blend != brush::ComponentBlend::Normal ||
+            !(c.transform == brush::ComponentTransform{}))
+            m_base.reconstructCurves = false;
+    }
     m_stroke = std::make_unique<BrushStroke>(store, m_base, &DocumentStroke::sink, this);
     if (m_stroke->failed()) {
         m_failed = true;

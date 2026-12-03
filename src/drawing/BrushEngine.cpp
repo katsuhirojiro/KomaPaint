@@ -865,6 +865,7 @@ bool BrushStroke::begin(InputSample p) {
     }
     m_started = true;
     m_previous = p;
+    m_hasInputDirection = false;
     m_remaining = spacingFor(p);
     if (m_brush.spacingJitter > 0.0) {
         m_remaining = std::max(0.25, m_remaining *
@@ -888,7 +889,68 @@ bool BrushStroke::begin(InputSample p) {
     return !m_failed;
 }
 
+// Reconstruct only modest, well-sampled turns, without looking ahead or
+// repainting prior deposits. Every input point is still visited. Pixel and
+// authored textured/directional tips retain their original stamp trajectory.
 bool BrushStroke::extend(InputSample p) {
+    if (!m_started || m_failed || !valid(p)) return extendLine(p);
+    const InputSample from = m_previous;
+    const double dx = p.x - from.x, dy = p.y - from.y;
+    const double len = std::hypot(dx, dy);
+    const double previousLen = std::hypot(m_inputDx, m_inputDy);
+    const bool simpleTip = m_brush.reconstructCurves && m_brush.tip == BrushTip::Round && m_brush.antialias &&
+        !m_brush.erase && m_brush.blendStrength == 0 && !m_brush.followDirection &&
+        m_brush.aspectRatio == 1.0 && !m_brush.tiltAngle && !m_brush.stylusRotation &&
+        !m_brush.bitmapTip && !m_brush.maskTip && !m_brush.textureGates &&
+        !m_brush.pixelMask && m_brush.spacingJitter == 0 &&
+        m_brush.blend == brush::ComponentBlend::Normal;
+    bool curved = false;
+    if (simpleTip && m_hasInputDirection && std::isfinite(len) &&
+        len >= 2.0 && len <= 1024.0 && previousLen >= 2.0 &&
+        len / previousLen >= 0.4 && len / previousLen <= 2.5) {
+        const double ux = dx / len, uy = dy / len;
+        const double vx = m_inputDx / previousLen, vy = m_inputDy / previousLen;
+        const double dot = ux * vx + uy * vy;
+        const double cross = vx * uy - vy * ux;
+        // Over 40 degrees is treated as a corner; near-collinear segments
+        // stay exact straight lines. Cap maximum lateral deviation to 1.5px.
+        if (dot >= 0.766044443118978 && std::abs(cross) >= 0.052335956242944) {
+            const double blend = std::min(1.0, 1.5 / (0.148148148148148 * len * std::abs(cross)));
+            const double tx = ux + (vx - ux) * blend;
+            const double ty = uy + (vy - uy) * blend;
+            constexpr double turn = 6.28318530717958647692;
+            for (int i = 1; i <= 4; ++i) {
+                const double t = i / 4.0, h = t * (1.0-t) * (1.0-t);
+                InputSample q = p;
+                q.x = from.x + dx*t + len*(tx-ux)*h;
+                q.y = from.y + dy*t + len*(ty-uy)*h;
+                q.pressure = from.pressure + (p.pressure-from.pressure)*t;
+                q.tiltX = from.tiltX + (p.tiltX-from.tiltX)*t;
+                q.tiltY = from.tiltY + (p.tiltY-from.tiltY)*t;
+                q.tangentialPressure = from.tangentialPressure + (p.tangentialPressure-from.tangentialPressure)*t;
+                q.speed = from.speed + (p.speed-from.speed)*t;
+                q.hasPressure = from.hasPressure && p.hasPressure;
+                q.hasTilt = from.hasTilt || p.hasTilt;
+                q.hasRotation = from.hasRotation || p.hasRotation;
+                if (from.hasRotation && p.hasRotation && std::isfinite(from.rotationRadians) && std::isfinite(p.rotationRadians)) {
+                    const double a = std::remainder(from.rotationRadians, turn);
+                    const double b = std::remainder(p.rotationRadians, turn);
+                    q.rotationRadians = a + std::remainder(b-a, turn)*t;
+                } else q.rotationRadians = p.hasRotation ? p.rotationRadians : from.rotationRadians;
+                if (i == 4) q = p; // retain endpoint capability transitions exactly
+                if (!extendLine(q)) return false;
+            }
+            curved = true;
+        }
+    }
+    if (!curved && !extendLine(p)) return false;
+    if (std::isfinite(len) && len > 0) {
+        m_inputDx = dx; m_inputDy = dy; m_hasInputDirection = true;
+    }
+    return true;
+}
+
+bool BrushStroke::extendLine(InputSample p) {
     if (!m_started || m_failed || !valid(p)) {
         if (!m_failed) { m_failed = true; m_failureReason = SparseTileStore::WriteResult::InvalidPixel; }
         return false;
