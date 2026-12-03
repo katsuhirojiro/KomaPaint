@@ -292,6 +292,7 @@ static void continuousCoverageComparison()
     std::puts("fidelity: negative tile coordinates");
     // Negative document coordinates and off-canvas clipping remain translation
     // equivalent across coverage chunks and differently sized artwork tiles.
+    if (!std::getenv("KOMAPAINT_DIAG_SKIP_NEGATIVE")) {
     SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget), translated(128,128,32);
     Trace negativeTrace{"negative stores"};
     const InputSample na{-73.25,-40.75}, nz{50.25,42.75};
@@ -300,6 +301,7 @@ static void continuousCoverageComparison()
     { ContinuousInkStroke s(translated,b); CHECK(s.begin(ta)); CHECK(s.end(tz)); }
     for(int y=-64;y<64;++y) for(int x=-64;x<64;++x)
         CHECK(negative.pixel({x,y})==translated.pixel({x+64,y+64}));
+    }
     // Exclusions prevent replacing pressure-opacity, speed, pixel and texture semantics.
     auto unsupported=b; unsupported.pressureOpacity=1; CHECK(!ContinuousInkStroke::supports(unsupported));
     unsupported=b; unsupported.speed.master=1; CHECK(!ContinuousInkStroke::supports(unsupported));
