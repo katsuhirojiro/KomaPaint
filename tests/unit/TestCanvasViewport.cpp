@@ -141,6 +141,21 @@ void TestCanvasViewport::experimentalInkTransaction()
     QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::red));
     view.continueStroke(z.x(),z.y(),1); view.cancelStroke();
     QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
+
+    // Fail admission after some pixels have been written. The viewport must
+    // roll back the entire stroke and preserve the preceding undoable artwork.
+    auto budget=doc.layers()->documentBudget(); const auto oldLimit=budget->limit();
+    QSignalSpy errors(&view,&CanvasViewport::strokeError);
+    const QPointF p=view.documentToViewport(20.25,90.25), q=view.documentToViewport(100.25,90.25);
+    QVERIFY(view.beginStroke(p.x(),p.y(),1,&brush,Qt::red));
+    QVERIFY(budget->setLimit(budget->usedBytes()));
+    view.continueStroke(q.x(),q.y(),1);
+    QVERIFY(budget->setLimit(oldLimit));
+    QCOMPARE(errors.size(),1);
+    QCOMPARE(layer->tiles().pixel({20,90}).value(),0U);
+    QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
+    QVERIFY(history.canUndo()); history.undo();
+    QCOMPARE(layer->tiles().pixel({40,34}).value(),0U);
 }
 
 void TestCanvasViewport::navigationAndVisibleTiles()
