@@ -2,6 +2,7 @@
 #include "app/CanvasViewport.h"
 #include "canvas/CanvasDocument.h"
 #include "input/TabletInputSettings.h"
+#include "history/UndoStack.h"
 #include "layers/Layer.h"
 
 #include <QCoreApplication>
@@ -154,6 +155,60 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     const auto pixel = document->layers()->layerAt(0)->tiles().pixel({qint64(std::floor(turn.x())), qint64(std::floor(turn.y()))});
     if (!pixel || (*pixel >> 24) == 0)
         return QStringLiteral("Historical corner was not rasterized");
-    return {};
+
+    auto* history = qobject_cast<UndoStack*>(canvas->history());
+    if (!history) return QStringLiteral("Missing canvas undo stack");
+    // Test both devices with a distinct untouched area and compare history
+    // bytes and actual pixels, then require the next stroke to commit.
+    const bool oldPalm = settings->palmRejection();
+    settings->setTouchMode(QStringLiteral("allow_all"));
+    settings->setPalmRejection(false);
+    auto sendGesture = [&](const QPointF& position, int tool, bool cancel) {
+        const QPointF where = canvas->mapToScene(position);
+        auto result = QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() -> QVariant {
+            return bool(QJniObject::callStaticMethod<jboolean>(
+                "org/qtproject/qt/android/KomaAndroidMotionTest", "gesture",
+                "(Landroid/view/View;FFFIZ)Z", target.object(), jfloat(where.x() * scale),
+                jfloat(where.y() * scale), jfloat(scale), jint(tool), jboolean(cancel)));
+        });
+        QFutureWatcher<QVariant> done;
+        QEventLoop loop;
+        QTimer limit; limit.setSingleShot(true);
+        QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+        QObject::connect(&done, &QFutureWatcher<QVariant>::finished, &loop, &QEventLoop::quit);
+        done.setFuture(result); limit.start(8000); loop.exec();
+        if (!done.isFinished() || !done.result().toBool()) return false;
+        QEventLoop flush; QTimer::singleShot(150, &flush, &QEventLoop::quit); flush.exec();
+        return true;
+    };
+    QString error;
+    int rollbacks = 0;
+    QObject::connect(history, &UndoStack::strokeRolledBack, &capture, [&] { ++rollbacks; });
+    for (int tool : {2, 1}) { // MotionEvent TOOL_TYPE_STYLUS, TOOL_TYPE_FINGER
+        const QPointF point = start + QPointF(-75, tool == 2 ? 70 : 120);
+        const QPointF at = canvas->viewportToDocument(point.x(), point.y());
+        const TilePoint documentPoint{qint64(std::floor(at.x())), qint64(std::floor(at.y()))};
+        auto& tiles = document->layers()->layerAt(0)->tiles();
+        const auto before = tiles.pixel(documentPoint);
+        const auto bytes = history->memoryBytes();
+        const int rollbackCount = rollbacks;
+        if (!sendGesture(point, tool, true) || rollbacks != rollbackCount + 1 ||
+            history->strokeActive() || canvas->pointerArbiter().strokeActive() ||
+            history->memoryBytes() != bytes || tiles.pixel(documentPoint) != before) {
+            error = QStringLiteral("Cancellation failed for Android tool %1 (rollbacks=%2, active=%3, history=%4/%5)")
+                .arg(tool).arg(rollbacks - rollbackCount).arg(history->strokeActive())
+                .arg(history->memoryBytes()).arg(bytes);
+            break;
+        }
+        if (!sendGesture(point, tool, false) || history->strokeActive() ||
+            canvas->pointerArbiter().strokeActive() || tiles.pixel(documentPoint) == before ||
+            history->memoryBytes() <= bytes) {
+            error = QStringLiteral("Gesture after cancellation failed for Android tool %1").arg(tool);
+            break;
+        }
+    }
+    settings->setTouchMode(oldMode);
+    settings->setPalmRejection(oldPalm);
+    return error;
 }
 } // namespace komapaint

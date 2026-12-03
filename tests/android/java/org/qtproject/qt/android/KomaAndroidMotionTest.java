@@ -67,4 +67,23 @@ public final class KomaAndroidMotionTest {
             return true;
         } finally { down.recycle(); move.recycle(); up.recycle(); }
     }
+    // Separate calls let C++ inspect the document and undo stack between gestures.
+    public static boolean gesture(View window, float x, float y, float scale, int tool, boolean cancel) {
+        if (window == null || scale <= 0) return false;
+        long t = SystemClock.uptimeMillis() - 100;
+        MotionEvent down = event(t, t, MotionEvent.ACTION_DOWN, x, y, 0.5f, tool);
+        MotionEvent move = event(t, t + 8, MotionEvent.ACTION_MOVE, x + 10 * scale, y, 0.6f, tool);
+        move.addBatch(t + 16, new MotionEvent.PointerCoords[]{coords(x + 10 * scale, y + 12 * scale, 0.7f)}, 0);
+        move.addBatch(t + 24, new MotionEvent.PointerCoords[]{coords(x + 20 * scale, y + 12 * scale, 0.8f)}, 0);
+        MotionEvent end = event(t, t + 32, cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP,
+                                x + 25 * scale, y + 12 * scale, 0.5f, tool);
+        try {
+            if (move.getHistorySize() != 2) return false;
+            QtInputDelegate.sendTouchEvent(down, window.getId());
+            QtInputDelegate.sendTouchEvent(move, window.getId());
+            QtInputDelegate.sendTouchEvent(end, window.getId());
+            return true;
+        } finally { down.recycle(); move.recycle(); end.recycle(); }
+    }
+
 }
