@@ -193,6 +193,7 @@ static void continuousCoverageComparison()
     }
     std::printf("continuous 8px sampled-reference alpha error: old=%lld new=%lld changed_pixels=%d\n",oldError,newError,differing);
     CHECK(newError==0); CHECK(oldError>newError); CHECK(differing>0);
+    std::puts("fidelity: pressure corner comparison");
     // Independent brute sampled union for a corner and pressure/tilt-varying
     // radius; tests the conservative fast path and crossed segment overlaps.
     BrushDefinition dynamic=b; dynamic.pressureSize=1; dynamic.tiltSize=.4;
@@ -226,6 +227,7 @@ static void continuousCoverageComparison()
         CHECK(int(actual>>24)==(hits*255+8)/16);
         CHECK(actual==replay.pixel({x,y}).value_or(0));
     }
+    std::puts("fidelity: randomized coverage comparison");
     // Randomized deterministic sampled-union comparison, including radius
     // changes greater than travel (the concave quadratic endpoint case).
     std::uint32_t rng=0x8f1a32u;
@@ -257,6 +259,7 @@ static void continuousCoverageComparison()
             CHECK(int(image.pixel({x,y}).value_or(0)>>24)==(hits*255+8)/16);
         }
     }
+    std::puts("fidelity: background and speed comparison");
     // Existing layer paint is the immutable baseline, even when a path revisits it.
     SparseTileStore background(128,96), once(128,96);
     CHECK(background.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
@@ -278,6 +281,7 @@ static void continuousCoverageComparison()
     SparseTileStore reverseSpeedStore(128,96);
     { ContinuousInkStroke s(reverseSpeedStore,reverseSpeed); CHECK(s.begin(slow)); CHECK(s.end(fast)); }
     CHECK((reverseSpeedStore.pixel({25,45}).value_or(0)>>24) > (reverseSpeedStore.pixel({90,45}).value_or(0)>>24));
+    std::puts("fidelity: negative tile coordinates");
     // Negative document coordinates and off-canvas clipping remain translation
     // equivalent across coverage chunks and differently sized artwork tiles.
     SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget), translated(128,128,32);
@@ -293,6 +297,7 @@ static void continuousCoverageComparison()
     unsupported=b; unsupported.antialias=false; CHECK(!ContinuousInkStroke::supports(unsupported));
     unsupported=b; unsupported.tip=BrushTip::Textured; CHECK(!ContinuousInkStroke::supports(unsupported));
     unsupported=b; unsupported.followDirection=true; CHECK(!ContinuousInkStroke::supports(unsupported));
+    std::puts("fidelity: adapter comparison");
     // Exercise the same adapter selected by CanvasViewport, including fallback.
     brush::LegacyBrush flat; flat.size=8; flat.spacing=30; flat.pressureOpacity=0;
     auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(flat,"coverage","Coverage"));
@@ -308,6 +313,7 @@ static void continuousCoverageComparison()
     auto pixelBrush=definition; pixelBrush.antialias=false;
     { SparseTileStore pixel(128,96); drawing::DocumentStroke s(pixel,doc,pixelBrush,1,false,true);
       CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()>0); }
+    std::puts("fidelity: compatibility comparisons");
     // Enabling the experiment must be byte-identical to legacy for brush
     // behaviours it cannot yet represent. Native documents always fall back.
     std::vector<BrushDefinition> compatibility;
@@ -326,6 +332,7 @@ static void continuousCoverageComparison()
         for(int y=0;y<96;++y) for(int x=0;x<128;++x)
             CHECK(oldStore.pixel({x,y})==optStore.pixel({x,y}));
     }
+    std::puts("fidelity: allocation failure");
     // Staging admission failures return without unaccounted temporary allocation.
     auto budget=std::make_shared<DocumentMemoryBudget>(0,nullptr);
     SparseTileStore limited(128,96); CHECK(limited.setDocumentBudget(budget));
@@ -336,7 +343,10 @@ static void continuousCoverageComparison()
 
 int main()
 {
+    std::setvbuf(stdout,nullptr,_IONBF,0);
+    std::puts("fidelity: start continuous comparison");
     continuousCoverageComparison();
+    std::puts("fidelity: continuous comparison complete");
     exactBoundaryDoesNotDuplicateDab();
     productionDocumentArcComparison();
     canonicalReplayMatchesLegacy();
