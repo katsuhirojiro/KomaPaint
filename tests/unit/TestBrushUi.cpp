@@ -1687,6 +1687,9 @@ void TestBrushUi::nativeSliderDragRemainsLive()
     scrollIntoView(slider); QCoreApplication::processEvents();
     auto point=[&](double t) { return slider->mapToScene(QPointF(1+t*(slider->width()-2),slider->height()-7)).toPoint(); };
     const QPoint first=point(.15), middle=point(.45), last=point(.8);
+    qInfo() << "SLIDER_DIAGNOSTIC window" << app.window->size() << "slider" << slider->width() << slider->height() << "enabled" << slider->isEnabled();
+    for (QQuickItem* parent=slider->parentItem();parent;parent=parent->parentItem())
+        if (parent->clip()) qInfo() << "SLIDER_DIAGNOSTIC clip" << parent->objectName() << parent->mapToScene(QPointF()) << parent->width() << parent->height();
     QSignalSpy changes(library,&SubToolLibrary::currentChanged);
     QTest::mouseMove(app.window,first); QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,first);
     QTest::mouseMove(app.window,middle,10); QTest::qWait(70);
