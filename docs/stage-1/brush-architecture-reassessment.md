@@ -1,0 +1,112 @@
+# Brush and stroke architecture reassessment
+
+## Status and licensing
+
+This is an active migration, not a claim that the Redmi symptom is solved.
+KomaPaint's current license is proprietary source-available. The following
+comparison is based on reading implementations, not copying their code. Krita
+and GIMP are GPL projects; importing their code into this project would require
+license compatibility analysis and is not proposed. libmypaint's top-level
+COPYING is an ISC-style permissive license; OpenToonz's top-level LICENSE.txt
+is BSD-3-Clause but explicitly excludes or separately identifies third-party
+parts. Any future dependency or code reuse requires file-level license and notice
+review. No external code is incorporated here.
+
+The referenced commits are snapshots, not assertions about the projects' latest
+releases:
+
+* Krita [freehand helper](https://github.com/KritaFoundation/krita/blob/873b8a563cbf666538eb6933669c9c1b2a146d14/libs/ui/tool/kis_tool_freehand_helper.cpp), [spacing](https://github.com/KritaFoundation/krita/blob/873b8a563cbf666538eb6933669c9c1b2a146d14/libs/image/kis_distance_information.cpp), [transaction strategy](https://github.com/KritaFoundation/krita/blob/873b8a563cbf666538eb6933669c9c1b2a146d14/libs/ui/tool/strokes/kis_painter_based_stroke_strategy.cpp).
+* libmypaint [brush simulation](https://github.com/mypaint/libmypaint/blob/d5a88fbe6649d5ec776bc42ec8c1f4bb29d7fd7f/mypaint-brush.c), [tiled surface](https://github.com/mypaint/libmypaint/blob/d5a88fbe6649d5ec776bc42ec8c1f4bb29d7fd7f/mypaint-tiled-surface.c).
+* OpenToonz [raster stroke generator](https://github.com/opentoonz/opentoonz/blob/7dc554613a3a2254128cc854c61d0db152143743/toonz/sources/toonzlib/rasterstrokegenerator.cpp), [vector stroke generator](https://github.com/opentoonz/opentoonz/blob/7dc554613a3a2254128cc854c61d0db152143743/toonz/sources/toonzlib/strokegenerator.cpp).
+* GIMP [brush core](https://github.com/GNOME/gimp/blob/8ea9dcd691a53bd5fa5915d00bed7093d76c34ca/app/paint/gimpbrushcore.c).
+
+## Source comparison
+
+| System | Observed implementation | Trade-off for KomaPaint |
+|---|---|---|
+| Krita | Separate freehand input helper, optional line/Bezier/smoothing and timer-based stabilizer, paint operations and distance/timing accumulators; painting strategy wraps a transaction and reverts on cancellation. | Mature engine separation, spatial **and temporal** scheduling. Smoothing/stabilization has a latency/corner trade-off; its GPL code cannot simply be transplanted. |
+| libmypaint | `stroke_to` consumes position, pressure, tilt, barrel rotation and elapsed time, evolves dynamic states and distributes steps over distance and time. Its surface queues dabs by tile with atomic boundaries, optional parallel tile work, and subpixel mask calculations. | Proven separation of simulation from surface. Dabs and premultiplied blending remain valid for textured/physical marks, but input rate, elapsed-time policy and dabs do affect appearance. Its actual pigment/paint modes are not a substitute for KomaPaint's material state. |
+| OpenToonz | Vector generator retains thick points and fits strokes; raster generator inserts midpoints and renders pieces into a temporary raster before compositing. Pencil and antialiased rendering are separate choices. | Editable vector geometry and buffered compositing are useful alternate strategies, but temporary coverage memory, buffering/latency and differing opacity semantics matter. Raster and vector are not interchangeable. |
+| GIMP | Brush core interpolates sensor coordinates and schedules brush marks with dynamic spacing; its stripe/spacing logic explicitly addresses thin-line/grid behavior. | Sample and grid alignment can matter independently of curve reconstruction. Do not copy GPL implementation or assume pixel-aligned spacing suits textured marks. |
+
+No conclusion here is that one application's brush is universally superior.
+Krita and GIMP sources reviewed are primarily CPU painting/transaction paths;
+OpenToonz includes vector rendering paths using OpenGL, and libmypaint's tile
+backend can parallelize eligible tile requests. This comparison does not measure
+GPU responsiveness on either target device.
+
+## KomaPaint: observations and controlled isolation
+
+The patched Android bridge sends history with fractional X/Y and event times;
+the arbiter orders and normalizes accepted input. `PointerSample` retains view
+and document doubles, timing, device, axes and pressure, but its coordinates
+have already passed Qt and calibration: it is not a raw hardware recording.
+The existing Digital and Material schedulers then interpolate/stamp directly
+and do not retain a replayable canonical timed path. The previous small bounded
+causal fit applies only to selected round Digital tips. It did not resolve the
+owner's primary Redmi symptom; do not infer that the remaining problem is curve
+fitting.
+
+Two concrete independent mechanisms warrant testing, not assumptions about the
+Redmi's cause:
+
+1. At unrotated view zoom, `CanvasViewport::refreshNow` draws composed tiles
+   without `SmoothPixmapTransform`; rotated views enable it. The frame is a
+   view-size image drawn by `QQuickPaintedItem`. Thus scaling policy can alter
+   the *displayed* raster without changing stored pixels. Bilinear filtering is
+   not automatically a fix: independent tiles can develop seams, downsampling
+   needs proper filtering, pixel art may require nearest-neighbor, and a view
+   frame is not the physical display. The viewport classification test compares
+   its actual frame against nearest and filtered references at fractional zoom.
+2. `bench_edge_coverage` paints a straight horizontal line with no curve fitting
+   and measures the alpha range along its edge. One local x86 run for a 4px hard
+   tip at 30% spacing observed 64–80 alpha on one edge row, versus 124–126 at
+   15%; a 64px hard tip at 15% showed an edge row ranging 0–64. These numbers
+   isolate dab phase/overlap/raster coverage; they are not an image-quality
+   score or physical evidence. Repeated source-over coverage is not equivalent
+   to a single antialiased swept outline, and brush spacing/opacity are authored
+   behavior. Replacing it globally would change existing presets.
+
+The analytical radial rim is sampled at pixel centers with a one-pixel coverage
+band, not exact pixel-area integration. Device scaling, scene graph sampling,
+presentation timing, input-coordinate quantization and physical sample cadence
+remain to be measured independently. We do not yet know whether the owner's
+uniform jaggedness exists in geometry, exported pixels, preview, or several of
+these. Capture matched source input, layer pixels, frame and physical screenshot
+at known zoom/DPR before assigning root cause. The per-event canonical value
+introduced in this milestone preserves the already accepted pointer metadata and
+separately exposes the filtered brush input, without recording private device
+traces or adding per-sample allocations. It is not yet a retained path, replay
+format, temporal resampler or telemetry recorder.
+
+## Migration contract
+
+1. **Acquisition:** keep platform adapters and arbiter, preserve source clocks,
+   coordinates and axes; retain cancellation and mixed-input ownership.
+2. **Canonical stream:** immutable accepted samples with original and filtered
+   values; add a bounded, opt-in recorder and deterministic replay harness
+   before persisting any new representation. Explicit timestamps and lifecycle
+   commands must survive, and failures must not consume the undo budget.
+3. **Path and simulation:** separate geometry and scheduler policy from brush
+   material state. Preserve old stamp scheduler as compatibility strategy;
+   compare causal, delayed and explicit corner models using ground-truth paths,
+   pressure/speed and device captures. Do not assume geometry can reconstruct
+   samples hardware never supplied.
+4. **Rendering strategies:** retain dabs for existing presets and material
+   transfer; evaluate a separate swept-coverage renderer for solid ink with a
+   transaction-safe temporary coverage mask. Compare exact output, incremental
+   preview, subpixel edge and performance. A global switch would silently change
+   deposited opacity/texture and risks damaging compositing semantics; no such
+   switch is made. GPU acceleration must be optional and output-consistent,
+   with CPU/tile fallback on constrained devices.
+5. **Document/undo:** retain sparse tiles, allocation admission, stroke rollback,
+   and snapshot history. Preview must read the same state as committed artwork;
+   overlays or replacement buffers must not alter committed pixels prematurely.
+   Never exchange deterministic history for an unbounded input list.
+6. **Presentation:** classify scaling and seam behavior at several zooms, DPRs,
+   transparency and tile edges. Consider an explicitly selected sampling mode
+   only after tests, with padded tiles or a seam-safe composition strategy.
+7. **Gates:** compare existing `.kb` presets and `.koma` rendering against the
+   legacy path, cover Digital/Realistic, small/large, dynamics, cancellation,
+   OOM, Windows/macOS/Android; measure CPU/memory and physical Redmi screenshots
+   and latency. Keep the old renderer until compatibility and quality are proven.

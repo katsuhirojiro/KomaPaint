@@ -1118,14 +1118,7 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
                 std::move(definition), *m_materialReservoir, canvasMaterialEngine(),
                 *selectedMedium, m_document->surfaceProfile(), effectiveErase);
             m_strokeLayer = layer;
-            m_stabilizer = StrokeStabilizer(effectiveStab);
-            InputSample initSample{
-                sample.docX, sample.docY, sample.pressure,
-                sample.tiltX, sample.tiltY, sample.rotationRadians,
-                sample.tangentialPressure, sample.capabilities.hasTilt, sample.capabilities.hasRotation,
-                0.0, sample.capabilities.hasPressure
-            };
-            m_stabilizer.begin(initSample);
+            m_strokeInput.begin(sample, effectiveStab, true);
             const material::BrushInput mInput{
                 sample.pressure,
                 sample.speedNormalized,
@@ -1194,14 +1187,8 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
     }
 
     m_strokeLayer = layer;
-    m_stabilizer = StrokeStabilizer(effectiveStab);
-    InputSample initSample{
-        sample.docX, sample.docY, sample.pressure,
-        sample.tiltX, sample.tiltY, sample.rotationRadians,
-        sample.tangentialPressure, sample.capabilities.hasTilt, sample.capabilities.hasRotation,
-        sample.speedNormalized, sample.capabilities.hasPressure
-    };
-    m_stabilizer.begin(initSample);
+    const auto canonical = m_strokeInput.begin(sample, effectiveStab);
+    const InputSample& initSample = canonical.brush;
     if (!m_stroke->begin(initSample)) {
         const auto reason = m_stroke->failureReason();
         const auto tileBytes = layer->tiles().allocatedPixelBytes();
@@ -1226,12 +1213,8 @@ void CanvasViewport::continueStrokeSample(const input::PointerSample& sample)
         || m_document->layers()->layerAt(activeRow) != m_strokeLayer) {
         cancelStroke(); return;
     }
-    const InputSample filtered = m_stabilizer.filter({
-        sample.docX, sample.docY, sample.pressure,
-        sample.tiltX, sample.tiltY, sample.rotationRadians,
-        sample.tangentialPressure, sample.capabilities.hasTilt, sample.capabilities.hasRotation,
-        sample.speedNormalized, sample.capabilities.hasPressure
-    });
+    const auto canonical = m_strokeInput.move(sample);
+    const InputSample& filtered = canonical.brush;
     const double tiltMag = filtered.hasTilt
         ? std::clamp(std::hypot(filtered.tiltX, filtered.tiltY) / 90.0, 0.0, 1.0)
         : 0.0;
@@ -1267,12 +1250,8 @@ void CanvasViewport::endStrokeSample(const input::PointerSample& sample)
         cancelStroke(); return;
     }
     const bool materialStroke = bool(m_materialStroke);
-    const InputSample endSample{
-        sample.docX, sample.docY, sample.pressure,
-        sample.tiltX, sample.tiltY, sample.rotationRadians,
-        sample.tangentialPressure, sample.capabilities.hasTilt, sample.capabilities.hasRotation,
-        sample.speedNormalized, sample.capabilities.hasPressure
-    };
+    const auto canonical = m_strokeInput.end(sample);
+    const InputSample& endSample = canonical.brush;
     const bool ok = materialStroke
         ? m_materialStroke->end({sample.docX, sample.docY,
             {sample.pressure, sample.speedNormalized,

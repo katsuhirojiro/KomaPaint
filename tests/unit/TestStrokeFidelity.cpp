@@ -2,6 +2,7 @@
 // This does not emulate Android's MotionEvent delivery or measure screen latency.
 #include "input/PointerInput.h"
 #include "drawing/BrushDocumentAdapter.h"
+#include "drawing/StrokeInputPipeline.h"
 #include "brush/BrushModel.h"
 #include "canvas/SparseTileStore.h"
 #include <chrono>
@@ -74,6 +75,44 @@ Result run(const std::vector<Point>& path, std::uint64_t intervalMs, PointerType
     return result;
 }
 
+// Compare the production canonical-input adapter with the previous direct
+// stabilizer path and replay exactly the same accepted samples twice.
+void canonicalReplayMatchesLegacy()
+{
+    std::vector<PointerSample> input;
+    for(int i=0;i<41;++i) {
+        PointerSample p; p.pointerType=PointerType::Pen; p.deviceId=9; p.pointerId=3;
+        p.timestampNs=100000000ULL+8000000ULL*i;
+        p.phase=i==0 ? PointerPhase::Down : i==40 ? PointerPhase::Up : PointerPhase::Move;
+        p.docX=30+i*4.0; p.docY=70+20*std::sin(i*.08); p.viewX=p.docX; p.viewY=p.docY;
+        p.pressure=.3+.5*i/40.0; p.speedNormalized=.2+.6*i/40.0;
+        p.capabilities.hasPressure=true; p.capabilities.hasTilt=true;
+        p.tiltX=i*.3; p.tiltY=-i*.2; input.push_back(p);
+    }
+    brush::LegacyBrush legacy; legacy.size=18; legacy.hardness=100; legacy.spacing=15;
+    auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"replay","Replay"));
+    auto paint=[&](bool canonical) {
+        auto out=std::make_unique<SparseTileStore>(256,160); StrokeRuntime runtime;
+        auto def=drawing::digitalDefinition(*doc,runtime);
+        drawing::DocumentStroke stroke(*out,doc,def,42);
+        StrokeInputPipeline pipeline; StrokeStabilizer old(30);
+        const auto first=StrokeInputPipeline::brushSample(input.front());
+        if(canonical) CHECK(stroke.begin(pipeline.begin(input.front(),30).brush));
+        else { old.begin(first); CHECK(stroke.begin(first)); }
+        for(std::size_t i=1;i+1<input.size();++i) {
+            auto next=canonical ? pipeline.move(input[i]).brush : old.filter(StrokeInputPipeline::brushSample(input[i]));
+            CHECK(stroke.extend(next));
+        }
+        CHECK(stroke.end(canonical ? pipeline.end(input.back()).brush : StrokeInputPipeline::brushSample(input.back())));
+        return out;
+    };
+    auto old=paint(false), first=paint(true), replay=paint(true);
+    for(int y=0;y<160;++y) for(int x=0;x<256;++x) {
+        CHECK(old->pixel({x,y}) == first->pixel({x,y}));
+        CHECK(first->pixel({x,y}) == replay->pixel({x,y}));
+    }
+}
+
 void productionDocumentArcComparison()
 {
     brush::LegacyBrush legacy; legacy.size=12; legacy.hardness=100; legacy.spacing=15;
@@ -130,6 +169,7 @@ int main()
 {
     exactBoundaryDoesNotDuplicateDab();
     productionDocumentArcComparison();
+    canonicalReplayMatchesLegacy();
     // Model a batched Android move where the middle point is history. This is
     // not an Android event test: it demonstrates what downstream interpolation
     // can and cannot recover once the historical corner is already lost.

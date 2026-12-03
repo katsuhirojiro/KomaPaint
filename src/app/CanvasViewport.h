@@ -2,7 +2,7 @@
 #include "../canvas/CpuTileCompositor.h"
 #include "../drawing/BrushDocumentAdapter.h"
 #include "../drawing/BrushEngine.h"
-#include "../drawing/StrokeStabilizer.h"
+#include "../drawing/StrokeInputPipeline.h"
 #include "../input/PointerInput.h"
 #include "../input/WinTabBackend.h"
 #include "../material/MaterialEngine.h"
@@ -362,7 +362,7 @@ private:
     bool m_lastDiagWinTab = false;
     QElapsedTimer m_materialClock;
     qint64 m_lastMaterialTick = 0;
-    StrokeStabilizer m_stabilizer;
+    StrokeInputPipeline m_strokeInput;
     input::PointerStrokeArbiter m_arbiter;
     std::unique_ptr<input::WinTabBackend> m_winTab;
     std::vector<input::RawPointerEvent> m_touchScratch;

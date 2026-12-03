@@ -107,3 +107,7 @@ needs its own validation.
 **`bench_curve_geometry`** — compares sparse circular paths with a dense
 production-raster reference for round hard/soft and translucent/opaque brushes.
 Its alpha error and CPU times are synthetic, not display or device metrics.
+
+**`bench_edge_coverage`** — measures alpha variation along horizontal straight
+strokes at different sizes and spacing. It isolates dab/coverage effects from
+curve fitting and presentation, but does not identify a device symptom.

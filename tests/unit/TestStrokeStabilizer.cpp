@@ -1,4 +1,5 @@
 #include "drawing/StrokeStabilizer.h"
+#include "drawing/StrokeInputPipeline.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -21,8 +22,40 @@ static double wobble(int strength)
     return total;
 }
 
+static void canonicalProductionInput()
+{
+    input::PointerSample source;
+    source.deviceId=19; source.pointerId=7; source.timestampNs=123456789;
+    source.pointerType=input::PointerType::Pen; source.backend=input::InputBackend::AndroidStylus;
+    source.phase=input::PointerPhase::Down; source.viewX=11.125; source.viewY=15.375;
+    source.docX=21.625; source.docY=30.875; source.pressure=.4; source.rawPressure=.33;
+    source.tiltX=12; source.tiltY=-7; source.rotationRadians=3.0;
+    source.tangentialPressure=.15; source.speedNormalized=.25;
+    source.capabilities.hasPressure=true; source.capabilities.hasTilt=true; source.capabilities.hasRotation=true;
+    StrokeInputPipeline pipeline; StrokeStabilizer reference(25);
+    auto first=pipeline.begin(source,25); reference.begin(StrokeInputPipeline::brushSample(source));
+    CHECK(first.source.timestampNs == 123456789 && first.source.deviceId == 19 && first.source.pointerId == 7);
+    CHECK(first.source.viewX == 11.125 && first.source.rawPressure == .33);
+    CHECK(first.brush.x == 21.625 && first.brush.hasPressure && first.brush.hasTilt && first.brush.hasRotation);
+    source.phase=input::PointerPhase::Move; source.timestampNs+=6000000;
+    source.docX=32.125; source.docY=38.25; source.pressure=.75; source.speedNormalized=.85;
+    source.tiltX=22; source.rotationRadians=-3.0;
+    auto actual=pipeline.move(source); auto expected=reference.filter(StrokeInputPipeline::brushSample(source));
+    CHECK(actual.source.timestampNs == source.timestampNs && actual.source.phase == input::PointerPhase::Move);
+    CHECK(actual.source.docX == 32.125 && actual.source.pressure == .75);
+    CHECK(actual.brush.x == expected.x && actual.brush.y == expected.y && actual.brush.pressure == expected.pressure);
+    CHECK(actual.brush.speed == expected.speed && actual.brush.tiltX == expected.tiltX && actual.brush.rotationRadians == expected.rotationRadians);
+    source.phase=input::PointerPhase::Up; source.timestampNs+=6000000;
+    auto last=pipeline.end(source);
+    CHECK(last.source.phase == input::PointerPhase::Up && last.brush.x == source.docX && last.brush.pressure == source.pressure);
+    // A new stroke after cancellation/restart cannot reuse the previous filter state.
+    source.phase=input::PointerPhase::Down; source.docX=200.5;
+    auto restarted=pipeline.begin(source,0); CHECK(restarted.brush.x == 200.5);
+}
+
 int main()
 {
+    canonicalProductionInput();
     // Strength 0 is a pass-through: painting is exactly what it was before.
     {
         StrokeStabilizer off(0);
