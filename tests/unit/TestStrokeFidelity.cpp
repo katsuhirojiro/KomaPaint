@@ -263,6 +263,24 @@ static void continuousCoverageComparison()
     auto pixelBrush=definition; pixelBrush.antialias=false;
     { SparseTileStore pixel(128,96); drawing::DocumentStroke s(pixel,doc,pixelBrush,1,false,true);
       CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()>0); }
+    // Enabling the experiment must be byte-identical to legacy for brush
+    // behaviours it cannot yet represent. Native documents always fall back.
+    std::vector<BrushDefinition> compatibility;
+    auto variant=definition; variant.antialias=false; compatibility.push_back(variant);
+    variant=definition; variant.tip=BrushTip::Textured; compatibility.push_back(variant);
+    variant=definition; variant.followDirection=true; compatibility.push_back(variant);
+    variant=definition; variant.pressureOpacity=1; compatibility.push_back(variant);
+    variant=definition; variant.opacity=.5; compatibility.push_back(variant);
+    variant=definition; variant.speed.master=1; compatibility.push_back(variant);
+    for (std::size_t i=0;i<=compatibility.size();++i) {
+        const bool native=i==compatibility.size(); const auto& v=native?definition:compatibility[i];
+        SparseTileStore oldStore(128,96), optStore(128,96);
+        drawing::DocumentStroke oldStroke(oldStore,doc,v,13,native,false), optStroke(optStore,doc,v,13,native,true);
+        CHECK(oldStroke.begin(a)); CHECK(optStroke.begin(a)); CHECK(oldStroke.end(z)); CHECK(optStroke.end(z));
+        CHECK(optStroke.stampCount()>0);
+        for(int y=0;y<96;++y) for(int x=0;x<128;++x)
+            CHECK(oldStore.pixel({x,y})==optStore.pixel({x,y}));
+    }
     // Staging admission failures return without unaccounted temporary allocation.
     auto budget=std::make_shared<DocumentMemoryBudget>(0,nullptr);
     SparseTileStore limited(128,96); CHECK(limited.setDocumentBudget(budget));
