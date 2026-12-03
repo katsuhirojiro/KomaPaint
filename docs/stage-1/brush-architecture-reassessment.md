@@ -150,3 +150,12 @@ required. The nearest-vs-filtered viewport test isolates a presentation
 sampling difference from unchanged layer pixels; filtering still requires seam,
 downsampling, pixel-art and actual display-scale validation before any default
 changes.
+
+At CI Ubuntu offscreen software Quick, the rendered window was also compared
+with a separately scaled logical viewport frame at scale factors 1.25 and 2.0.
+In the sampled interior, the grab had 0 differing pixels versus nearest at both
+scales; it differed from the bilinear image at 748/44,944 pixels for 1.25 and
+1,874/114,244 for 2.0. The original diagonal layer pixels remained unchanged.
+This characterizes the tested software scene graph only; it does not establish
+how Android GPU presentation or a physical screen samples. No display policy
+was changed, so pixel-art sharpness and tile seams cannot silently regress.
