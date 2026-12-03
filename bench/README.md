@@ -111,3 +111,15 @@ Its alpha error and CPU times are synthetic, not display or device metrics.
 **`bench_edge_coverage`** — measures alpha variation along horizontal straight
 strokes at different sizes and spacing. It isolates dab/coverage effects from
 curve fitting and presentation, but does not identify a device symptom.
+
+**`continuous_ink_bench.cpp`** compares the guarded experimental swept-ink
+path against legacy dabs for the same 200-event sinusoidal path. It reports
+single-run CPU time and document-budget peak for a synthetic standalone store,
+not frame time, input latency, or hardware/device measurements. Build with:
+
+```
+g++ -std=c++20 -O2 -Isrc bench/continuous_ink_bench.cpp \
+  src/drawing/BrushEngine.cpp src/brush/{BrushTypes,BrushModel,BrushParameters}.cpp \
+  src/canvas/{TileGeometry,SparseTileStore,DirtyTileTracker,MemoryAvailability}.cpp \
+  -o continuous_ink_bench
+```

@@ -82,25 +82,34 @@ void TestCanvasViewport::previewSamplingClassification()
             QCOMPARE(layer->tiles().setPixel({x,y+k},0xff000000U), SparseTileStore::WriteResult::Changed);
         }
     }
-    view.refreshNow();
-    const QPointF origin=view.documentToViewport(0,0);
-    const auto reference=[&](bool smooth) {
-        QImage out(360,360,QImage::Format_ARGB32_Premultiplied); out.fill(Qt::white);
-        QPainter p(&out); p.setRenderHint(QPainter::SmoothPixmapTransform,smooth);
-        p.translate(origin); p.scale(2.25,2.25); p.drawImage(QPointF(0,0),source);
-        p.end(); return out;
-    };
-    const QImage nearest=reference(false), filtered=reference(true), frame=view.frameSnapshot();
-    int differentToNearest=0, filteringDifferences=0;
-    const QRectF interior(origin+QPointF(40,40)*2.25, QSizeF(170,170));
-    const QRect area=interior.toAlignedRect().intersected(frame.rect());
-    for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x) {
-        differentToNearest += frame.pixel(x,y) != nearest.pixel(x,y);
-        filteringDifferences += nearest.pixel(x,y) != filtered.pixel(x,y);
+    for (qreal zoom : {125., 150., 225., 325.}) {
+        view.setZoom(zoom);
+        for (QPointF pan : {QPointF(0,0), QPointF(.25,.5)}) {
+            view.panBy(pan.x(),pan.y()); view.refreshNow();
+            const QPointF origin=view.documentToViewport(0,0);
+            const qreal scale=zoom/100.;
+            const auto reference=[&](bool smooth) {
+                QImage out(360,360,QImage::Format_ARGB32_Premultiplied); out.fill(Qt::white);
+                QPainter p(&out); p.setRenderHint(QPainter::SmoothPixmapTransform,smooth);
+                p.translate(origin); p.scale(scale,scale); p.drawImage(QPointF(0,0),source);
+                p.end(); return out;
+            };
+            const QImage nearest=reference(false), filtered=reference(true), frame=view.frameSnapshot();
+            int differentToNearest=0, filteringDifferences=0;
+            const QRectF interior(origin+QPointF(25,25)*scale, QSizeF(75*scale,75*scale));
+            const QRect area=interior.toAlignedRect().intersected(frame.rect());
+            for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x) {
+                differentToNearest += frame.pixel(x,y) != nearest.pixel(x,y);
+                filteringDifferences += nearest.pixel(x,y) != filtered.pixel(x,y);
+            }
+            qInfo() << "preview zoom" << zoom << "pan" << pan << "nearest mismatch" << differentToNearest << "filter differences" << filteringDifferences;
+            QCOMPARE(differentToNearest,0);
+            QVERIFY(filteringDifferences > 0);
+            // Navigation/presentation must never mutate the authoritative raster.
+            for(int x=18;x<110;++x) QCOMPARE(layer->tiles().pixel({x,35+(x-18)/2}).value(),0xff000000U);
+            view.panBy(-pan.x(),-pan.y());
+        }
     }
-    qInfo() << "preview nearest mismatch" << differentToNearest << "filtered differing pixels" << filteringDifferences;
-    QCOMPARE(differentToNearest,0);
-    QVERIFY(filteringDifferences > 0);
 }
 
 void TestCanvasViewport::experimentalInkTransaction()

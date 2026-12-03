@@ -110,3 +110,41 @@ format, temporal resampler or telemetry recorder.
    legacy path, cover Digital/Realistic, small/large, dynamics, cancellation,
    OOM, Windows/macOS/Android; measure CPU/memory and physical Redmi screenshots
    and latency. Keep the old renderer until compatibility and quality are proven.
+
+## Experimental swept-ink production path (not migration completion)
+
+`KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=1` opts the canvas into an incremental,
+CPU 4×4 subpixel union of linearly varying-radius swept discs for a strictly
+eligible solid legacy Digital brush. The default remains the original renderer.
+Native `.kb`, textured, pixel, translucent, pressure-opacity/flow, smudge,
+selection, Speed Dynamics, taper, directional and Realistic brushes fall back.
+This is intentionally not a replacement for those simulations. Existing preset
+appearance changes even for eligible brushes when explicitly enabled: the new
+model deposits one union of coverage rather than accumulating source-over dabs;
+spacing no longer creates characteristic overlap. A path is piecewise linear
+through accepted stabilized samples: no future turns or missing input are
+invented, but time-based simulation and a retained canonical replay stream are
+not implemented. Radius is linearly interpolated between sensor evaluations;
+nonlinear pressure and tilt between events are therefore not equivalent to the
+old scheduler.
+
+Incremental and final writes use the same tile store and the existing viewport
+undo transaction. Per-stroke sparse 32×32 coverage chunks store the baseline
+pixel plus 16 fixed sample bits, charged approximately to the document staging
+budget and released on destruction; failed admission or writes return failure to
+the viewport rollback path. The budget does not precisely account allocator or
+hash-table overhead. CPU-only, no GPU path or persistent stroke history is
+provided. Tests compare the 4×4 sample model, self-overlap, pressure/tilt,
+segmented replay and the existing renderer; these do not prove physical visual
+quality. This mode is unsuitable as a default until performance, brush coverage,
+recovery, cross-platform and physical validation are complete.
+
+An x86 synthetic 200-event path (single run, `-O2`, not a device measurement)
+showed dab/swept times of 1.818/1.388 ms at 2 px, 0.825/2.199 ms at 8 px,
+1.386/18.883 ms at 64 px and 3.286/112.188 ms at 200 px. The severe large-tip
+cost rules out shipping this mode as a general replacement; no size threshold
+is silently introduced. Further optimization and real hardware measurements are
+required. The nearest-vs-filtered viewport test isolates a presentation
+sampling difference from unchanged layer pixels; filtering still requires seam,
+downsampling, pixel-art and actual display-scale validation before any default
+changes.

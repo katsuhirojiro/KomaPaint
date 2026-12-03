@@ -193,6 +193,39 @@ static void continuousCoverageComparison()
     }
     std::printf("continuous 8px sampled-reference alpha error: old=%lld new=%lld changed_pixels=%d\n",oldError,newError,differing);
     CHECK(newError==0); CHECK(oldError>newError); CHECK(differing>0);
+    // Independent brute sampled union for a corner and pressure/tilt-varying
+    // radius; tests the conservative fast path and crossed segment overlaps.
+    BrushDefinition dynamic=b; dynamic.pressureSize=1; dynamic.tiltSize=.4;
+    std::vector<InputSample> path{{8.2,11.7,.2,10,0,0,0,true},
+                                  {70.6,20.3,.9,30,10,0,0,true},
+                                  {45.1,70.8,.4,0,15,0,0,true},
+                                  {10.3,15.4,1,0,0,0,0,true}};
+    SparseTileStore corners(128,96), replay(128,96);
+    auto draw=[&](SparseTileStore& target) {
+        ContinuousInkStroke stroke(target,dynamic); CHECK(stroke.begin(path.front()));
+        for(std::size_t i=1;i<path.size();++i) CHECK(stroke.extend(path[i]));
+        CHECK(stroke.end(path.back()));
+    };
+    draw(corners); draw(replay);
+    for(int y=0;y<96;++y) for(int x=0;x<128;++x) {
+        int hits=0;
+        for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
+            bool hit=false;
+            for(std::size_t i=1;i<path.size();++i) {
+                const auto& p=path[i-1]; const auto& q=path[i];
+                const double r0=BrushRasterizer::effectiveDiameter(dynamic,p)/2, r1=BrushRasterizer::effectiveDiameter(dynamic,q)/2;
+                const double dx=q.x-p.x, dy=q.y-p.y, dr=r1-r0;
+                const double px=x+(sx+.5)/4-p.x, py=y+(sy+.5)/4-p.y;
+                const double A=dx*dx+dy*dy-dr*dr, B=-2*(px*dx+py*dy+r0*dr), C=px*px+py*py-r0*r0;
+                const double t=A>0?std::clamp(-B/(2*A),0.0,1.0):(A+B<0?1.:0.);
+                hit |= (A*t+B)*t+C<=0;
+            }
+            hits += hit;
+        }
+        const auto actual=corners.pixel({x,y}).value_or(0);
+        CHECK(int(actual>>24)==(hits*255+8)/16);
+        CHECK(actual==replay.pixel({x,y}).value_or(0));
+    }
     // Existing layer paint is the immutable baseline, even when a path revisits it.
     SparseTileStore background(128,96), once(128,96);
     CHECK(background.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
