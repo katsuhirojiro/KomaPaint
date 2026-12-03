@@ -204,10 +204,19 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
                 .arg(history->memoryBytes()).arg(bytes);
             break;
         }
-        if (!sendGesture(point, tool, false) || history->strokeActive() ||
+        const auto frameStart = capture.frames.size();
+        const bool sent = sendGesture(point, tool, false);
+        if (!sent || history->strokeActive() ||
             canvas->pointerArbiter().strokeActive() || tiles.pixel(documentPoint) == before ||
             history->memoryBytes() <= bytes) {
-            error = QStringLiteral("Gesture after cancellation failed for Android tool %1").arg(tool);
+            QStringList events;
+            for (qsizetype i = frameStart; i < capture.frames.size(); ++i)
+                events << QString::number(int(capture.frames[i].type));
+            const auto& telemetry = canvas->pointerArbiter().telemetry();
+            error = QStringLiteral("Gesture after cancellation failed for Android tool %1: sent=%2 histActive=%3 arbActive=%4 pixelSame=%5 bytes=%6/%7 events=%8 lastType=%9 phase=%10")
+                .arg(tool).arg(sent).arg(history->strokeActive()).arg(canvas->pointerArbiter().strokeActive())
+                .arg(tiles.pixel(documentPoint) == before).arg(history->memoryBytes()).arg(bytes)
+                .arg(events.join(u',' )).arg(int(telemetry.lastSample().pointerType)).arg(int(telemetry.lastSample().phase));
             break;
         }
     }
