@@ -334,6 +334,7 @@ static void continuousCoverageComparison()
     }
     std::puts("fidelity: allocation failure");
     // Staging admission failures return without unaccounted temporary allocation.
+    {
     auto budget=std::make_shared<DocumentMemoryBudget>(0,nullptr);
     std::puts("fidelity: zero budget created");
     SparseTileStore limited(128,96); CHECK(limited.setDocumentBudget(budget));
@@ -344,6 +345,8 @@ static void continuousCoverageComparison()
     std::puts("fidelity: limited stroke destroyed");
     CHECK(budget->usedBytes()==0); CHECK(limited.allocatedTiles()==0);
     std::puts("fidelity: allocation checks complete");
+    }
+    std::puts("fidelity: limited store destroyed");
 }
 
 int main()
