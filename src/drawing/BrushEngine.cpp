@@ -954,11 +954,22 @@ bool BrushStroke::extend(InputSample p) {
         interp.pressure = m_previous.pressure + (p.pressure - m_previous.pressure) * t;
         interp.tiltX = m_previous.tiltX + (p.tiltX - m_previous.tiltX) * t;
         interp.tiltY = m_previous.tiltY + (p.tiltY - m_previous.tiltY) * t;
-        interp.rotationRadians = m_previous.rotationRadians + (p.rotationRadians - m_previous.rotationRadians) * t;
+        // Rotation is circular: crossing +pi/-pi must not spin the tip
+        // through a full revolution between two adjacent device samples.
+        constexpr double fullTurn = 6.28318530717958647692;
+        if (m_previous.hasRotation && p.hasRotation &&
+            std::isfinite(m_previous.rotationRadians) && std::isfinite(p.rotationRadians)) {
+            const double startAngle = std::remainder(m_previous.rotationRadians, fullTurn);
+            const double endAngle = std::remainder(p.rotationRadians, fullTurn);
+            interp.rotationRadians = startAngle + std::remainder(endAngle - startAngle, fullTurn) * t;
+        } else {
+            interp.rotationRadians = p.hasRotation ? p.rotationRadians : m_previous.rotationRadians;
+        }
         interp.tangentialPressure = m_previous.tangentialPressure + (p.tangentialPressure - m_previous.tangentialPressure) * t;
         interp.speed = m_previous.speed + (p.speed - m_previous.speed) * t;
         interp.hasTilt = m_previous.hasTilt || p.hasTilt;
         interp.hasRotation = m_previous.hasRotation || p.hasRotation;
+        interp.hasPressure = m_previous.hasPressure && p.hasPressure;
         place(interp, segmentStart + at);
         if (m_failed) return false;
         if (at >= distance - 1.0e-9) m_endpointStamped = true;

@@ -596,10 +596,14 @@ bool clipAxis(double position, double delta, double low, double high,
 MaterialSample interpolate(const MaterialSample& a, const MaterialSample& b, double t) noexcept
 {
     auto lerp = [t](double x, double y) { return x + (y - x) * t; };
+    constexpr double fullTurn = 6.28318530717958647692;
+    const double startAngle = std::remainder(a.input.rotationRadians, fullTurn);
+    const double endAngle = std::remainder(b.input.rotationRadians, fullTurn);
+    const double rotation = startAngle + std::remainder(endAngle - startAngle, fullTurn) * t;
     return {lerp(a.x, b.x), lerp(a.y, b.y),
             {lerp(a.input.pressure, b.input.pressure),
              lerp(a.input.speed, b.input.speed), lerp(a.input.tilt, b.input.tilt),
-             lerp(a.input.rotationRadians, b.input.rotationRadians)}};
+             rotation}};
 }
 
 void refreshBatchState(PaintBatch& batch) noexcept

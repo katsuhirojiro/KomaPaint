@@ -1391,8 +1391,31 @@ void stage6RenderReproducibleTestSheet()
 }
 }
 
+// Equivalent angles on either side of the wrap must produce the same stroke.
+void materialRotationWrapMatchesUnwrappedRaster()
+{
+    PigmentLibrary pigments; MaterialEngine engine(pigments);
+    auto definitions = defaultBrushDefinitions();
+    auto it = std::find_if(definitions.begin(), definitions.end(),
+        [](const BrushDefinition& b) { return b.id == "watercolour-wash"; });
+    CHECK(it != definitions.end()); if (it == definitions.end()) return;
+    BrushDefinition b=*it; b.size=20; b.aspect=2.5; b.spacingRatio=.15;
+    SparseTileStore wrapped(128,128), unwrapped(128,128);
+    BrushReservoir r1(b.effectiveReservoirCapacity()), r2(b.effectiveReservoirCapacity());
+    MaterialStroke one(wrapped,b,r1,engine,watercolourProfile(),coldPressedPaper());
+    MaterialStroke two(unwrapped,b,r2,engine,watercolourProfile(),coldPressedPaper());
+    MaterialSample start{20,64,{.8,.2,0,3.10}};
+    MaterialSample end{80,64,{.8,.2,0,-3.10}};
+    CHECK(one.begin(start)); CHECK(two.begin(start)); CHECK(one.end(end));
+    end.input.rotationRadians += 6.28318530717958647692;
+    CHECK(two.end(end));
+    for(int y=0;y<128;++y) for(int x=0;x<128;++x)
+        CHECK(wrapped.pixel({x,y}) == unwrapped.pixel({x,y}));
+}
+
 int main()
 {
+    materialRotationWrapMatchesUnwrappedRaster();
     pigmentMixingRetainsCompositionAndIsNotRgbAveraging();
     pigmentConcentrationWaterAndSubstrateChangeOpticalOutput();
     arbitraryRgbIsKeptAsUnidentifiedResidual();

@@ -178,8 +178,46 @@ static void testSaturatedOverlapIsPixelExact()
     }
 }
 
+// Rotation wrap and pressure provenance must survive distance resampling.
+static SparseTileStore::WriteResult captureSamples(SparseTileStore&, const BrushDefinition&,
+    InputSample p, double, std::uint32_t, bool, void* context)
+{
+    static_cast<std::vector<InputSample>*>(context)->push_back(p);
+    return SparseTileStore::WriteResult::Unchanged;
+}
+static void testResampledSensors()
+{
+    SparseTileStore canvas(128, 128);
+    BrushDefinition b = continuityBrush(20, 0.25, 0);
+    std::vector<InputSample> samples;
+    BrushStroke stroke(canvas, b, captureSamples, &samples);
+    InputSample a; a.x=20; a.y=64; a.pressure=.2; a.hasPressure=true;
+    a.hasRotation=true; a.rotationRadians=3.10; a.hasTilt=true; a.tiltX=10; a.speed=.2;
+    InputSample z=a; z.x=60; z.pressure=.8; z.rotationRadians=-3.10; z.tiltX=30; z.speed=.8;
+    CHECK(stroke.begin(a)); CHECK(stroke.extend(z)); CHECK(stroke.end(z));
+    CHECK(samples.size() == 9);
+    for (std::size_t i=0;i<samples.size();++i) {
+        CHECK(samples[i].hasPressure && samples[i].hasRotation && samples[i].hasTilt);
+        CHECK(std::abs(std::remainder(samples[i].rotationRadians - 3.10, 6.283185307179586)) < .09);
+        CHECK(std::abs(samples[i].pressure - (.2 + .6 * i / 8.0)) < 1e-9);
+        CHECK(std::abs(samples[i].tiltX - (10 + 20.0 * i / 8.0)) < 1e-9);
+        CHECK(std::abs(samples[i].speed - (.2 + .6 * i / 8.0)) < 1e-9);
+    }
+    // Compare real raster output with an equivalent unwrapped rotation stream.
+    auto paint = [&](double endAngle) {
+        auto result=std::make_unique<SparseTileStore>(128,128);
+        BrushDefinition tip=b; tip.aspectRatio=.3; tip.stylusRotation=true;
+        BrushStroke path(*result,tip); InputSample end=z; end.rotationRadians=endAngle;
+        CHECK(path.begin(a)); CHECK(path.end(end)); return result;
+    };
+    auto wrapped=paint(-3.10), unwrapped=paint(6.283185307179586-3.10);
+    for (int y=0;y<128;++y) for (int x=0;x<128;++x)
+        CHECK(wrapped->pixel({x,y}) == unwrapped->pixel({x,y}));
+}
+
 int main() {
     testSaturatedOverlapIsPixelExact();
+    testResampledSensors();
     using W = SparseTileStore::WriteResult;
     BrushDefinition brush; brush.size = 8; brush.spacing = 0.25; brush.color = 0xffff0000;
     SparseTileStore store(128, 40, 16);
