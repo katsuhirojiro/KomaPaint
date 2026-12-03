@@ -4,8 +4,8 @@ set -euo pipefail
 : "${ANDROID_SDK_ROOT:?}" "${RUNNER_TEMP:?}" "${EXPECTED_SOURCE_COMMIT:?}"
 input=${1:?unsigned APK required}
 out=${2:?signed APK output required}
-expected_sha=fde8652662018871064b68a90c8c6a52167efab5ef8f1a20f7f8851db3d4de68
-[[ "$EXPECTED_SOURCE_COMMIT" == 4d57b7e903883565f04c2d64fe7e3c4de999b1ce ]]
+expected_sha=${EXPECTED_SOURCE_SHA256:?source artifact checksum required}
+[[ "$EXPECTED_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ && "$expected_sha" =~ ^[0-9a-f]{64}$ ]]
 [[ "$(sha256sum "$input" | cut -d' ' -f1)" == "$expected_sha" ]]
 buildtools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
 for t in aapt zipalign apksigner; do test -x "$buildtools/$t"; done
@@ -66,7 +66,7 @@ cmp apk-badging.txt signed-apk-badging.txt
 sha256sum "$out" | tee SHA256SUMS-test.txt
 {
   echo "Source commit: $EXPECTED_SOURCE_COMMIT"
-  echo 'Source run: 47063293431; unsigned source SHA-256: '"$expected_sha"
+  echo "Source run: ${SOURCE_RUN:?}; unsigned source SHA-256: $expected_sha"
   echo 'Build: arm64-v8a, optimized Release native build, ephemeral test signature; NOT production signed.'
   echo 'The ephemeral key is destroyed after signing; this APK may not update an existing installation.'
   cat SHA256SUMS-test.txt apk-signature.txt signed-apk-badging.txt

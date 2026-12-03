@@ -452,6 +452,17 @@ SparseTileStore::WriteResult BrushRasterizer::dab(SparseTileStore& store, const 
     const unsigned colorR = (b.color >> 16) & 255U;
     const unsigned colorG = (b.color >> 8) & 255U;
     const unsigned colorB = b.color & 255U;
+    // A normal source-over dab cannot change an already opaque pixel of the
+    // same colour, regardless of coverage, flow, or texture. Skip its footprint
+    // and texture work before sampling. Do not bypass external mask callbacks,
+    // colour bitmap tips, erasing, or blending/smudge operations.
+    // Low-alpha repeated deposits generally stop below full opacity in the
+    // 8-bit rounding model, making this early read unlikely to save work.
+    const bool skipSaturatedPixel = !b.erase && !blending &&
+        b.blend == brush::ComponentBlend::Normal && colorAlpha == 255U &&
+        opacityFlowPressure * colorAlpha >= 128.0 &&
+        !(bitmap && b.bitmapColour) && !b.pixelMask;
+    const std::uint32_t saturatedColor = 0xff000000U | (b.color & 0x00ffffffU);
     const std::size_t tileStride = static_cast<std::size_t>(g.tileSize());
 
     // Inside this radius a hard tip is fully covered, so the square root is only
@@ -560,6 +571,9 @@ SparseTileStore::WriteResult BrushRasterizer::dab(SparseTileStore& store, const 
                     rowEnd = clampPixelEdge(std::floor(hi) + 2.0, x0, x1);
                 }
                 for (std::int64_t x = rowBegin; x < rowEnd; ++x) {
+                    const std::size_t idx = lyOffset + static_cast<std::size_t>(x - tileOriginX);
+                    if (skipSaturatedPixel &&
+                        (writePtr ? writePtr[idx] : (readPtr ? readPtr[idx] : 0U)) == saturatedColor) continue;
                     const double dx = static_cast<double>(x) + 0.5 - p.x;
                     BitmapSample bitmapSample;
                     double coverage;
@@ -660,7 +674,6 @@ SparseTileStore::WriteResult BrushRasterizer::dab(SparseTileStore& store, const 
                         coverage *= clamp01(b.pixelMask(b.pixelMaskContext, x, y));
                         if (coverage <= 0.0) continue;
                     }
-                    const std::size_t idx = lyOffset + static_cast<std::size_t>(x - tileOriginX);
                     const std::uint32_t old = writePtr ? writePtr[idx] : (readPtr ? readPtr[idx] : 0U);
                     const double amount = coverage * opacityFlowPressure;
                     std::uint32_t next = old;

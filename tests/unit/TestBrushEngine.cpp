@@ -1,5 +1,6 @@
 #include "drawing/BrushEngine.h"
 #include "brush/BrushTypes.h"
+#include "brush/BrushModel.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -128,7 +129,57 @@ static void writeContinuityProof()
                   sheet, width, height);
 }
 
+// Force the reference rasterizer path with an identity mask and compare every
+// pixel after each dab. This covers overlap, subpixels, textures and opacity;
+// it also ensures that an actual mask callback is never skipped.
+static double identityMask(void* context, std::int64_t, std::int64_t) noexcept
+{
+    if (context) ++*static_cast<std::size_t*>(context);
+    return 1.0;
+}
+static void testSaturatedOverlapIsPixelExact()
+{
+    // For every byte value and source alpha, the rounded source-over channels
+    // must preserve an already opaque destination of the same colour.
+    for (unsigned c = 0; c < 256; ++c) for (unsigned a = 0; a < 256; ++a) {
+        const std::uint32_t pixel = 0xff000000U | (c << 16) | (c << 8) | c;
+        CHECK(BrushRasterizer::deposit(pixel, pixel, double(a) / 255.0) == pixel);
+    }
+    brush::BrushResource grain;
+    grain.kind = brush::ResourceKind::Grayscale8; grain.width = 4; grain.height = 4;
+    grain.setPixels({0, 60, 180, 255, 220, 90, 32, 170, 70, 250, 50, 130, 40, 200, 100, 240});
+    for (int size : {12, 60, 200}) for (int mode = 0; mode < 5; ++mode) {
+        SparseTileStore optimized(384, 384, 64), reference(384, 384, 64);
+        BrushDefinition b;
+        b.size = size; b.color = 0xff317bc2; b.pressureOpacity = 0.0;
+        b.opacity = mode == 1 ? 0.37 : 1.0;
+        b.flow = mode == 2 ? 0.45 : 1.0;
+        if (mode == 3) b.tip = BrushTip::Textured;
+        if (mode == 4) {
+            TextureGate gate; gate.image = &grain; gate.strength = 0.7; gate.scale = 0.7;
+            gate.rotationRadians = 0.37; gate.placement = brush::TexturePlacement::Canvas;
+            b.textureGates = std::make_shared<const std::vector<TextureGate>>(std::vector<TextureGate>{gate});
+        }
+        auto ref = b;
+        std::size_t calls = 0;
+        ref.pixelMask = identityMask; ref.pixelMaskContext = &calls;
+        for (int i = 0; i < 18; ++i) {
+            InputSample p; p.x = 170.125 + (i % 6) * size * 0.12;
+            p.y = 160.375 + ((i / 6) % 3) * size * 0.09;
+            p.pressure = 0.3 + 0.7 * (i % 5) / 4.0;
+            const auto a = BrushRasterizer::dab(optimized, b, p);
+            const auto r = BrushRasterizer::dab(reference, ref, p);
+            CHECK(a == r);
+            CHECK(optimized.dirtyVersion() == reference.dirtyVersion());
+            for (int y = 0; y < 384; ++y) for (int x = 0; x < 384; ++x)
+                CHECK(optimized.pixel({x,y}) == reference.pixel({x,y}));
+        }
+        CHECK(calls > 0);
+    }
+}
+
 int main() {
+    testSaturatedOverlapIsPixelExact();
     using W = SparseTileStore::WriteResult;
     BrushDefinition brush; brush.size = 8; brush.spacing = 0.25; brush.color = 0xffff0000;
     SparseTileStore store(128, 40, 16);

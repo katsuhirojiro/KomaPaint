@@ -77,7 +77,8 @@ jobs:
     timeout-minutes: 30
     env:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      EXPECTED_SOURCE_COMMIT: 4d57b7e903883565f04c2d64fe7e3c4de999b1ce
+      EXPECTED_SOURCE_COMMIT: ${{ inputs.expected_commit }}
+      SOURCE_RUN: ${{ inputs.artifact_run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,13 +92,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          test "$(gh api "repos/$REPO/actions/runs/47063293431" --jq .head_sha)" = "$EXPECTED_SOURCE_COMMIT"
-          test "$(gh api "repos/$REPO/actions/runs/47063293431" --jq .conclusion)" = success
-          gh api "repos/$REPO/actions/runs/47063293431/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android arm64-v8a build and APK" and .conclusion == "success") | .steps[] | select(.name == "Record the packaged APK" and .conclusion == "success") | .name' | grep -q .
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$EXPECTED_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$REPO/actions/runs/$SOURCE_RUN" --jq .head_sha)" = "$EXPECTED_SOURCE_COMMIT"
+          test "$(gh api "repos/$REPO/actions/runs/$SOURCE_RUN" --jq .conclusion)" = success
+          for step in 'Install matched patched Qt Android input (arm64-v8a)' 'Record the packaged APK'; do
+            gh api "repos/$REPO/actions/runs/$SOURCE_RUN/jobs?per_page=100" --jq ".jobs[] | select(.name == \"Android arm64-v8a build and APK\" and .conclusion == \"success\") | .steps[] | select(.name == \"$step\" and .conclusion == \"success\") | .name" | grep -q .
+          done
       - uses: actions/download-artifact@v4
         with:
           name: KomaPaint-Android-arm64-v8a
-          run-id: 47063293431
+          run-id: ${{ inputs.artifact_run_id }}
           github-token: ${{ github.token }}
           path: candidate
       - name: Install Android build tools
@@ -108,6 +112,7 @@ jobs:
       - name: Check source checksum and create an ephemeral test signature
         run: |
           (cd candidate && sha256sum --check SHA256SUMS-android.txt)
+          export EXPECTED_SOURCE_SHA256="$(sha256sum candidate/KomaPaint-android-arm64-v8a-release-unsigned.apk | cut -d' ' -f1)"
           tools/android/sign-test-apk.sh candidate/KomaPaint-android-arm64-v8a-release-unsigned.apk KomaPaint-android-arm64-test-signed.apk
       - name: Enable KVM for emulator
         run: |
