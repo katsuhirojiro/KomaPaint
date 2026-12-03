@@ -21,6 +21,22 @@ on:
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
     inputs:
+      android_release_apk:
+        description: Build the gated arm64 release APK after input regression checks
+        type: boolean
+        default: false
+      android_gate_run:
+        description: Successful Android input emulator run for this exact commit
+        type: string
+        default: ''
+      windows_gate_run:
+        description: Successful Windows regression run for this exact commit
+        type: string
+        default: ''
+      macos_gate_run:
+        description: Successful macOS x86_64 and arm64 run for this exact commit
+        type: string
+        default: ''
       android_input_emulator_only:
         description: Test patched Android input in the x86_64 emulator without an arm64 APK
         type: boolean
@@ -241,7 +257,7 @@ jobs:
   android:
     # Allow Windows/macOS verification of partial fixes without publishing an
     # Android APK before the Android input implementation is ready.
-    if: (github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only)) && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[no android apk]'))
+    if: github.event_name == 'workflow_dispatch' && inputs.android_release_apk && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -253,6 +269,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Require passing regression gates for the exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          ANDROID_RUN: ${{ inputs.android_gate_run }}
+          WINDOWS_RUN: ${{ inputs.windows_gate_run }}
+          MACOS_RUN: ${{ inputs.macos_gate_run }}
+        run: |
+          for id in "$ANDROID_RUN" "$WINDOWS_RUN" "$MACOS_RUN"; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            test "$(gh api "repos/$REPO/actions/runs/$id" --jq .head_sha)" = "$COMMIT"
+            test "$(gh api "repos/$REPO/actions/runs/$id" --jq .conclusion)" = success
+          done
+          gh api "repos/$REPO/actions/runs/$ANDROID_RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android x86_64 emulator runtime smoke" and .conclusion == "success") | .steps[] | select(.name == "Install patched Qt Android input for emulator verification" and .conclusion == "success") | .name' | grep -q .
+          gh api "repos/$REPO/actions/runs/$WINDOWS_RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Windows x64 (MSVC 2022, Qt 6.8.3)" and .conclusion == "success") | .id' | grep -q .
+          for arch in x86_64 arm64; do
+            gh api "repos/$REPO/actions/runs/$MACOS_RUN/jobs?per_page=100" --jq ".jobs[] | select(.name == \"macOS $arch build and packaged smoke\" and .conclusion == \"success\") | .id" | grep -q .
+          done
 
       - name: Check Android .koma integration contract
         run: python3 tests/integration/test_android_koma_contract.py
@@ -313,19 +349,26 @@ jobs:
           test -f "$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake"
           test -f "$QT_HOST/lib/cmake/Qt6/Qt6Config.cmake"
 
-      - name: Configure Android (Ninja, Debug, arm64-v8a)
+      - name: Install matched patched Qt Android input (arm64-v8a)
+        env:
+          ANDROID_ABI: arm64-v8a
+          KOMAPAINT_DISPOSABLE_QT_ROOT: 1
+        run: tools/android/build-patched-qt-platform.sh "$RUNNER_TEMP/qt-input-build" --install
+
+      - name: Configure Android (Ninja, Release, arm64-v8a)
         run: |
           set +e
           cmake -S . -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$QT_ANDROID/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$QT_HOST" \
             -DCMAKE_PREFIX_PATH="$QT_ANDROID" \
-            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_BUILD_TYPE=Release \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-26 \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
             -DKOMAPAINT_BUILD_TESTS=OFF \
+            -DKOMAPAINT_ANDROID_HISTORY_INPUT=ON \
             -DKOMAPAINT_ANDROID_ABIS=arm64-v8a \
             -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
           status=${PIPESTATUS[0]}
@@ -394,16 +437,21 @@ jobs:
         run: |
           APK=$(find build-android -name '*.apk' -type f | head -1)
           test -n "$APK"
-          cp "$APK" KomaPaint-android-arm64-v8a-debug.apk
-          sha256sum KomaPaint-android-arm64-v8a-debug.apk > SHA256SUMS-android.txt
+          mapfile -t entries < <(unzip -Z -1 "$APK" | grep -E '^lib/[^/]+/[^/]*qtforandroid[^/]*\.so$')
+          mapfile -t plugins < <(find "$QT_ANDROID/plugins/platforms" -name '*qtforandroid*.so' -type f)
+          test "${#entries[@]}" -eq 1 && test "${#plugins[@]}" -eq 1
+          [[ "${entries[0]}" == lib/arm64-v8a/* ]]
+          test "$(unzip -p "$APK" "${entries[0]}" | sha256sum | cut -d' ' -f1)" = "$(sha256sum "${plugins[0]}" | cut -d' ' -f1)"
+          cp "$APK" KomaPaint-android-arm64-v8a-release-unsigned.apk
+          sha256sum KomaPaint-android-arm64-v8a-release-unsigned.apk > SHA256SUMS-android.txt
           cat SHA256SUMS-android.txt
 
-      - name: Upload the unsigned/debug APK evidence
+      - name: Upload the unsigned release APK evidence
         uses: actions/upload-artifact@v4
         with:
           name: KomaPaint-Android-arm64-v8a
           path: |
-            KomaPaint-android-arm64-v8a-debug.apk
+            KomaPaint-android-arm64-v8a-release-unsigned.apk
             SHA256SUMS-android.txt
           if-no-files-found: error
           retention-days: 14
