@@ -58,6 +58,26 @@ RawPointerEvent makePenEvent(PointerPhase phase, double x, double y, double pres
     return ev;
 }
 
+void testGestureClockAndMouseIsolation()
+{
+    PointerStrokeArbiter arbiter;
+    RawPointerEvent hover; hover.pointerType = PointerType::Mouse; hover.phase = PointerPhase::Hover;
+    hover.timestampNs = 1000 * kMs; hover.viewX = 10; hover.viewY = 10;
+    CHECK(arbiter.process(hover, 10, 10).decision == ArbiterDecision::Accept);
+    RawPointerEvent touch; touch.pointerType = PointerType::Touch; touch.phase = PointerPhase::Down;
+    touch.deviceId = 10; touch.pointerId = 11; touch.timestampNs = 500 * kMs;
+    touch.viewX = 20; touch.viewY = 20;
+    InputConfig config; config.touchMode = TouchCanvasMode::AllowAll; config.palmRejection = false;
+    arbiter.setConfig(config);
+    CHECK(arbiter.process(touch, 20, 20).shouldBeginStroke);
+    hover.phase = PointerPhase::Down; hover.timestampNs = 1100 * kMs;
+    CHECK(arbiter.process(hover, 10, 10).decision == ArbiterDecision::IgnoreSynthesizedMouse);
+    touch.phase = PointerPhase::Move; touch.timestampNs = 508 * kMs;
+    CHECK(arbiter.process(touch, 21, 20).shouldExtendStroke);
+    touch.phase = PointerPhase::Up; touch.timestampNs = 516 * kMs;
+    CHECK(arbiter.process(touch, 22, 20).shouldEndStroke);
+}
+
 void testCapabilityDetectionAndNoFabrication()
 {
     PointerStrokeArbiter arbiter;
@@ -398,6 +418,7 @@ void testEndToEndDigitalAndMaterialStrokes()
 
 int main()
 {
+    testGestureClockAndMouseIsolation();
     testCapabilityDetectionAndNoFabrication();
     testPressureCalibrationAndCurves();
     testDuplicateProtocolAndSynthesizedMouseSuppression();

@@ -323,6 +323,10 @@ bool PointerStrokeArbiter::shouldIgnoreProtocol(const RawPointerEvent& raw) cons
     const bool stylus = isStylusType(raw.pointerType);
 
     if (raw.pointerType == PointerType::Mouse) {
+        // A mouse protocol (including Qt's synthesized mouse) cannot take
+        // ownership of an already active touch stroke.
+        if (m_strokeActive && m_activePointerType == PointerType::Touch)
+            return true;
         if (raw.synthesizedMouse && (m_strokeActive && isStylusType(m_activePointerType))) {
             return true;
         }
@@ -548,6 +552,9 @@ ProcessResult PointerStrokeArbiter::process(const RawPointerEvent& raw,
         m_activePointerId = raw.pointerId;
         m_activeBackend = raw.backend;
         m_activePointerType = raw.pointerType;
+        // Event clocks from different devices can have different epochs or
+        // arrive batched. Ordering is per gesture, not across old gestures.
+        m_lastTimestampNs = raw.timestampNs;
         SpeedTrackerConfig speedConfig;
         speedConfig.referenceMaxSpeedPxPerSec = m_config.referenceMaxSpeedPxPerSec;
         m_speedTracker.setConfig(speedConfig);
