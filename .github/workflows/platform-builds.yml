@@ -406,7 +406,7 @@ jobs:
           ctest --test-dir build --output-on-failure --parallel 2 2>&1 | tee macos-tests.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            echo "::error title=macOS test failures (${{ matrix.arch }})::$(tail -50 macos-tests.log | tr '\n' ' ' | cut -c1-3500)"
+            echo "::error title=macOS test failures (${{ matrix.arch }})::$(grep -E 'FAIL!|Loc:|\*\*\*Failed|[0-9]+ - .*\(Failed\)|[0-9]+ tests failed|The following tests FAILED' macos-tests.log | tr '\n' ' ' | cut -c1-3500)"
             exit "$status"
           fi
 
