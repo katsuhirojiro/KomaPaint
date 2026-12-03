@@ -204,8 +204,10 @@ static void continuousCoverageComparison()
                                   {70.6,20.3,.9,30,10,0,0,true},
                                   {45.1,70.8,.4,0,15,0,0,true},
                                   {10.3,15.4,1,0,0,0,0,true}};
-    SparseTileStore corners(128,96,16), replay(128,96,32);
-    Trace cornerTrace{"corner stores"};
+    SparseTileStore corners(128,96,16);
+    Trace cornersTrace{"corners store"};
+    SparseTileStore replay(128,96,32);
+    Trace replayTrace{"replay store"};
     auto draw=[&](SparseTileStore& target) {
         ContinuousInkStroke stroke(target,dynamic); CHECK(stroke.begin(path.front()));
         for(std::size_t i=1;i<path.size();++i) CHECK(stroke.extend(path[i]));
