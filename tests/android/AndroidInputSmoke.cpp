@@ -207,6 +207,37 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
             break;
         }
     }
+    if (error.isEmpty()) {
+        const int firstPen = capture.penFrames.size();
+        const int firstTouch = capture.frames.size();
+        const int firstAccepted = acceptedTabletTimes.size();
+        const auto bytes = history->memoryBytes();
+        const QPointF mixedPoint = start + QPointF(-75, -70);
+        const QPointF where = canvas->mapToScene(mixedPoint);
+        auto mixed = QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() -> QVariant {
+            return bool(QJniObject::callStaticMethod<jboolean>(
+                "org/qtproject/qt/android/KomaAndroidMotionTest", "mixed",
+                "(Landroid/view/View;FFF)Z", target.object(), jfloat(where.x() * scale),
+                jfloat(where.y() * scale), jfloat(scale)));
+        });
+        QFutureWatcher<QVariant> done; QEventLoop loop; QTimer limit; limit.setSingleShot(true);
+        QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+        QObject::connect(&done, &QFutureWatcher<QVariant>::finished, &loop, &QEventLoop::quit);
+        done.setFuture(mixed); limit.start(8000); loop.exec();
+        QEventLoop flush; QTimer::singleShot(150, &flush, &QEventLoop::quit); flush.exec();
+        if (!done.isFinished() || !done.result().toBool() || capture.penFrames.size() - firstPen != 5 ||
+            acceptedTabletTimes.size() - firstAccepted != 5 || capture.frames.size() - firstTouch < 2 ||
+            history->strokeActive() || canvas->pointerArbiter().strokeActive() || history->memoryBytes() <= bytes) {
+            error = QStringLiteral("Mixed pen/finger lifecycle failed: pen=%1 arbiter=%2 touch=%3 history=%4/%5")
+                .arg(capture.penFrames.size()-firstPen).arg(acceptedTabletTimes.size()-firstAccepted)
+                .arg(capture.frames.size()-firstTouch).arg(history->memoryBytes()).arg(bytes);
+        } else {
+            for (int i = 0; i < 5; ++i)
+                if (tabletDecisions[firstAccepted+i] != int(input::ArbiterDecision::Accept) ||
+                    acceptedTabletTimes[firstAccepted+i] != quint64(capture.penFrames[firstPen+i].timestamp) * 1000000ULL)
+                    error = QStringLiteral("Mixed pen/finger sample %1 rejected or reordered").arg(i);
+        }
+    }
     settings->setTouchMode(oldMode);
     settings->setPalmRejection(oldPalm);
     return error;

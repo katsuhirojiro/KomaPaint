@@ -13,7 +13,7 @@
 +    // Feed each real historical frame through Qt's normal platform dispatch.
 +    // Do not replay current coordinates or invent interpolated samples.
 +    private static void sendTouchFrame(MotionEvent event, int id, int history)
-@@ -533,12 +535,12 @@
+@@ -533,12 +535,19 @@
 -        int action = event.getActionMasked();
 -        if (action == MotionEvent.ACTION_MOVE) {
 -            int hsz = event.getHistorySize();
@@ -26,9 +26,16 @@
 -                        return 1;
 -                }
 -                return 2;
-+        touchBegin(id);
 +        final int action = event.getActionMasked();
++        int fingerCount = 0;
++        for (int i = 0; i < event.getPointerCount(); ++i)
++            if (!Boolean.TRUE.equals(m_tabletEventSupported) || !isPen(event, i))
++                ++fingerCount;
++        if (fingerCount == 0) return;
++        touchBegin(id);
 +        for (int i = 0; i < event.getPointerCount(); ++i) {
++            if (Boolean.TRUE.equals(m_tabletEventSupported) && isPen(event, i))
++                continue;
 +            int state = 2; // stationary
 +            if (history >= 0 || action == MotionEvent.ACTION_MOVE) {
 +                state = 1;
@@ -38,8 +45,15 @@
 +            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
 +                       && i == event.getActionIndex()) {
 +                state = 3;
-@@ -546 +548,7 @@
+@@ -546,8 +555,7 @@
 -            return 1;
+-        }
+-        if (action == MotionEvent.ACTION_DOWN
+-                || action == MotionEvent.ACTION_POINTER_DOWN && index == event.getActionIndex()) {
+-            return 0;
+-        } else if (action == MotionEvent.ACTION_UP
+-                || action == MotionEvent.ACTION_POINTER_UP && index == event.getActionIndex()) {
+-            return 3;
 +            touchAdd(id, event.getPointerId(i), state, i == 0,
 +                     history < 0 ? event.getX(i) : event.getHistoricalX(i, history),
 +                     history < 0 ? event.getY(i) : event.getHistoricalY(i, history),
@@ -47,51 +61,51 @@
 +                     history < 0 ? event.getTouchMinor(i) : event.getHistoricalTouchMinor(i, history),
 +                     history < 0 ? event.getOrientation(i) : event.getHistoricalOrientation(i, history),
 +                     history < 0 ? event.getPressure(i) : event.getHistoricalPressure(i, history));
-@@ -548,8 +556,5 @@
--        if (action == MotionEvent.ACTION_DOWN
--                || action == MotionEvent.ACTION_POINTER_DOWN && index == event.getActionIndex()) {
--            return 0;
--        } else if (action == MotionEvent.ACTION_UP
--                || action == MotionEvent.ACTION_POINTER_UP && index == event.getActionIndex()) {
--            return 3;
--        }
+@@ -555 +563,5 @@
 -        return 2;
 +        final long time = history < 0 ? event.getEventTime() : event.getHistoricalEventTime(history);
 +        if (history < 0 && action == MotionEvent.ACTION_CANCEL)
 +            touchCancel(id, time);
 +        else
 +            touchEnd(id, action, time);
-@@ -561 +565,0 @@
+@@ -558 +570 @@
+-    static void sendTouchEvent(MotionEvent event, int id)
++    private static boolean isPen(MotionEvent event, int i)
+@@ -560 +572,3 @@
+-        int pointerType = 0;
++        int tool = event.getToolType(i);
++        return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER;
++    }
+@@ -561,0 +576,12 @@
++    private static void sendPenFrame(MotionEvent event, int id, int i, int history, int action)
++    {
++        int type = event.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER ? 3 : 1;
++        tabletEvent(id, event.getDeviceId(), history < 0 ? event.getEventTime() : event.getHistoricalEventTime(history),
++                    action, type, event.getButtonState(),
++                    history < 0 ? event.getX(i) : event.getHistoricalX(i, history),
++                    history < 0 ? event.getY(i) : event.getHistoricalY(i, history),
++                    history < 0 ? event.getPressure(i) : event.getHistoricalPressure(i, history));
++    }
++
++    static void sendTouchEvent(MotionEvent event, int id)
++    {
+@@ -564,10 +589,0 @@
 -
-@@ -564 +567,0 @@
--
-@@ -566,6 +569,2 @@
+-        switch (event.getToolType(0)) {
 -            case MotionEvent.TOOL_TYPE_STYLUS:
 -                pointerType = 1; // QTabletEvent::Pen
 -                break;
 -            case MotionEvent.TOOL_TYPE_ERASER:
 -                pointerType = 3; // QTabletEvent::Eraser
 -                break;
-+            case MotionEvent.TOOL_TYPE_STYLUS: pointerType = 1; break;
-+            case MotionEvent.TOOL_TYPE_ERASER: pointerType = 3; break;
-@@ -573 +571,0 @@
+-        }
 -
-@@ -576,0 +575,9 @@
-+            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-+                for (int h = 0; h < event.getHistorySize(); ++h)
-+                    tabletEvent(id, event.getDeviceId(), event.getHistoricalEventTime(h),
-+                                MotionEvent.ACTION_MOVE, pointerType, event.getButtonState(),
-+                                event.getHistoricalX(0, h), event.getHistoricalY(0, h),
-+                                event.getHistoricalPressure(0, h));
-+            }
-+            // The paired native plugin carries CANCEL through the tablet release
-+            // using a reserved z value so Qt can release its grab without a commit.
-@@ -578,2 +585,2 @@
+@@ -576,17 +592,17 @@
+-        } else if (m_tabletEventSupported && pointerType != 0) {
+-            tabletEvent(id, event.getDeviceId(), event.getEventTime(), event.getActionMasked(),
 -                    pointerType, event.getButtonState(),
 -                    event.getX(), event.getY(), event.getPressure());
-+                        pointerType, event.getButtonState(),
-+                        event.getX(), event.getY(), event.getPressure());
-@@ -581,30 +588,4 @@
+-        } else {
 -            touchBegin(id);
 -            for (int i = 0; i < event.getPointerCount(); ++i) {
 -                touchAdd(id,
@@ -104,7 +118,24 @@
 -                        event.getTouchMinor(i),
 -                        event.getOrientation(i),
 -                        event.getPressure(i));
--            }
++            return;
++        }
++        if (!m_tabletEventSupported) {
++            if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
++                for (int h = 0; h < event.getHistorySize(); ++h) sendTouchFrame(event, id, h);
++            sendTouchFrame(event, id, -1);
++            return;
++        }
++        int penIndex = -1;
++        for (int i = 0; i < event.getPointerCount(); ++i)
++            if (isPen(event, i)) { penIndex = i; break; }
++        final int action = event.getActionMasked();
++        if (action == MotionEvent.ACTION_MOVE) {
++            // Keep historical frames ordered across the pen and touch devices.
++            for (int h = 0; h < event.getHistorySize(); ++h) {
++                if (penIndex >= 0) sendPenFrame(event, id, penIndex, h, MotionEvent.ACTION_MOVE);
++                sendTouchFrame(event, id, h);
+@@ -594,16 +610,14 @@
 -
 -            switch (event.getAction()) {
 -                case MotionEvent.ACTION_DOWN:
@@ -121,11 +152,20 @@
 -
 -                default:
 -                    touchEnd(id, 1);
--            }
-+            if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
-+                for (int h = 0; h < event.getHistorySize(); ++h)
-+                    sendTouchFrame(event, id, h);
++            if (penIndex >= 0) sendPenFrame(event, id, penIndex, -1, action);
 +            sendTouchFrame(event, id, -1);
++        } else if (action == MotionEvent.ACTION_CANCEL) {
++            if (penIndex >= 0) sendPenFrame(event, id, penIndex, -1, action);
++            sendTouchFrame(event, id, -1);
++        } else {
++            // A finger's pointer transition must never release or restart the pen.
++            final int changed = event.getActionIndex();
++            if (changed < event.getPointerCount() && isPen(event, changed)) {
++                int penAction = (action == MotionEvent.ACTION_POINTER_DOWN) ? MotionEvent.ACTION_DOWN
++                              : (action == MotionEvent.ACTION_POINTER_UP) ? MotionEvent.ACTION_UP : action;
++                sendPenFrame(event, id, changed, -1, penAction);
++            } else {
++                sendTouchFrame(event, id, -1);
 --- a/src/plugins/platforms/android/androidjniinput.cpp
 +++ b/src/plugins/platforms/android/androidjniinput.cpp
 @@ -260 +260 @@

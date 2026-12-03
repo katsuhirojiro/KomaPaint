@@ -1793,6 +1793,16 @@ void CanvasViewport::touchEvent(QTouchEvent* e)
         e->accept();
         return;
     }
+    // A separate finger must never end, navigate over, or commit an active
+    // pen gesture, even if palm rejection is disabled. Qt still receives and
+    // tracks the touch lifecycle; we just consume it until the pen finishes.
+    if (m_arbiter.strokeActive() &&
+        (m_arbiter.activePointerType() == input::PointerType::Pen ||
+         m_arbiter.activePointerType() == input::PointerType::Eraser)) {
+        for (qsizetype i = 0; i < e->pointCount(); ++i) e->point(i).setAccepted(true);
+        e->accept();
+        return;
+    }
     input::QtPointerAdapter::fromTouchEvent(e, m_touchScratch);
     if (m_touchScratch.empty()) {
         e->ignore();
@@ -1873,9 +1883,8 @@ void CanvasViewport::touchUngrabEvent()
 {
     m_touchNavActive = false;
     m_touchAnchors = {};
-    if (m_arbiter.handleFocusLost()) {
-        recoverOpenStroke(true);
-    }
+    if (m_arbiter.strokeActive() && m_arbiter.activePointerType() == input::PointerType::Touch)
+        cancelStroke();
 }
 
 QVariant CanvasViewport::colorAt(qreal x, qreal y) const

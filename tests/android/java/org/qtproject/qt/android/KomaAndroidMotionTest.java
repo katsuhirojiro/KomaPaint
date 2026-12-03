@@ -86,4 +86,32 @@ public final class KomaAndroidMotionTest {
         } finally { down.recycle(); move.recycle(); end.recycle(); }
     }
 
+    public static boolean mixed(View window, float x, float y, float scale) {
+        long t = SystemClock.uptimeMillis() - 100;
+        int id = window.getId();
+        MotionEvent.PointerProperties pen = new MotionEvent.PointerProperties();
+        pen.id = 0; pen.toolType = MotionEvent.TOOL_TYPE_STYLUS;
+        MotionEvent.PointerProperties finger = new MotionEvent.PointerProperties();
+        finger.id = 1; finger.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerProperties[] both = {pen, finger};
+        MotionEvent.PointerCoords a = coords(x, y, 0.5f);
+        MotionEvent.PointerCoords b = coords(x + 55 * scale, y, 0.5f);
+        MotionEvent down = event(t, t, MotionEvent.ACTION_DOWN, x, y, 0.5f, MotionEvent.TOOL_TYPE_STYLUS);
+        MotionEvent second = MotionEvent.obtain(t, t+4, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2, both, new MotionEvent.PointerCoords[]{a,b}, 0, 0, 1, 1, 1, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        MotionEvent move = MotionEvent.obtain(t, t+8, MotionEvent.ACTION_MOVE, 2, both,
+                new MotionEvent.PointerCoords[]{coords(x+10*scale,y,0.6f),b}, 0, 0, 1, 1, 1, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        move.addBatch(t+16, new MotionEvent.PointerCoords[]{coords(x+10*scale,y+12*scale,0.7f),b}, 0);
+        move.addBatch(t+24, new MotionEvent.PointerCoords[]{coords(x+20*scale,y+12*scale,0.8f),b}, 0);
+        MotionEvent fingerUp = MotionEvent.obtain(t, t+28, MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2, both, new MotionEvent.PointerCoords[]{coords(x+20*scale,y+12*scale,0.8f),b}, 0, 0, 1, 1, 1, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        MotionEvent up = event(t,t+32,MotionEvent.ACTION_UP,x+25*scale,y+12*scale,0f,MotionEvent.TOOL_TYPE_STYLUS);
+        try {
+            if (move.getHistorySize() != 2) return false;
+            for (MotionEvent e : new MotionEvent[]{down, second, move, fingerUp, up})
+                QtInputDelegate.sendTouchEvent(e, id);
+            return true;
+        } finally { down.recycle(); second.recycle(); move.recycle(); fingerUp.recycle(); up.recycle(); }
+    }
+
 }
