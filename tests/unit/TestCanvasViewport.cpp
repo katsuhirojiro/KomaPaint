@@ -167,9 +167,10 @@ void TestCanvasViewport::experimentalInkTransaction()
     view.continueStroke(z.x(),z.y(),1);
     const auto during=layer->tiles().pixel({40,34}).value();
     QCOMPARE(during >> 24, 64U); // sampled swept-disc edge, not legacy dab accumulation
-    view.refreshNow();
+    view.refreshNow(); const QImage liveFrame=view.frameSnapshot();
     view.endStroke(z.x(),z.y(),1);
     QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
+    view.refreshNow(); QCOMPARE(view.frameSnapshot(),liveFrame);
     QVERIFY(history.canUndo()); history.undo();
     QCOMPARE(layer->tiles().pixel({40,34}).value(),0U);
     QVERIFY(history.canRedo()); history.redo();
