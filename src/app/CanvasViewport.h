@@ -214,6 +214,8 @@ public:
     void refreshNow();
     QImage frameSnapshot() const;
     std::size_t compositeCount() const { return m_compositeCount; }
+    // Used when Qt cancels an exclusive pointer grab.
+    void cancelPointerGesture();
     input::PointerStrokeArbiter& pointerArbiter() noexcept { return m_arbiter; }
     const input::PointerStrokeArbiter& pointerArbiter() const noexcept { return m_arbiter; }
     void injectRawPointerEvent(const input::RawPointerEvent& raw);

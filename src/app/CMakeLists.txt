@@ -106,3 +106,8 @@ if(ANDROID AND KOMAPAINT_ANDROID_INPUT_SELFTEST)
     target_sources(komapaint_app PRIVATE "${CMAKE_SOURCE_DIR}/tests/android/AndroidInputSmoke.cpp")
     target_compile_definitions(komapaint_app PRIVATE KOMAPAINT_ANDROID_INPUT_SELFTEST=1)
 endif()
+
+if(ANDROID AND KOMAPAINT_ANDROID_HISTORY_INPUT)
+    target_link_libraries(komapaint_app PRIVATE Qt6::QuickPrivate)
+    target_compile_definitions(komapaint_app PRIVATE KOMAPAINT_ANDROID_HISTORY_INPUT=1)
+endif()

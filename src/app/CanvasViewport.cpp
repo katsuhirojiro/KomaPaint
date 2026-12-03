@@ -24,6 +24,9 @@
 #include <QTabletEvent>
 #include <QTimer>
 #include <QTouchEvent>
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+#include <QtQuick/private/qquickpointerhandler_p.h>
+#endif
 #include <QtMath>
 #include <algorithm>
 #include <chrono>
@@ -35,6 +38,42 @@
 
 namespace komapaint {
 namespace {
+
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+// Qt Quick dispatches tablet events to pointer handlers, not QQuickItem::event.
+// This handler participates in Qt's normal picking and exclusive-grab path;
+// it forwards the very same localized event once to the existing canvas path.
+class CanvasTabletHandler final : public QQuickPointerHandler {
+public:
+    explicit CanvasTabletHandler(CanvasViewport* canvas) : QQuickPointerHandler(canvas), m_canvas(canvas) {}
+protected:
+    bool wantsPointerEvent(QPointerEvent* event) override {
+        if (!QQuickPointerHandler::wantsPointerEvent(event) || event->pointCount() != 1)
+            return false;
+        const auto type = event->type();
+        return (type == QEvent::TabletPress || type == QEvent::TabletMove || type == QEvent::TabletRelease)
+            && wantsEventPoint(event, event->point(0));
+    }
+    void handlePointerEventImpl(QPointerEvent* event) override {
+        auto& point = event->point(0);
+        if (event->type() == QEvent::TabletPress && !setExclusiveGrab(event, point))
+            return;
+        if (event->exclusiveGrabber(point) != this)
+            return;
+        QCoreApplication::sendEvent(m_canvas, event);
+        point.setAccepted(true);
+        event->accept();
+    }
+    void onGrabChanged(QQuickPointerHandler* grabber, QPointingDevice::GrabTransition transition,
+                       QPointerEvent* event, QEventPoint& point) override {
+        QQuickPointerHandler::onGrabChanged(grabber, transition, event, point);
+        if (grabber == this && transition == QPointingDevice::CancelGrabExclusive)
+            m_canvas->cancelPointerGesture();
+    }
+private:
+    CanvasViewport* m_canvas;
+};
+#endif
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -161,6 +200,9 @@ CanvasViewport::CanvasViewport(QQuickItem* parent) : QQuickPaintedItem(parent)
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setAcceptTouchEvents(true);
     setAcceptHoverEvents(true);
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    new CanvasTabletHandler(this);
+#endif
 
     m_touchScratch.reserve(16);
 
@@ -1322,6 +1364,15 @@ void CanvasViewport::clearStrokeObjects()
     m_materialStroke.reset();
     m_strokeLayer = nullptr;
     m_hasLastStrokeSample = false;
+}
+
+void CanvasViewport::cancelPointerGesture()
+{
+    cancelStroke();
+    m_touchNavActive = false;
+    m_touchAnchors = {};
+    m_barrelPanActive = false;
+    m_barrelEyedropperActive = false;
 }
 
 void CanvasViewport::cancelStroke()
