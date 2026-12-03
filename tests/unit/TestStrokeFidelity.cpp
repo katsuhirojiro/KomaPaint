@@ -226,6 +226,37 @@ static void continuousCoverageComparison()
         CHECK(int(actual>>24)==(hits*255+8)/16);
         CHECK(actual==replay.pixel({x,y}).value_or(0));
     }
+    // Randomized deterministic sampled-union comparison, including radius
+    // changes greater than travel (the concave quadratic endpoint case).
+    std::uint32_t rng=0x8f1a32u;
+    const auto random=[&](){ rng=rng*1664525u+1013904223u; return double(rng>>8)/16777215.; };
+    for(int trial=0;trial<16;++trial) {
+        BrushDefinition rb=b; rb.size=2+random()*30; rb.pressureSize=1;
+        std::vector<InputSample> pts(4);
+        for(auto& p:pts) { p.x=4+random()*24; p.y=4+random()*24; p.pressure=random(); }
+        if (trial%2==0) { pts[1].x=pts[0].x+.01; pts[1].y=pts[0].y+.01; }
+        SparseTileStore image(32,32,16);
+        { ContinuousInkStroke stroke(image,rb); CHECK(stroke.begin(pts[0]));
+          CHECK(stroke.extend(pts[1])); CHECK(stroke.extend(pts[2])); CHECK(stroke.end(pts[3])); }
+        for(int y=0;y<32;++y) for(int x=0;x<32;++x) {
+            int hits=0;
+            for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
+                bool hit=false;
+                for(std::size_t j=1;j<pts.size();++j) {
+                    const auto& p=pts[j-1]; const auto& q=pts[j];
+                    const double r0=BrushRasterizer::effectiveDiameter(rb,p)/2;
+                    const double dr=BrushRasterizer::effectiveDiameter(rb,q)/2-r0;
+                    const double dx=q.x-p.x,dy=q.y-p.y;
+                    const double px=x+(sx+.5)/4-p.x,py=y+(sy+.5)/4-p.y;
+                    const double A=dx*dx+dy*dy-dr*dr,B=-2*(px*dx+py*dy+r0*dr),C=px*px+py*py-r0*r0;
+                    const double t=A>0?std::clamp(-B/(2*A),0.0,1.0):(A+B<0?1.:0.);
+                    hit|=(A*t+B)*t+C<=0;
+                }
+                hits+=hit;
+            }
+            CHECK(int(image.pixel({x,y}).value_or(0)>>24)==(hits*255+8)/16);
+        }
+    }
     // Existing layer paint is the immutable baseline, even when a path revisits it.
     SparseTileStore background(128,96), once(128,96);
     CHECK(background.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
