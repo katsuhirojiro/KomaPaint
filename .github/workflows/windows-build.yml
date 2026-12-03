@@ -154,6 +154,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
           $failed = 0
+          $failureSummaries = @()
           $totals = @()
           $measures = @()
           # Qt-free tests (brush model, .kb format, tile geometry ...) print
@@ -197,6 +198,7 @@ jobs:
               else { $annotation = $output }
               $annotation = $annotation.Replace('%', '%25').Replace("`r", ' ').Replace("`n", ' || ')
               if ($annotation.Length -gt 1800) { $annotation = "...(truncated) " + $annotation.Substring($annotation.Length - 1800) }
+              $failureSummaries += ("$($exe.Name) exit $code : " + $annotation)
               # Emit one compact check annotation per failing executable. A
               # single aggregate annotation is truncated by GitHub at 4 KiB,
               # which can hide the first failures and make CI impossible to
@@ -209,7 +211,9 @@ jobs:
           }
           if ($failed -gt 0) {
             Write-Host "=== $failed test(s) FAILED ==="
-            Write-Host "::error title=Unit tests failed ($failed)::See the per-executable failure annotations above."
+            $summary = ($failureSummaries -join ' | ')
+            if ($summary.Length -gt 3500) { $summary = $summary.Substring(0,3500) }
+            Write-Host "::error title=Unit tests failed ($failed)::$summary"
             exit 1
           }
           Write-Host "=== All tests passed ==="
