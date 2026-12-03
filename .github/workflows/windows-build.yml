@@ -740,10 +740,22 @@ jobs:
         run: |
           $qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
           $flags = if ('${{ inputs.fidelity_asan }}' -eq 'true') { @('-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_CXX_FLAGS=/fsanitize=address /Zi', '-DCMAKE_EXE_LINKER_FLAGS=/INCREMENTAL:NO') } else { @('-DCMAKE_BUILD_TYPE=Release') }
-          cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" @flags -DKOMAPAINT_BUILD_TESTS=ON
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build --target test_stroke_fidelity --parallel 3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $configure = & cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" @flags -DKOMAPAINT_BUILD_TESTS=ON 2>&1 | Out-String
+          $status = $LASTEXITCODE; Write-Host $configure
+          if ($status -ne 0) {
+            $message = $configure.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
+            if ($message.Length -gt 3500) { $message=$message.Substring($message.Length-3500) }
+            Write-Host "::error title=Fidelity configure::$message"; exit $status
+          }
+          $build = & cmake --build build --target test_stroke_fidelity --parallel 3 2>&1 | Out-String
+          $status = $LASTEXITCODE; Write-Host $build
+          if ($status -ne 0) {
+            $message = $build.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
+            if ($message.Length -gt 3500) { $message=$message.Substring($message.Length-3500) }
+            Write-Host "::error title=Fidelity build::$message"; exit $status
+          }
       - name: Run fidelity with AddressSanitizer
         shell: pwsh
         run: |
