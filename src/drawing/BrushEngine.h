@@ -207,3 +207,29 @@ private:
     SparseTileStore::WriteResult m_failureReason = SparseTileStore::WriteResult::Unchanged;
 };
 } // namespace komapaint
+
+namespace komapaint {
+// Experimental solid-ink coverage union. Opt-in only; never changes authored
+// dab/texture/material semantics. The caller owns the surrounding transaction.
+class ContinuousInkStroke {
+public:
+    ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush);
+    ~ContinuousInkStroke();
+    ContinuousInkStroke(const ContinuousInkStroke&) = delete;
+    ContinuousInkStroke& operator=(const ContinuousInkStroke&) = delete;
+    static bool supports(const BrushDefinition& brush) noexcept;
+    bool begin(InputSample sample);
+    bool extend(InputSample sample);
+    bool end(InputSample sample);
+    SparseTileStore::WriteResult failureReason() const noexcept { return m_failure; }
+private:
+    struct State;
+    std::unique_ptr<State> m_state;
+    SparseTileStore& m_store;
+    BrushDefinition m_brush;
+    InputSample m_previous{};
+    bool m_started = false;
+    SparseTileStore::WriteResult m_failure = SparseTileStore::WriteResult::Unchanged;
+    bool segment(InputSample from, InputSample to);
+};
+}

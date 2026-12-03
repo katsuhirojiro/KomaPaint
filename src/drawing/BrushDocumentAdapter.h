@@ -81,14 +81,18 @@ public:
     DocumentStroke(SparseTileStore& store, brush::BrushDocument document,
                    BrushDefinition base, std::uint32_t strokeSeed);
     DocumentStroke(SparseTileStore& store, std::shared_ptr<const brush::BrushDocument> document,
-                   BrushDefinition base, std::uint32_t strokeSeed, bool native = true);
+                   BrushDefinition base, std::uint32_t strokeSeed, bool native = true,
+                   bool experimentalContinuousInk = false);
 
     bool begin(InputSample sample);
     bool extend(InputSample sample);
     bool end(InputSample sample);
-    bool failed() const { return m_failed || (m_stroke && m_stroke->failed()); }
+    bool failed() const { return m_failed || (m_stroke && m_stroke->failed()) ||
+        (m_continuous && m_continuous->failureReason() != SparseTileStore::WriteResult::Unchanged); }
     SparseTileStore::WriteResult failureReason() const {
-        return m_failed || !m_stroke ? m_failureReason : m_stroke->failureReason();
+        if (m_failed) return m_failureReason;
+        if (m_continuous) return m_continuous->failureReason();
+        return m_stroke ? m_stroke->failureReason() : SparseTileStore::WriteResult::InvalidPixel;
     }
 
     // Stamps placed so far and components painted, for tests and diagnostics.
@@ -111,6 +115,7 @@ private:
     BrushDefinition m_base;
     std::uint32_t m_strokeSeed = 0;
     std::unique_ptr<BrushStroke> m_stroke;
+    std::unique_ptr<ContinuousInkStroke> m_continuous;
     std::uint64_t m_stampCount = 0;
     std::uint64_t m_dabCount = 0;
     // Distance travelled, fed to the evaluator's distance dynamics.

@@ -116,10 +116,21 @@ jobs:
             echo "::error title=Brush UI test failure::$(grep -E 'FAIL!|Loc:|QWARN|Totals:|SLIDER_DIAGNOSTIC' slider-test.log | tail -20 | tr '\n' ' ' | cut -c1-3500)"
             exit "$test_status"
           fi
-          build/tests/bin/test_native_brush_controls
-          build/tests/bin/test_stroke_fidelity
-          build/tests/bin/test_brush_engine
-          build/tests/bin/test_canvas_viewport previewSamplingClassification
+          for test in test_native_brush_controls test_stroke_fidelity test_brush_engine test_canvas_viewport; do
+            args=()
+            if [ "$test" = test_canvas_viewport ]; then args=(previewSamplingClassification experimentalInkTransaction); fi
+            set +e
+            "build/tests/bin/$test" "${args[@]}" 2>&1 | tee targeted-test.log
+            test_status=${PIPESTATUS[0]}
+            set -e
+            if [ "$test_status" -ne 0 ]; then
+              echo "::error title=$test failure::$(tail -30 targeted-test.log | tr '\n' ' ' | cut -c1-3500)"
+              exit "$test_status"
+            fi
+            if [ "$test" = test_stroke_fidelity ]; then
+              echo "::notice title=Coverage comparison::$(grep 'continuous 8px' targeted-test.log | tr '\n' ' ')"
+            fi
+          done
 
   android-test-signed-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.android_test_sign_only

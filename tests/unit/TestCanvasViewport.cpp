@@ -46,6 +46,7 @@ class TestCanvasViewport : public QObject {
 private slots:
     void navigationAndVisibleTiles();
     void previewSamplingClassification();
+    void experimentalInkTransaction();
     void dirtyAndLayers();
     void blendModeChangesInvalidateComposite();
     void brushInputAndLayerRules();
@@ -100,6 +101,37 @@ void TestCanvasViewport::previewSamplingClassification()
     qInfo() << "preview nearest mismatch" << differentToNearest << "filtered differing pixels" << filteringDifferences;
     QCOMPARE(differentToNearest,0);
     QVERIFY(filteringDifferences > 0);
+}
+
+void TestCanvasViewport::experimentalInkTransaction()
+{
+    // Environment opt-in is development-only and scoped even on test failure.
+    struct Env { QByteArray previous=qgetenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK");
+        bool present=qEnvironmentVariableIsSet("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK");
+        ~Env() { if(present) qputenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK",previous);
+                 else qunsetenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK"); } } env;
+    qputenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK","1");
+    CanvasDocument doc; doc.setSize(QSize(160,128)); doc.setTransparentBackground(true);
+    UndoStack history; CanvasViewport view; view.setWidth(320); view.setHeight(256);
+    view.setHistory(&history); view.setDocument(&doc); view.refreshNow();
+    BrushSettings brush; brush.setSize(8); brush.setHardness(100); brush.setOpacity(100);
+    brush.setFlow(100); brush.setPressureOpacity(0); brush.setPressureSize(0); brush.setPressureFlow(0);
+    auto* layer=doc.layers()->layerAt(0);
+    const QPointF a=view.documentToViewport(20.25,30.25), z=view.documentToViewport(100.25,30.25);
+    QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::black));
+    view.continueStroke(z.x(),z.y(),1);
+    const auto during=layer->tiles().pixel({40,34}).value();
+    QCOMPARE(during >> 24, 64U); // sampled swept-disc edge, not legacy dab accumulation
+    view.refreshNow();
+    view.endStroke(z.x(),z.y(),1);
+    QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
+    QVERIFY(history.canUndo()); history.undo();
+    QCOMPARE(layer->tiles().pixel({40,34}).value(),0U);
+    QVERIFY(history.canRedo()); history.redo();
+    QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
+    QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::red));
+    view.continueStroke(z.x(),z.y(),1); view.cancelStroke();
+    QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
 }
 
 void TestCanvasViewport::navigationAndVisibleTiles()

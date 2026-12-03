@@ -3,6 +3,8 @@
 #include "core/FastRounding.h"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <unordered_map>
 
 namespace komapaint {
 namespace {
@@ -1088,3 +1090,126 @@ bool BrushStroke::end(InputSample p) {
     return true;
 }
 } // namespace komapaint
+
+namespace komapaint {
+namespace {
+// Fixed sample positions belong to document pixels, not segments. Unioning the
+// bit masks makes overlaps/corners and incremental repaint order independent.
+constexpr int kCoverageChunk = 32;
+struct CoverageCell { std::uint32_t before = 0; std::uint16_t mask = 0; };
+struct CoverageChunk { CoverageCell cells[kCoverageChunk * kCoverageChunk]{}; };
+struct CoverageHash {
+    std::size_t operator()(const TilePoint& p) const noexcept {
+        const auto a=std::hash<std::int64_t>{}(p.x), b=std::hash<std::int64_t>{}(p.y);
+        return a ^ (b + std::size_t(0x9e3779b9U) + (a<<6) + (a>>2));
+    }
+};
+std::int64_t chunkIndex(std::int64_t p) noexcept {
+    auto q=p/kCoverageChunk; if (p%kCoverageChunk < 0) --q; return q;
+}
+}
+struct ContinuousInkStroke::State {
+    std::unordered_map<TilePoint, std::unique_ptr<CoverageChunk>, CoverageHash> chunks;
+    std::shared_ptr<DocumentMemoryBudget> budget;
+    std::size_t reserved = 0;
+    ~State() { if (budget) budget->release(DocumentMemoryBudget::Category::RestoreStaging,reserved); }
+};
+ContinuousInkStroke::ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush)
+    : m_state(std::make_unique<State>()), m_store(store), m_brush(std::move(brush)) {
+    m_state->budget=store.documentBudget();
+}
+ContinuousInkStroke::~ContinuousInkStroke() = default;
+bool ContinuousInkStroke::supports(const BrushDefinition& b) noexcept {
+    // These restrictions are deliberate: any unsupported authored behaviour
+    // must stay on the production dab scheduler rather than be approximated.
+    return b.tip==BrushTip::Round && b.antialias && b.hardness==1 &&
+        b.opacity==1 && b.flow==1 && (b.color>>24)==255 && !b.erase &&
+        b.pressureOpacity==0 && b.pressureFlow==0 && b.speed.master==0 &&
+        b.aspectRatio==1 && !b.followDirection && !b.tiltAngle && !b.stylusRotation &&
+        b.taperIn==0 && b.taperOut==0 && b.strokeDelay==0 && b.spacingJitter==0 &&
+        b.blendStrength==0 && b.blend==brush::ComponentBlend::Normal &&
+        !b.bitmapTip && !b.maskTip && !b.textureGates && !b.pixelMask &&
+        std::isfinite(b.size) && b.size>0;
+}
+bool ContinuousInkStroke::begin(InputSample p) {
+    if (m_started || !supports(m_brush) || !valid(p)) { m_failure=SparseTileStore::WriteResult::InvalidPixel; return false; }
+    m_started=true; m_previous=p; return segment(p,p);
+}
+bool ContinuousInkStroke::extend(InputSample p) {
+    if (!m_started || m_failure!=SparseTileStore::WriteResult::Unchanged || !valid(p)) {
+        if (m_failure==SparseTileStore::WriteResult::Unchanged) m_failure=SparseTileStore::WriteResult::InvalidPixel;
+        return false;
+    }
+    if (!segment(m_previous,p)) return false;
+    m_previous=p; return true;
+}
+bool ContinuousInkStroke::end(InputSample p) { return extend(p); }
+bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
+    const double r0=BrushRasterizer::effectiveDiameter(m_brush,from)*.5;
+    const double r1=BrushRasterizer::effectiveDiameter(m_brush,to)*.5;
+    const double dx=to.x-from.x, dy=to.y-from.y, dr=r1-r0, r=std::max(r0,r1);
+    if (!std::isfinite(r) || !std::isfinite(dx) || !std::isfinite(dy)) {
+        m_failure=SparseTileStore::WriteResult::InvalidPixel; return false;
+    }
+    const double quadratic=dx*dx+dy*dy-dr*dr;
+    if (!std::isfinite(quadratic)) { m_failure=SparseTileStore::WriteResult::InvalidPixel; return false; }
+    const auto bounds=m_store.geometry().rasterBounds(std::min(from.x,to.x)-r-1, std::min(from.y,to.y)-r-1,
+                                                      std::max(from.x,to.x)+r+1, std::max(from.y,to.y)+r+1);
+    if (!bounds) return true;
+    m_store.beginBatch();
+    try {
+        for (auto y=bounds->top;y<bounds->bottom;++y) {
+            // A conservative row interval avoids scanning a huge diagonal bounding box.
+            double t0=0,t1=1;
+            if (dy!=0) {
+                double a=(double(y)-r-from.y)/dy, b=(double(y+1)+r-from.y)/dy;
+                if(a>b) std::swap(a,b);
+                t0=std::max(0.0,a); t1=std::min(1.0,b);
+                if(t0>t1) continue;
+            } else if (double(y)>from.y+r || double(y+1)<from.y-r) continue;
+            const double xa=from.x+dx*t0, xb=from.x+dx*t1;
+            const auto left=clampPixelEdge(std::floor(std::min(xa,xb)-r-1),bounds->left,bounds->right);
+            const auto right=clampPixelEdge(std::ceil(std::max(xa,xb)+r+1),bounds->left,bounds->right);
+            for (auto x=left;x<right;++x) {
+                std::uint16_t mask=0;
+                for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
+                    const double px=double(x)+(sx+.5)/4-from.x, py=double(y)+(sy+.5)/4-from.y;
+                    // Minimize distance-to-center squared minus interpolated radius squared.
+                    const double A=quadratic, B=-2*(px*dx+py*dy+r0*dr), C=px*px+py*py-r0*r0;
+                    if (!std::isfinite(B) || !std::isfinite(C)) {
+                        m_failure=SparseTileStore::WriteResult::InvalidPixel; break;
+                    }
+                    const double t=A>0 ? std::clamp(-B/(2*A),0.0,1.0) : (B+A<0 ? 1.0 : 0.0);
+                    if ((A*t+B)*t+C<=0) mask |= std::uint16_t(1u<<(sy*4+sx));
+                }
+                if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
+                if(!mask) continue;
+                const TilePoint key{chunkIndex(x),chunkIndex(y)};
+                auto it=m_state->chunks.find(key);
+                if(it==m_state->chunks.end()) {
+                    constexpr auto bytes=sizeof(CoverageChunk)+sizeof(TilePoint)+sizeof(void*)*8;
+                    if (m_state->budget && !m_state->budget->reserve(DocumentMemoryBudget::Category::RestoreStaging,bytes)) {
+                        m_failure=SparseTileStore::WriteResult::DocumentMemoryLimit; break;
+                    }
+                    try { it=m_state->chunks.emplace(key,std::make_unique<CoverageChunk>()).first; }
+                    catch (...) { if(m_state->budget) m_state->budget->release(DocumentMemoryBudget::Category::RestoreStaging,bytes); throw; }
+                    if(m_state->budget) m_state->reserved+=bytes;
+                }
+                const auto lx=static_cast<std::size_t>(x-key.x*kCoverageChunk), ly=static_cast<std::size_t>(y-key.y*kCoverageChunk);
+                auto& cell=it->second->cells[ly*kCoverageChunk+lx];
+                const auto combined=std::uint16_t(cell.mask|mask);
+                if(combined==cell.mask) continue;
+                if(!cell.mask) cell.before=m_store.pixel({x,y}).value_or(0);
+                cell.mask=combined;
+                unsigned count=0; for(auto v=combined;v;v=std::uint16_t(v&(v-1))) ++count;
+                const auto result=m_store.setPixel({x,y},BrushRasterizer::deposit(cell.before,m_brush.color,double(count)/16));
+                if(result!=SparseTileStore::WriteResult::Changed && result!=SparseTileStore::WriteResult::Unchanged) { m_failure=result; break; }
+            }
+            if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
+        }
+    } catch (const std::bad_alloc&) { m_failure=SparseTileStore::WriteResult::AllocationFailed; }
+      catch (const std::length_error&) { m_failure=SparseTileStore::WriteResult::AllocationFailed; }
+    m_store.endBatch();
+    return m_failure==SparseTileStore::WriteResult::Unchanged;
+}
+}

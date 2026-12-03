@@ -165,8 +165,73 @@ void print(const char* name, const Result& r) {
                 r.received, r.processed, static_cast<unsigned long long>(r.dabs), r.ms, r.covered);
 }
 }
+// Compares a true union of subpixel swept discs to the existing source-over
+// dab model. No statement about physical presentation or other brush types.
+static void continuousCoverageComparison()
+{
+    BrushDefinition b; b.size=8; b.spacing=.3; b.pressureOpacity=0; b.color=0xff183060;
+    CHECK(ContinuousInkStroke::supports(b));
+    SparseTileStore one(128,96), split(128,96), reverse(128,96), legacy(128,96);
+    const InputSample a{10.25,30.25}, mid{55.25,30.25}, z{100.25,30.25};
+    { ContinuousInkStroke s(one,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
+    { ContinuousInkStroke s(split,b); CHECK(s.begin(a)); CHECK(s.extend(mid)); CHECK(s.end(z)); }
+    { ContinuousInkStroke s(reverse,b); CHECK(s.begin(z)); CHECK(s.end(a)); }
+    { BrushStroke s(legacy,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
+    long long oldError=0,newError=0; int differing=0;
+    for (int y=0;y<96;++y) for(int x=0;x<128;++x) {
+        int count=0;
+        for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
+            double px=x+(sx+.5)/4, py=y+(sy+.5)/4;
+            count += std::hypot(px-std::clamp(px,a.x,z.x),py-a.y)<=4;
+        }
+        const int expected=(count*255+8)/16;
+        auto alpha=[&](const SparseTileStore& st){return int(st.pixel({x,y}).value_or(0)>>24);};
+        newError+=std::abs(alpha(one)-expected); oldError+=std::abs(alpha(legacy)-expected);
+        differing+=one.pixel({x,y})!=legacy.pixel({x,y});
+        CHECK(one.pixel({x,y})==split.pixel({x,y}));
+        CHECK(one.pixel({x,y})==reverse.pixel({x,y}));
+    }
+    std::printf("continuous 8px sampled-reference alpha error: old=%lld new=%lld changed_pixels=%d\n",oldError,newError,differing);
+    CHECK(newError==0); CHECK(oldError>newError); CHECK(differing>0);
+    // Existing layer paint is the immutable baseline, even when a path revisits it.
+    SparseTileStore background(128,96), once(128,96);
+    CHECK(background.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
+    CHECK(once.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
+    { ContinuousInkStroke s(background,b); CHECK(s.begin(a)); CHECK(s.extend(z)); CHECK(s.end(a)); }
+    { ContinuousInkStroke s(once,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
+    CHECK(background.pixel({50,34})==once.pixel({50,34}));
+    // Exclusions prevent replacing pressure-opacity, speed, pixel and texture semantics.
+    auto unsupported=b; unsupported.pressureOpacity=1; CHECK(!ContinuousInkStroke::supports(unsupported));
+    unsupported=b; unsupported.speed.master=1; CHECK(!ContinuousInkStroke::supports(unsupported));
+    unsupported=b; unsupported.antialias=false; CHECK(!ContinuousInkStroke::supports(unsupported));
+    unsupported=b; unsupported.tip=BrushTip::Textured; CHECK(!ContinuousInkStroke::supports(unsupported));
+    unsupported=b; unsupported.followDirection=true; CHECK(!ContinuousInkStroke::supports(unsupported));
+    // Exercise the same adapter selected by CanvasViewport, including fallback.
+    brush::LegacyBrush flat; flat.size=8; flat.spacing=30; flat.pressureOpacity=0;
+    auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(flat,"coverage","Coverage"));
+    StrokeRuntime runtime; runtime.color=b.color;
+    auto definition=drawing::digitalDefinition(*doc,runtime);
+    SparseTileStore adapted(128,96), fallback(128,96);
+    { drawing::DocumentStroke s(adapted,doc,definition,1,false,true); CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()==0); }
+    { drawing::DocumentStroke s(fallback,doc,definition,1,false,false); CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()>0); }
+    for(int y=0;y<96;++y) for(int x=0;x<128;++x) {
+        CHECK(adapted.pixel({x,y})==one.pixel({x,y}));
+        CHECK(fallback.pixel({x,y})==legacy.pixel({x,y}));
+    }
+    auto pixelBrush=definition; pixelBrush.antialias=false;
+    { SparseTileStore pixel(128,96); drawing::DocumentStroke s(pixel,doc,pixelBrush,1,false,true);
+      CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()>0); }
+    // Staging admission failures return without unaccounted temporary allocation.
+    auto budget=std::make_shared<DocumentMemoryBudget>(0,nullptr);
+    SparseTileStore limited(128,96); CHECK(limited.setDocumentBudget(budget));
+    { ContinuousInkStroke s(limited,b); CHECK(!s.begin(a));
+      CHECK(s.failureReason()==SparseTileStore::WriteResult::DocumentMemoryLimit); }
+    CHECK(budget->usedBytes()==0); CHECK(limited.allocatedTiles()==0);
+}
+
 int main()
 {
+    continuousCoverageComparison();
     exactBoundaryDoesNotDuplicateDab();
     productionDocumentArcComparison();
     canonicalReplayMatchesLegacy();
