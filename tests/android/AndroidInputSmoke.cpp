@@ -251,6 +251,41 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
                     error = QStringLiteral("Mixed pen/finger sample %1 rejected or reordered").arg(i);
         }
     }
+    if (error.isEmpty()) {
+        const QPointF point = start + QPointF(-75, -120);
+        const QPointF where = canvas->mapToScene(point);
+        auto interrupt = [&](bool startGesture) {
+            auto future = QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() -> QVariant {
+                return bool(QJniObject::callStaticMethod<jboolean>(
+                    "org/qtproject/qt/android/KomaAndroidMotionTest", "interrupted",
+                    "(Landroid/view/View;FFFZ)Z", target.object(), jfloat(where.x()*scale),
+                    jfloat(where.y()*scale), jfloat(scale), jboolean(startGesture)));
+            });
+            QFutureWatcher<QVariant> done; QEventLoop loop; QTimer limit; limit.setSingleShot(true);
+            QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+            QObject::connect(&done, &QFutureWatcher<QVariant>::finished, &loop, &QEventLoop::quit);
+            done.setFuture(future); limit.start(8000); loop.exec();
+            QEventLoop flush; QTimer::singleShot(150, &flush, &QEventLoop::quit); flush.exec();
+            return done.isFinished() && done.result().toBool();
+        };
+        const auto bytes = history->memoryBytes();
+        const int beforeRollback = rollbacks;
+        if (!interrupt(true) || !history->strokeActive()) {
+            error = QStringLiteral("Could not start pen stroke for window deactivation");
+        } else {
+            window->hide();
+            QEventLoop hidden; QTimer::singleShot(250, &hidden, &QEventLoop::quit); hidden.exec();
+            if (history->strokeActive() || canvas->pointerArbiter().strokeActive() ||
+                history->memoryBytes() != bytes || rollbacks != beforeRollback + 1)
+                error = QStringLiteral("Window deactivation did not cancel the active pen stroke");
+            // Finish the platform lifecycle while hidden, then verify a new stroke.
+            if (!interrupt(false) && error.isEmpty()) error = QStringLiteral("Could not release interrupted Android pen");
+            window->show(); window->requestActivate();
+            QEventLoop shown; QTimer::singleShot(250, &shown, &QEventLoop::quit); shown.exec();
+            if (error.isEmpty() && (!sendGesture(point, 2, false) || history->strokeActive() || history->memoryBytes() <= bytes))
+                error = QStringLiteral("Pen stroke after window deactivation failed");
+        }
+    }
     settings->setTouchMode(oldMode);
     settings->setPalmRejection(oldPalm);
     return error;

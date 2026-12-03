@@ -125,4 +125,11 @@ public final class KomaAndroidMotionTest {
         } finally { down.recycle(); second.recycle(); move.recycle(); fingerUp.recycle(); up.recycle(); }
     }
 
+    public static boolean interrupted(View window, float x, float y, float scale, boolean start) {
+        long t = SystemClock.uptimeMillis() - 20;
+        MotionEvent event = event(t, t, start ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_CANCEL,
+                                  x, y, 0.7f, MotionEvent.TOOL_TYPE_STYLUS);
+        try { window.onTouchEvent(event); return true; } finally { event.recycle(); }
+    }
+
 }
