@@ -233,6 +233,15 @@ static void continuousCoverageComparison()
     { ContinuousInkStroke s(background,b); CHECK(s.begin(a)); CHECK(s.extend(z)); CHECK(s.end(a)); }
     { ContinuousInkStroke s(once,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
     CHECK(background.pixel({50,34})==once.pixel({50,34}));
+    // Negative document coordinates and off-canvas clipping remain translation
+    // equivalent across coverage chunks and differently sized artwork tiles.
+    SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget), translated(128,128,32);
+    const InputSample na{-73.25,-40.75}, nz{50.25,42.75};
+    const InputSample ta{na.x+64,na.y+64}, tz{nz.x+64,nz.y+64};
+    { ContinuousInkStroke s(negative,b); CHECK(s.begin(na)); CHECK(s.end(nz)); }
+    { ContinuousInkStroke s(translated,b); CHECK(s.begin(ta)); CHECK(s.end(tz)); }
+    for(int y=-64;y<64;++y) for(int x=-64;x<64;++x)
+        CHECK(negative.pixel({x,y})==translated.pixel({x+64,y+64}));
     // Exclusions prevent replacing pressure-opacity, speed, pixel and texture semantics.
     auto unsupported=b; unsupported.pressureOpacity=1; CHECK(!ContinuousInkStroke::supports(unsupported));
     unsupported=b; unsupported.speed.master=1; CHECK(!ContinuousInkStroke::supports(unsupported));
