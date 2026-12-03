@@ -25,16 +25,8 @@ on:
         description: Build the gated arm64 release APK after input regression checks
         type: boolean
         default: false
-      android_gate_run:
-        description: Successful Android input emulator run for this exact commit
-        type: string
-        default: ''
-      windows_gate_run:
-        description: Successful Windows regression run for this exact commit
-        type: string
-        default: ''
-      macos_gate_run:
-        description: Successful macOS x86_64 and arm64 run for this exact commit
+      release_gate_runs:
+        description: Comma-separated Android emulator, Windows and macOS passing run IDs
         type: string
         default: ''
       android_input_emulator_only:
@@ -275,10 +267,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
-          ANDROID_RUN: ${{ inputs.android_gate_run }}
-          WINDOWS_RUN: ${{ inputs.windows_gate_run }}
-          MACOS_RUN: ${{ inputs.macos_gate_run }}
+          GATE_RUNS: ${{ inputs.release_gate_runs }}
         run: |
+          IFS=, read -r ANDROID_RUN WINDOWS_RUN MACOS_RUN EXTRA <<< "$GATE_RUNS"
+          test -z "$EXTRA"
           for id in "$ANDROID_RUN" "$WINDOWS_RUN" "$MACOS_RUN"; do
             [[ "$id" =~ ^[0-9]+$ ]]
             test "$(gh api "repos/$REPO/actions/runs/$id" --jq .head_sha)" = "$COMMIT"
