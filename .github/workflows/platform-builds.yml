@@ -21,6 +21,10 @@ on:
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
     inputs:
+      android_test_sign_only:
+        description: Sign and emulator-test the previously verified arm64 candidate using an ephemeral test key
+        type: boolean
+        default: false
       android_release_apk:
         description: Build the gated arm64 release APK after input regression checks
         type: boolean
@@ -66,6 +70,95 @@ env:
   QT_VERSION: 6.8.3
 
 jobs:
+  android-test-signed-apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.android_test_sign_only
+    name: Sign and install the verified Android arm64 test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      EXPECTED_SOURCE_COMMIT: 4d57b7e903883565f04c2d64fe7e3c4de999b1ce
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify the exact source run and packaging gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api "repos/$REPO/actions/runs/47063293431" --jq .head_sha)" = "$EXPECTED_SOURCE_COMMIT"
+          test "$(gh api "repos/$REPO/actions/runs/47063293431" --jq .conclusion)" = success
+          gh api "repos/$REPO/actions/runs/47063293431/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android arm64-v8a build and APK" and .conclusion == "success") | .steps[] | select(.name == "Record the packaged APK" and .conclusion == "success") | .name' | grep -q .
+      - uses: actions/download-artifact@v4
+        with:
+          name: KomaPaint-Android-arm64-v8a
+          run-id: 47063293431
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Install Android build tools
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+      - name: Check source checksum and create an ephemeral test signature
+        run: |
+          (cd candidate && sha256sum --check SHA256SUMS-android.txt)
+          tools/android/sign-test-apk.sh candidate/KomaPaint-android-arm64-v8a-release-unsigned.apk KomaPaint-android-arm64-test-signed.apk
+      - name: Enable KVM for emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch the exact arm64 APK in the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash tools/android/test-signed-apk-emulator.sh KomaPaint-android-arm64-test-signed.apk
+      - name: Record verified test APK identity
+        run: |
+          sha256sum --check SHA256SUMS-test.txt
+          hash=$(sha256sum KomaPaint-android-arm64-test-signed.apk | cut -d' ' -f1)
+          fingerprint=$(grep 'Signer #1 certificate SHA-256 digest:' apk-signature.txt | head -1)
+          echo "::notice title=Signed test APK::$hash source=$EXPECTED_SOURCE_COMMIT; $fingerprint"
+          cat test-apk-install-result.txt >> test-apk-provenance.txt
+      - name: Publish signed test APK and verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-arm64-test-signed
+          path: |
+            KomaPaint-android-arm64-test-signed.apk
+            SHA256SUMS-test.txt
+            test-apk-provenance.txt
+            test-apk-install.txt
+            test-apk-install-result.txt
+            test-apk-launch.txt
+            test-apk-package.txt
+            test-apk-emulator-abis.txt
+            test-apk-emulator-bridge.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload emulator diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KomaPaint-Android-test-sign-diagnostics
+          path: |
+            test-apk-*.txt
+            test-apk-*.log
+            apk-signature.txt
+            signed-apk-badging.txt
+          if-no-files-found: ignore
+          retention-days: 5
+
   verify-existing-android-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.artifact_hash_only
     name: Verify existing Android APK artifact
@@ -177,7 +270,7 @@ jobs:
           echo "::error title=Qt Android input build::$diagnostics"
 
   macos:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only && !inputs.android_test_sign_only)
     name: macOS ${{ matrix.arch }} build and packaged smoke
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -260,7 +353,7 @@ jobs:
   android:
     # Allow Windows/macOS verification of partial fixes without publishing an
     # Android APK before the Android input implementation is ready.
-    if: github.event_name == 'workflow_dispatch' && inputs.android_release_apk && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only
+    if: github.event_name == 'workflow_dispatch' && inputs.android_release_apk && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -469,7 +562,7 @@ jobs:
 
   android-emulator:
     name: Android x86_64 emulator runtime smoke
-    if: github.event_name == 'workflow_dispatch' && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only
+    if: github.event_name == 'workflow_dispatch' && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
