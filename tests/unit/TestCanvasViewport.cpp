@@ -47,6 +47,7 @@ private slots:
     void navigationAndVisibleTiles();
     void previewSamplingClassification();
     void experimentalInkTransaction();
+    void previewDisplayScaleClassification();
     void dirtyAndLayers();
     void blendModeChangesInvalidateComposite();
     void brushInputAndLayerRules();
@@ -110,6 +111,41 @@ void TestCanvasViewport::previewSamplingClassification()
             view.panBy(-pan.x(),-pan.y());
         }
     }
+}
+
+// This exercises a real Quick window at the process's QT_SCALE_FACTOR, in
+// addition to the logical frame test. Offscreen software output is not a
+// physical display or evidence of the Redmi scene graph's sampling policy.
+void TestCanvasViewport::previewDisplayScaleClassification()
+{
+    CanvasDocument doc; doc.setSize(QSize(128,128)); doc.setTransparentBackground(false);
+    auto* layer=doc.layers()->layerAt(0);
+    for(int x=18;x<110;++x) {
+        const int y=35+(x-18)/2;
+        QCOMPARE(layer->tiles().setPixel({x,y},0xff000000U),SparseTileStore::WriteResult::Changed);
+    }
+    QQuickWindow window; window.resize(360,360);
+    auto* view=new CanvasViewport(window.contentItem()); view->setWidth(360); view->setHeight(360);
+    view->setDocument(&doc); view->setZoom(225); view->panBy(.25,.5); view->refreshNow();
+    window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window)); QTest::qWait(80);
+    const QImage grab=window.grabWindow(); QVERIFY(!grab.isNull());
+    const qreal dpr=window.devicePixelRatio(); QVERIFY(dpr>=1);
+    const QImage frame=view->frameSnapshot(); QVERIFY(!frame.isNull());
+    int nearestDifferences=0, filteredDifferences=0, compareCount=0;
+    const QImage nearest=frame.scaled(grab.size(),Qt::IgnoreAspectRatio,Qt::FastTransformation);
+    const QImage filtered=frame.scaled(grab.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+    const QPointF origin=view->documentToViewport(0,0);
+    const QRectF logical(origin+QPointF(25,25)*2.25,QSizeF(75*2.25,75*2.25));
+    const QRect area=QRectF(logical.x()*dpr,logical.y()*dpr,logical.width()*dpr,logical.height()*dpr)
+        .toAlignedRect().intersected(grab.rect());
+    for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x) {
+        nearestDifferences+=grab.pixel(x,y)!=nearest.pixel(x,y);
+        filteredDifferences+=grab.pixel(x,y)!=filtered.pixel(x,y); ++compareCount;
+    }
+    QVERIFY(compareCount>0);
+    qInfo() << "display scale" << dpr << "nearest mismatches" << nearestDifferences
+            << "filtered mismatches" << filteredDifferences << "samples" << compareCount;
+    for(int x=18;x<110;++x) QCOMPARE(layer->tiles().pixel({x,35+(x-18)/2}).value(),0xff000000U);
 }
 
 void TestCanvasViewport::experimentalInkTransaction()

@@ -135,6 +135,17 @@ jobs:
               echo "::notice title=Coverage comparison::$(grep 'continuous 8px' targeted-test.log | tr '\n' ' ')"
             fi
           done
+          for scale in 1.25 2; do
+            set +e
+            QT_SCALE_FACTOR="$scale" build/tests/bin/test_canvas_viewport previewDisplayScaleClassification 2>&1 | tee scale-test.log
+            test_status=${PIPESTATUS[0]}
+            set -e
+            if [ "$test_status" -ne 0 ]; then
+              echo "::error title=Preview scale $scale::$(tail -20 scale-test.log | tr '\n' ' ' | cut -c1-3500)"
+              exit "$test_status"
+            fi
+            echo "::notice title=Preview scale $scale::$(grep 'display scale' scale-test.log | tr '\n' ' ')"
+          done
 
   android-test-signed-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.android_test_sign_only
