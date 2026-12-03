@@ -1136,9 +1136,14 @@ ContinuousInkStroke::~ContinuousInkStroke() = default;
 bool ContinuousInkStroke::supports(const BrushDefinition& b) noexcept {
     // These restrictions are deliberate: any unsupported authored behaviour
     // must stay on the production dab scheduler rather than be approximated.
+    const auto speed=input::sanitizedSpeedConfig(b.speed);
+    const bool nonGeometrySpeed = speed.master!=0 &&
+        ((speed.opacityEnabled && speed.opacityWeight>0) ||
+         (speed.flowEnabled && speed.flowWeight>0) ||
+         (speed.spacingEnabled && speed.spacingWeight>0));
     return b.tip==BrushTip::Round && b.antialias && b.hardness==1 &&
         b.opacity==1 && b.flow==1 && (b.color>>24)==255 && !b.erase &&
-        b.pressureOpacity==0 && b.pressureFlow==0 && b.speed.master==0 &&
+        b.pressureOpacity==0 && b.pressureFlow==0 && !nonGeometrySpeed &&
         b.aspectRatio==1 && !b.followDirection && !b.tiltAngle && !b.stylusRotation &&
         b.taperIn==0 && b.taperOut==0 && b.strokeDelay==0 && b.spacingJitter==0 &&
         b.blendStrength==0 && b.blend==brush::ComponentBlend::Normal &&
@@ -1159,8 +1164,8 @@ bool ContinuousInkStroke::extend(InputSample p) {
 }
 bool ContinuousInkStroke::end(InputSample p) { return extend(p); }
 bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
-    const double r0=BrushRasterizer::effectiveDiameter(m_brush,from)*.5;
-    const double r1=BrushRasterizer::effectiveDiameter(m_brush,to)*.5;
+    const double r0=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,from.speed),from)*.5;
+    const double r1=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,to.speed),to)*.5;
     const double dx=to.x-from.x, dy=to.y-from.y, dr=r1-r0, r=std::max(r0,r1);
     if (!std::isfinite(r) || !std::isfinite(dx) || !std::isfinite(dy)) {
         m_failure=SparseTileStore::WriteResult::InvalidPixel; return false;

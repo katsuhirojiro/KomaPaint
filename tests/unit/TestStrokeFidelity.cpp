@@ -233,6 +233,20 @@ static void continuousCoverageComparison()
     { ContinuousInkStroke s(background,b); CHECK(s.begin(a)); CHECK(s.extend(z)); CHECK(s.end(a)); }
     { ContinuousInkStroke s(once,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
     CHECK(background.pixel({50,34})==once.pixel({50,34}));
+    // Signed size-only speed response is evaluated independently from pressure.
+    // Other speed properties deliberately stay with the dab simulation.
+    BrushDefinition speedBrush=b; speedBrush.size=16; speedBrush.pressureSize=.5;
+    speedBrush.speed.master=1; speedBrush.speed.opacityEnabled=false;
+    speedBrush.speed.flowEnabled=false; speedBrush.speed.spacingEnabled=false;
+    CHECK(ContinuousInkStroke::supports(speedBrush));
+    InputSample slow{25.25,40.25,.7}, fast{90.25,40.25,.7}; slow.speed=0; fast.speed=1;
+    SparseTileStore speedStore(128,96);
+    { ContinuousInkStroke s(speedStore,speedBrush); CHECK(s.begin(slow)); CHECK(s.end(fast)); }
+    CHECK((speedStore.pixel({90,45}).value_or(0)>>24) > (speedStore.pixel({25,45}).value_or(0)>>24));
+    auto reverseSpeed=speedBrush; reverseSpeed.speed.master=-1;
+    SparseTileStore reverseSpeedStore(128,96);
+    { ContinuousInkStroke s(reverseSpeedStore,reverseSpeed); CHECK(s.begin(slow)); CHECK(s.end(fast)); }
+    CHECK((reverseSpeedStore.pixel({25,45}).value_or(0)>>24) > (reverseSpeedStore.pixel({90,45}).value_or(0)>>24));
     // Negative document coordinates and off-canvas clipping remain translation
     // equivalent across coverage chunks and differently sized artwork tiles.
     SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget), translated(128,128,32);

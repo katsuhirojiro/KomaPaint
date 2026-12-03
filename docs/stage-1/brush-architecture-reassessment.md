@@ -117,7 +117,8 @@ format, temporal resampler or telemetry recorder.
 CPU 4×4 subpixel union of linearly varying-radius swept discs for a strictly
 eligible solid legacy Digital brush. The default remains the original renderer.
 Native `.kb`, textured, pixel, translucent, pressure-opacity/flow, smudge,
-selection, Speed Dynamics, taper, directional and Realistic brushes fall back.
+selection, speed-opacity/flow/spacing, taper, directional and Realistic brushes fall back.
+Size-only signed Speed Dynamics can alter the swept radius at accepted samples.
 This is intentionally not a replacement for those simulations. Existing preset
 appearance changes even for eligible brushes when explicitly enabled: the new
 model deposits one union of coverage rather than accumulating source-over dabs;
