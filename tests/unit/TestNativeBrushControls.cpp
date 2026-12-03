@@ -56,6 +56,8 @@ int main(int argc, char** argv)
     image.kind=brush::ResourceKind::Grayscale8;
     image.setPixels(std::vector<std::uint8_t>(16, 127));
     CHECK(doc.addResource(image));
+    brush::BrushTextureLayer grain; grain.id="grain-layer"; grain.resourceId=image.id;
+    doc.textureLayers.push_back(grain);
     CHECK(doc.setParameter("aspect", 220));
     CHECK(doc.setParameter("tip-angle", 40));
     CHECK(brush::saveBrushFile(QFileInfo(source).filesystemFilePath(), doc));

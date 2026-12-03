@@ -1711,6 +1711,11 @@ void TestBrushUi::nativeSliderDragRemainsLive()
     const QString manifest=temp.filePath(QStringLiteral("library.json"));
     QVERIFY(library->initializePersistence(manifest)); app.workspace.setActiveTool(QStringLiteral("brush"));
     auto doc=brush::BrushDocument::fromLegacy({},"native-slider","Native slider");
+    brush::BrushResource grain; grain.id="grain"; grain.name="Grain";
+    grain.width=4; grain.height=4; grain.kind=brush::ResourceKind::Grayscale8;
+    grain.setPixels(std::vector<std::uint8_t>(16,127)); QVERIFY(doc.addResource(grain));
+    brush::BrushTextureLayer texture; texture.id="grain-layer"; texture.resourceId=grain.id;
+    doc.textureLayers.push_back(texture);
     const QString file=temp.filePath(QStringLiteral("slider.kb"));
     QVERIFY(brush::saveBrushFile(QFileInfo(file).filesystemFilePath(),doc));
     const auto outcome=library->installNativeBrush(QUrl::fromLocalFile(file));
