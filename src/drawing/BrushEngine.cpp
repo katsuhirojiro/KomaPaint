@@ -1107,6 +1107,17 @@ struct CoverageHash {
         return a ^ (b + std::size_t(0x9e3779b9U) + (a<<6) + (a>>2));
     }
 };
+// One dirty/capture operation per touched tile row, paired even when an
+// allocation later fails. The document's surrounding transaction owns rollback.
+struct CoverageRowEdit {
+    SparseTileStore& store;
+    TilePoint tile{};
+    std::uint32_t* pixels=nullptr;
+    std::size_t* nonzero=nullptr;
+    bool changed=false;
+    ~CoverageRowEdit() { finish(); }
+    void finish() noexcept { if (pixels) store.endTileEdit(tile,changed); pixels=nullptr; changed=false; }
+};
 std::int64_t chunkIndex(std::int64_t p) noexcept {
     auto q=p/kCoverageChunk; if (p%kCoverageChunk < 0) --q; return q;
 }
@@ -1162,6 +1173,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
     m_store.beginBatch();
     try {
         for (auto y=bounds->top;y<bounds->bottom;++y) {
+            CoverageRowEdit edit{m_store};
             // A conservative row interval avoids scanning a huge diagonal bounding box.
             double t0=0,t1=1;
             if (dy!=0) {
@@ -1232,12 +1244,31 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 auto& cell=it->second->cells[ly*kCoverageChunk+lx];
                 const auto combined=std::uint16_t(cell.mask|mask);
                 if(combined==cell.mask) continue;
-                if(!cell.mask) cell.before=m_store.pixel({x,y}).value_or(0);
-                cell.mask=combined;
-                if (combined==0xffff) ++it->second->fullCount;
+                const auto before=cell.mask ? cell.before : m_store.pixel({x,y}).value_or(0);
                 unsigned count=0; for(auto v=combined;v;v=std::uint16_t(v&(v-1))) ++count;
-                const auto result=m_store.setPixel({x,y},BrushRasterizer::deposit(cell.before,m_brush.color,double(count)/16));
-                if(result!=SparseTileStore::WriteResult::Changed && result!=SparseTileStore::WriteResult::Unchanged) { m_failure=result; break; }
+                const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/16);
+                const auto old=m_store.pixel({x,y}).value_or(0);
+                if (old!=next) {
+                    const auto address=m_store.geometry().address({x,y});
+                    if (!address) { m_failure=SparseTileStore::WriteResult::OutOfBounds; break; }
+                    if (!edit.pixels || !(edit.tile==address->tile)) {
+                        edit.finish(); edit.tile=address->tile;
+                        const auto tileBounds=m_store.geometry().tileBounds(edit.tile);
+                        if (!tileBounds) { m_failure=SparseTileStore::WriteResult::OutOfBounds; break; }
+                        bool created=false;
+                        const auto result=m_store.beginTileEdit(edit.tile,{x,y,std::min(right,tileBounds->right),y+1},
+                                                                 edit.pixels,edit.nonzero,created);
+                        if (result!=SparseTileStore::WriteResult::Changed) { m_failure=result; break; }
+                    }
+                    const auto stride=std::size_t(m_store.geometry().tileSize());
+                    const auto index=std::size_t(address->local.y)*stride+std::size_t(address->local.x);
+                    auto& dst=edit.pixels[index];
+                    if (!dst && next) ++*edit.nonzero;
+                    if (dst && !next) --*edit.nonzero;
+                    dst=next; edit.changed=true;
+                }
+                cell.before=before; cell.mask=combined;
+                if (combined==0xffff) ++it->second->fullCount;
             }
             if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
         }

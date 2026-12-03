@@ -140,9 +140,9 @@ quality. This mode is unsuitable as a default until performance, brush coverage,
 recovery, cross-platform and physical validation are complete.
 
 An x86 synthetic 200-event path (single run, `-O2`, not a device measurement)
-showed dab/swept times of 1.979/1.869 ms at 2 px, 1.287/3.602 ms at 8 px,
-1.578/17.685 ms at 64 px and 3.400/71.168 ms at 200 px. A full-coverage
-chunk skip reduced the 200 px swept case from 112.188 ms in a previous run;
+showed dab/swept times of 1.866/1.301 ms at 2 px, 0.854/1.967 ms at 8 px,
+1.435/14.874 ms at 64 px and 3.474/60.811 ms at 200 px. A full-coverage
+chunk skip and tile-row editing reduced the 200 px swept case from 112.188 ms in an earlier run;
 these are noisy separate runs, not a controlled device benchmark. The severe large-tip
 cost rules out shipping this mode as a general replacement; no size threshold
 is silently introduced. Further optimization and real hardware measurements are
