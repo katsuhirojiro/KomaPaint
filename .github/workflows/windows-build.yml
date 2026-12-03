@@ -3,6 +3,10 @@ name: Windows Build
 on:
   workflow_dispatch:
     inputs:
+      fidelity_release:
+        description: Run the Windows fidelity release diagnostic only
+        type: boolean
+        default: false
       fidelity_asan:
         description: Run the Windows fidelity AddressSanitizer diagnostic only
         type: boolean
@@ -20,7 +24,7 @@ on:
 
 jobs:
   build:
-    if: ${{ !inputs.fidelity_asan }}
+    if: ${{ !inputs.fidelity_asan && !inputs.fidelity_release }}
     name: Windows x64 (MSVC 2022, Qt 6.8.3)
     runs-on: windows-2022
 
@@ -714,7 +718,7 @@ jobs:
           retention-days: 30
 
   fidelity:
-    if: inputs.fidelity_asan
+    if: inputs.fidelity_asan || inputs.fidelity_release
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -735,7 +739,8 @@ jobs:
         shell: pwsh
         run: |
           $qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_PREFIX_PATH=$qt" '-DCMAKE_CXX_FLAGS=/fsanitize=address /Zi' '-DCMAKE_EXE_LINKER_FLAGS=/INCREMENTAL:NO' -DKOMAPAINT_BUILD_TESTS=ON
+          $flags = if ('${{ inputs.fidelity_asan }}' -eq 'true') { @('-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_CXX_FLAGS=/fsanitize=address /Zi', '-DCMAKE_EXE_LINKER_FLAGS=/INCREMENTAL:NO') } else { @('-DCMAKE_BUILD_TYPE=Release') }
+          cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" @flags -DKOMAPAINT_BUILD_TESTS=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --target test_stroke_fidelity --parallel 3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -744,7 +749,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
-          $output = & build/tests/bin/test_stroke_fidelity.exe 2>&1 | Out-String
+          $output = & build/tests/bin/test_stroke_fidelity.exe -o "$env:RUNNER_TEMP/fidelity.txt,txt" 2>&1 | Out-String
           $status = $LASTEXITCODE
           Write-Host $output
           if ($status -ne 0) {
