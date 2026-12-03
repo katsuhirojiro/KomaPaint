@@ -255,7 +255,13 @@ RawPointerEvent QtPointerAdapter::fromTabletEvent(const QTabletEvent* event)
         break;
     case QEvent::TabletRelease:
         raw.phase = PointerPhase::Up;
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+        // Android's touch stream has no corresponding proximity-leave event.
+        // Do not leave palm rejection latched indefinitely after a pen stroke.
+        raw.inProximity = false;
+#else
         raw.inProximity = true;
+#endif
         break;
     case QEvent::TabletEnterProximity:
         raw.phase = PointerPhase::Enter;

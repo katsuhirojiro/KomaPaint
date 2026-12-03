@@ -1377,6 +1377,7 @@ void CanvasViewport::clearStrokeObjects()
 
 void CanvasViewport::cancelPointerGesture()
 {
+    m_arbiter.handleFocusLost(); // clear proximity and button state as well as the stroke
     cancelStroke();
     m_touchNavActive = false;
     m_touchAnchors = {};
