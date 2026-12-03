@@ -1684,7 +1684,14 @@ void TestBrushUi::nativeSliderDragRemainsLive()
     QVERIFY2(outcome.value(QStringLiteral("installed")).toBool(),qPrintable(outcome.value(QStringLiteral("error")).toString()));
     QPointer<QQuickItem> slider;
     QTRY_VERIFY((slider=item(app,QStringLiteral("nativeSlider_size"))) && slider->isVisible());
-    scrollIntoView(slider); QCoreApplication::processEvents();
+    // The section expands with an animation; the generic helper can pick the
+    // inner section rather than the outer Flickable, so scroll it explicitly.
+    QTest::qWait(300);
+    auto* nativeScroll=item(app,QStringLiteral("nativeBrushPropertyScroll")); QVERIFY(nativeScroll);
+    const qreal targetY=slider->mapToItem(nativeScroll,QPointF(0,slider->height()/2)).y();
+    const qreal maxScroll=std::max(0.0,nativeScroll->property("contentHeight").toReal()-nativeScroll->height());
+    nativeScroll->setProperty("contentY",std::clamp(nativeScroll->property("contentY").toReal()+targetY-nativeScroll->height()/2,0.0,maxScroll));
+    QCoreApplication::processEvents();
     auto point=[&](double t) { return slider->mapToScene(QPointF(1+t*(slider->width()-2),slider->height()-7)).toPoint(); };
     const QPoint first=point(.15), middle=point(.45), last=point(.8);
     qInfo() << "SLIDER_DIAGNOSTIC window" << app.window->size() << "slider" << slider->width() << slider->height() << "enabled" << slider->isEnabled();
