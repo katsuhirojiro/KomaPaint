@@ -140,10 +140,12 @@ segmented replay and the existing renderer; these do not prove physical visual
 quality. This mode is unsuitable as a default until performance, brush coverage,
 recovery, cross-platform and physical validation are complete.
 
-An x86 synthetic 200-event path (single run, `-O2`, not a device measurement)
-showed dab/swept times of 1.866/1.301 ms at 2 px, 0.854/1.967 ms at 8 px,
-1.435/14.874 ms at 64 px and 3.474/60.811 ms at 200 px. A full-coverage
-chunk skip and tile-row editing reduced the 200 px swept case from 112.188 ms in an earlier run;
+An x86 synthetic 200-event path (seven-run medians, `-O2`, not a device
+measurement) showed dab/swept times of 1.605/0.810 ms at 2 px, 0.914/1.864 ms
+at 8 px, 1.417/15.536 ms at 64 px and 3.296/75.156 ms at 200 px. The 200 px
+swept runs ranged from 59.618 to 84.832 ms; peak accounted memory was 3,552 KiB
+versus 2,048 KiB for dabs (including the same 2,048 KiB artwork). A previous
+single-run version without chunk skipping and tile-row editing took 112.188 ms;
 these are noisy separate runs, not a controlled device benchmark. The severe large-tip
 cost rules out shipping this mode as a general replacement; no size threshold
 is silently introduced. Further optimization and real hardware measurements are

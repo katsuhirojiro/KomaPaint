@@ -114,7 +114,7 @@ curve fitting and presentation, but does not identify a device symptom.
 
 **`continuous_ink_bench.cpp`** compares the guarded experimental swept-ink
 path against legacy dabs for the same 200-event sinusoidal path. It reports
-single-run CPU time and document-budget peak for a synthetic standalone store,
+seven-run median and range of CPU time and document-budget peak for a synthetic standalone store,
 not frame time, input latency, or hardware/device measurements. Build with:
 
 ```
