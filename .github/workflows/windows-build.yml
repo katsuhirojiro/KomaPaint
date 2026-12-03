@@ -739,7 +739,7 @@ jobs:
         shell: pwsh
         run: |
           $qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
-          $flags = @(if ('${{ inputs.fidelity_asan }}' -eq 'true') { '-DCMAKE_BUILD_TYPE=Release'; '-DCMAKE_CXX_FLAGS=/fsanitize=address /Zi'; '-DCMAKE_EXE_LINKER_FLAGS=/INCREMENTAL:NO' } else { '-DCMAKE_BUILD_TYPE=Release' })
+          $flags = @(if ('${{ inputs.fidelity_asan }}' -eq 'true') { '-DCMAKE_BUILD_TYPE=Release'; '-DCMAKE_CXX_FLAGS=/fsanitize=address /Zi'; '-DCMAKE_EXE_LINKER_FLAGS=/INCREMENTAL:NO' } else { '-DCMAKE_BUILD_TYPE=Release'; '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob1 /DNDEBUG' })
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
           $configure = & cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" @flags -DKOMAPAINT_BUILD_TESTS=ON 2>&1 | Out-String
