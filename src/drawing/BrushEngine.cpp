@@ -1097,7 +1097,10 @@ namespace {
 // bit masks makes overlaps/corners and incremental repaint order independent.
 constexpr int kCoverageChunk = 32;
 struct CoverageCell { std::uint32_t before = 0; std::uint16_t mask = 0; };
-struct CoverageChunk { CoverageCell cells[kCoverageChunk * kCoverageChunk]{}; };
+struct CoverageChunk {
+    CoverageCell cells[kCoverageChunk * kCoverageChunk]{};
+    unsigned fullCount = 0;
+};
 struct CoverageHash {
     std::size_t operator()(const TilePoint& p) const noexcept {
         const auto a=std::hash<std::int64_t>{}(p.x), b=std::hash<std::int64_t>{}(p.y);
@@ -1174,7 +1177,14 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 const TilePoint key{chunkIndex(x),chunkIndex(y)};
                 auto it=m_state->chunks.find(key);
                 const auto lx=static_cast<std::size_t>(x-key.x*kCoverageChunk), ly=static_cast<std::size_t>(y-key.y*kCoverageChunk);
-                if (it!=m_state->chunks.end() && it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
+                if (it!=m_state->chunks.end()) {
+                    if (it->second->fullCount==kCoverageChunk*kCoverageChunk) {
+                        const auto skip=std::int64_t(kCoverageChunk-1-lx);
+                        if (x<=std::numeric_limits<std::int64_t>::max()-skip && x+skip<right) x+=skip;
+                        continue;
+                    }
+                    if (it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
+                }
                 std::uint16_t mask=0;
                 // Conservative whole-pixel tests avoid evaluating 16 samples
                 // for the common fully-covered interior and empty exterior.
@@ -1224,6 +1234,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 if(combined==cell.mask) continue;
                 if(!cell.mask) cell.before=m_store.pixel({x,y}).value_or(0);
                 cell.mask=combined;
+                if (combined==0xffff) ++it->second->fullCount;
                 unsigned count=0; for(auto v=combined;v;v=std::uint16_t(v&(v-1))) ++count;
                 const auto result=m_store.setPixel({x,y},BrushRasterizer::deposit(cell.before,m_brush.color,double(count)/16));
                 if(result!=SparseTileStore::WriteResult::Changed && result!=SparseTileStore::WriteResult::Unchanged) { m_failure=result; break; }

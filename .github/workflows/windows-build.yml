@@ -2,6 +2,11 @@ name: Windows Build
 
 on:
   workflow_dispatch:
+    inputs:
+      tests_only:
+        description: Run the full Windows regression suite without packaging
+        type: boolean
+        default: false
   push:
     branches:
       - '**'
@@ -324,6 +329,7 @@ jobs:
           Write-Host "=== All benchmarks ran ==="
 
       - name: Stage application directory
+        if: ${{ !inputs.tests_only }}
         shell: pwsh
         run: |
           # Start from a clean staging directory containing only KomaPaint.exe.
@@ -336,6 +342,7 @@ jobs:
           Write-Host "Staged KomaPaint.exe into ${{ env.STAGE_DIR }}"
 
       - name: Deploy Qt and MSVC runtime dependencies (windeployqt)
+        if: ${{ !inputs.tests_only }}
         shell: pwsh
         run: |
           $windeploy = Join-Path "${{ steps.qt.outputs.qtBin }}" "windeployqt.exe"
@@ -386,6 +393,7 @@ jobs:
           Write-Host "Bundled MSVC CRT DLLs: $($crtCopied -join ', ')"
 
       - name: Verify no test-only DLLs leaked into the package
+        if: ${{ !inputs.tests_only }}
         shell: pwsh
         run: |
           $stage = "${{ env.STAGE_DIR }}"
@@ -409,6 +417,7 @@ jobs:
           Write-Host "Package is clean: no Qt6Test.dll, no test_*.exe."
 
       - name: Sanity-check deployed tree
+        if: ${{ !inputs.tests_only }}
         shell: pwsh
         run: |
           $bin = "${{ env.STAGE_DIR }}"
@@ -442,6 +451,7 @@ jobs:
           Write-Host ("Imageformat plugins: " + (($imagePlugins | Sort-Object Name | ForEach-Object { $_.Name }) -join ', '))
 
       - name: Package into ZIP
+        if: ${{ !inputs.tests_only }}
         shell: pwsh
         run: |
           Copy-Item "${{ github.workspace }}\packaging\Register_koma_file_association.cmd" "${{ env.STAGE_DIR }}\Register_koma_file_association.cmd" -Force
@@ -476,6 +486,7 @@ jobs:
           Write-Host "::notice title=Release package inventory::zip $zipBytes bytes ($([math]::Round($zipBytes / 1MB, 1)) MB); KomaPaint.exe=$hasExe; DLLs=$($dlls.Count); QML files=$($qmlFiles.Count); qwindows.dll=$hasQWindows; $inventory"
 
       - name: Verify extracted packaged application (launch + end-to-end GUI checks)
+        if: ${{ !inputs.tests_only }}
         shell: pwsh
         run: |
           # Extract into a clean directory isolated from Qt SDK and build output.
@@ -681,6 +692,7 @@ jobs:
           Write-Host "::notice title=Packaged functional verification::$reportOneLine"
 
       - name: Upload build artifact
+        if: ${{ !inputs.tests_only }}
         uses: actions/upload-artifact@v4
         with:
           name: KomaPaint-Windows-x64-Human-Test

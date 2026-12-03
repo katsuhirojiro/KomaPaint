@@ -21,6 +21,10 @@ on:
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
     inputs:
+      macos_tests_only:
+        description: Run the full macOS test suite without packaging
+        type: boolean
+        default: false
       development_tests_only:
         description: Run targeted desktop tests without packaging any application
         type: boolean
@@ -377,19 +381,33 @@ jobs:
             -DCMAKE_PREFIX_PATH="$QT_MAC" \
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-            -DKOMAPAINT_BUILD_TESTS=OFF \
+            -DKOMAPAINT_BUILD_TESTS=${{ inputs.macos_tests_only && 'ON' || 'OFF' }} \
             -DKOMAPAINT_ENABLE_WARNINGS=ON
 
       - name: Build
         run: cmake --build build --parallel 3
 
+      - name: Run full macOS tests without packaging
+        if: inputs.macos_tests_only
+        run: |
+          set +e
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic \
+          ctest --test-dir build --output-on-failure --parallel 2 2>&1 | tee macos-tests.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=macOS test failures (${{ matrix.arch }})::$(tail -50 macos-tests.log | tr '\n' ' ' | cut -c1-3500)"
+            exit "$status"
+          fi
+
       - name: Package the application bundle
+        if: ${{ !inputs.macos_tests_only }}
         run: |
           APP=$(find build/bin -maxdepth 1 -name 'KomaPaint.app' -type d | head -1)
           test -n "$APP"
           "$QT_MAC/bin/macdeployqt" "$APP" -verbose=1 -always-overwrite -qmldir="$PWD/ui"
 
       - name: Runtime smoke verification from the deployed bundle
+        if: ${{ !inputs.macos_tests_only }}
         run: |
           set +e
           KOMAPAINT_VERIFY_SMOKE=1 \
@@ -406,7 +424,7 @@ jobs:
           grep -q '^PASS:' smoke-report.txt
 
       - name: Upload the packaged bundle and smoke report
-        if: always()
+        if: always() && !inputs.macos_tests_only
         uses: actions/upload-artifact@v4
         with:
           name: KomaPaint-macOS-${{ matrix.arch }}
@@ -629,7 +647,7 @@ jobs:
 
   android-emulator:
     name: Android x86_64 emulator runtime smoke
-    if: github.event_name == 'workflow_dispatch' && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.development_tests_only
+    if: github.event_name == 'workflow_dispatch' && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.development_tests_only && !inputs.macos_tests_only
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
