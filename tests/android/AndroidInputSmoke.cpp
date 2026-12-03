@@ -19,7 +19,7 @@
 
 namespace komapaint {
 namespace {
-struct Frame { QEvent::Type type; QPointF pos; ulong timestamp; qreal pressure; };
+struct Frame { QEvent::Type type; QPointF pos; ulong timestamp; qreal pressure; qreal tiltX = 0; qreal tiltY = 0; };
 class Capture final : public QObject {
 public:
     QList<Frame> frames;
@@ -31,7 +31,7 @@ public:
         if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove || event->type() == QEvent::TabletRelease) {
             auto* tablet = static_cast<QTabletEvent*>(event);
             auto& output = watched == window ? windowPenFrames : penFrames;
-            output.append({event->type(), tablet->position(), tablet->timestamp(), tablet->pressure()});
+            output.append({event->type(), tablet->position(), tablet->timestamp(), tablet->pressure(), tablet->xTilt(), tablet->yTilt()});
             return false;
         }
         if (event->type() != QEvent::TouchBegin && event->type() != QEvent::TouchUpdate &&
@@ -138,6 +138,10 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
             return QStringLiteral("Incorrect stylus historical timestamps at frame %1").arg(i);
         if (i < 4 && std::abs(capture.penFrames[i].pressure - pressure[i]) > 0.02)
             return QStringLiteral("Incorrect stylus historical pressure at frame %1").arg(i);
+        if (std::abs(capture.penFrames[i].tiltX - 19.0) > 1.0 ||
+            std::abs(capture.penFrames[i].tiltY + 23.0) > 1.0)
+            return QStringLiteral("Incorrect stylus tilt at frame %1: %2,%3")
+                .arg(i).arg(capture.penFrames[i].tiltX).arg(capture.penFrames[i].tiltY);
     }
     if (capture.penFrames.first().type != QEvent::TabletPress || capture.penFrames.last().type != QEvent::TabletRelease)
         return QStringLiteral("Stylus lifecycle was not preserved");

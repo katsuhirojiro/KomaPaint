@@ -807,7 +807,13 @@ void CanvasViewport::itemChange(ItemChange change, const ItemChangeData& value)
             connect(value.window, &QQuickWindow::activeChanged, this, [this] {
                 if (window() && !window()->isActive()) {
                     if (m_arbiter.handleFocusLost()) {
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+                        // Losing the Android window interrupts the gesture; it
+                        // is not a successful release and must not commit.
+                        cancelStroke();
+#else
                         recoverOpenStroke(true);
+#endif
                     }
                     m_barrelPanActive = false;
                     m_barrelEyedropperActive = false;
@@ -1632,6 +1638,10 @@ void CanvasViewport::mouseDoubleClickEvent(QMouseEvent* e)
 
 void CanvasViewport::mouseUngrabEvent()
 {
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    if (m_arbiter.strokeActive() && m_arbiter.activePointerType() != input::PointerType::Mouse)
+        return;
+#endif
     if (m_arbiter.handleFocusLost()) {
         recoverOpenStroke(true);
     }

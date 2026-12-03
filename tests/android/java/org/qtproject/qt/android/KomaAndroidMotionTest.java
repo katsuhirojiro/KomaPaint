@@ -18,6 +18,7 @@ public final class KomaAndroidMotionTest {
         p.id = 0;
         p.toolType = tool;
         MotionEvent.PointerCoords c = coords(x, y, pressure);
+        if (tool == MotionEvent.TOOL_TYPE_STYLUS) setPenTilt(c);
         return MotionEvent.obtain(down, at, action, 1, new MotionEvent.PointerProperties[]{p},
                 new MotionEvent.PointerCoords[]{c}, 0, 0, 1, 1, 1, 0,
                 tool == MotionEvent.TOOL_TYPE_STYLUS ? InputDevice.SOURCE_STYLUS : InputDevice.SOURCE_TOUCHSCREEN, 0);
@@ -27,6 +28,16 @@ public final class KomaAndroidMotionTest {
         MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
         c.x = x; c.y = y; c.pressure = pressure; c.size = 0.5f;
         c.touchMajor = 4.0f; c.touchMinor = 3.0f;
+        return c;
+    }
+
+    private static void setPenTilt(MotionEvent.PointerCoords c) {
+        c.setAxisValue(MotionEvent.AXIS_TILT, 0.5f);
+        c.orientation = 0.7f;
+    }
+    private static MotionEvent.PointerCoords penCoords(float x, float y, float pressure) {
+        MotionEvent.PointerCoords c = coords(x, y, pressure);
+        setPenTilt(c);
         return c;
     }
 
@@ -55,8 +66,8 @@ public final class KomaAndroidMotionTest {
             float penY = y + 35 * scale;
             MotionEvent penDown = event(penTime, penTime, MotionEvent.ACTION_DOWN, x, penY, 0.3f, MotionEvent.TOOL_TYPE_STYLUS);
             MotionEvent penMove = event(penTime, penTime + 8, MotionEvent.ACTION_MOVE, x + 10.25f * scale, penY, 0.4f, MotionEvent.TOOL_TYPE_STYLUS);
-            penMove.addBatch(penTime + 16, new MotionEvent.PointerCoords[]{coords(x + 10.25f * scale, penY + 18.75f * scale, 0.6f)}, 0);
-            penMove.addBatch(penTime + 24, new MotionEvent.PointerCoords[]{coords(x + 25.5f * scale, penY + 18.75f * scale, 0.8f)}, 0);
+            penMove.addBatch(penTime + 16, new MotionEvent.PointerCoords[]{penCoords(x + 10.25f * scale, penY + 18.75f * scale, 0.6f)}, 0);
+            penMove.addBatch(penTime + 24, new MotionEvent.PointerCoords[]{penCoords(x + 25.5f * scale, penY + 18.75f * scale, 0.8f)}, 0);
             MotionEvent penUp = event(penTime, penTime + 32, MotionEvent.ACTION_UP, x + 30.5f * scale, penY + 18.75f * scale, 0.0f, MotionEvent.TOOL_TYPE_STYLUS);
             try {
                 if (penMove.getHistorySize() != 2) return false;

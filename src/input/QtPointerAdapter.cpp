@@ -216,6 +216,11 @@ RawPointerEvent QtPointerAdapter::fromTabletEvent(const QTabletEvent* event)
     raw.viewX = event->position().x();
     raw.viewY = event->position().y();
     raw.capabilities = capabilitiesFromDevice(dev);
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    // The paired plugin reports Android's tilt motion range in z. Stock Qt's
+    // fallback tablet device otherwise advertises only pressure and position.
+    raw.capabilities.hasTilt = event->z() == 1 || event->xTilt() != 0 || event->yTilt() != 0;
+#endif
 
     // Note: some Windows Ink / macOS / Android tablet drivers send QTabletEvent
     // with real pressure even if QPointingDevice didn't pre-populate Pressure bit

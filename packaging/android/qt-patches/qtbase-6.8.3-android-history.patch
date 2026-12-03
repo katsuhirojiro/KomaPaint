@@ -1,5 +1,8 @@
 --- a/src/android/jar/src/org/qtproject/qt/android/QtInputDelegate.java
 +++ b/src/android/jar/src/org/qtproject/qt/android/QtInputDelegate.java
+@@ -514 +514 @@
+-                                          float pressure);
++                                          float pressure, float tilt, float orientation, boolean hasTilt);
 @@ -524 +524 @@
 -                                       int x, int y, float major, float minor, float rotation,
 +                                       float x, float y, float major, float minor, float rotation,
@@ -76,7 +79,7 @@
 +        int tool = event.getToolType(i);
 +        return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER;
 +    }
-@@ -561,0 +576,12 @@
+@@ -561,0 +576,15 @@
 +    private static void sendPenFrame(MotionEvent event, int id, int i, int history, int action)
 +    {
 +        int type = event.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER ? 3 : 1;
@@ -84,12 +87,15 @@
 +                    action, type, event.getButtonState(),
 +                    history < 0 ? event.getX(i) : event.getHistoricalX(i, history),
 +                    history < 0 ? event.getY(i) : event.getHistoricalY(i, history),
-+                    history < 0 ? event.getPressure(i) : event.getHistoricalPressure(i, history));
++                    history < 0 ? event.getPressure(i) : event.getHistoricalPressure(i, history),
++                    history < 0 ? event.getAxisValue(MotionEvent.AXIS_TILT, i) : event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, history),
++                    history < 0 ? event.getOrientation(i) : event.getHistoricalOrientation(i, history),
++                    event.getDevice() != null && event.getDevice().getMotionRange(MotionEvent.AXIS_TILT) != null);
 +    }
 +
 +    static void sendTouchEvent(MotionEvent event, int id)
 +    {
-@@ -564,10 +589,0 @@
+@@ -564,10 +592,0 @@
 -
 -        switch (event.getToolType(0)) {
 -            case MotionEvent.TOOL_TYPE_STYLUS:
@@ -100,7 +106,7 @@
 -                break;
 -        }
 -
-@@ -576,17 +592,17 @@
+@@ -576,17 +595,17 @@
 -        } else if (m_tabletEventSupported && pointerType != 0) {
 -            tabletEvent(id, event.getDeviceId(), event.getEventTime(), event.getActionMasked(),
 -                    pointerType, event.getButtonState(),
@@ -135,7 +141,7 @@
 +            for (int h = 0; h < event.getHistorySize(); ++h) {
 +                if (penIndex >= 0) sendPenFrame(event, id, penIndex, h, MotionEvent.ACTION_MOVE);
 +                sendTouchFrame(event, id, h);
-@@ -594,16 +610,14 @@
+@@ -594,16 +613,14 @@
 -
 -            switch (event.getAction()) {
 -                case MotionEvent.ACTION_DOWN:
@@ -168,40 +174,58 @@
 +                sendTouchFrame(event, id, -1);
 --- a/src/plugins/platforms/android/androidjniinput.cpp
 +++ b/src/plugins/platforms/android/androidjniinput.cpp
-@@ -260 +260 @@
+@@ -18,0 +19 @@
++#include <cmath>
+@@ -260 +261 @@
 -    static void touchAdd(JNIEnv */*env*/, jobject /*thiz*/, jint winId, jint id, jint action, jboolean /*primary*/, jint x, jint y,
 +    static void touchAdd(JNIEnv */*env*/, jobject /*thiz*/, jint winId, jint id, jint action, jboolean /*primary*/, jfloat x, jfloat y,
-@@ -287 +287,5 @@
+@@ -287 +288,5 @@
 -        QPointF mappedTouchPoint = window->mapToGlobal(QPointF(x, y));
 +        // MotionEvent positions are native window pixels. QWindow::mapToGlobal
 +        // expects logical pixels; use the platform map before QWSI scales them.
 +        const QPointF localPos(x, y);
 +        const QPointF mappedTouchPoint = window->handle()
 +                ? window->handle()->mapToGlobalF(localPos) : localPos;
-@@ -305 +309 @@
+@@ -305 +310 @@
 -                QMetaObject::invokeMethod(inputContext, "touchDown", Q_ARG(int, x), Q_ARG(int, y));
 +                QMetaObject::invokeMethod(inputContext, "touchDown", Q_ARG(int, int(x)), Q_ARG(int, int(y)));
-@@ -332 +336 @@
+@@ -332 +337 @@
 -    static void touchEnd(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jint /*action*/)
 +    static void touchEnd(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jint /*action*/, jlong time)
-@@ -345 +349 @@
+@@ -345 +350 @@
 -        QWindowSystemInterface::handleTouchEvent(window, touchDevice, m_touchPoints);
 +        QWindowSystemInterface::handleTouchEvent(window, ulong(time), touchDevice, m_touchPoints);
-@@ -348 +352 @@
+@@ -348 +353 @@
 -    static void touchCancel(JNIEnv * /*env*/, jobject /*thiz*/, jint winId)
 +    static void touchCancel(JNIEnv * /*env*/, jobject /*thiz*/, jint winId, jlong time)
-@@ -361 +365 @@
+@@ -361 +366 @@
 -        QWindowSystemInterface::handleTouchCancelEvent(window, touchDevice);
 +        QWindowSystemInterface::handleTouchCancelEvent(window, ulong(time), touchDevice);
-@@ -399,0 +404 @@
+@@ -374 +379 @@
+-        jint pointerType, jint buttonState, jfloat x, jfloat y, jfloat pressure)
++        jint pointerType, jint buttonState, jfloat x, jfloat y, jfloat pressure, jfloat tilt, jfloat orientation, jboolean hasTilt)
+@@ -399,0 +405 @@
 +        case 3:     // ACTION_CANCEL: release Qt's grab, but mark it below
-@@ -416 +421 @@
+@@ -413,0 +420,9 @@
++        // Android tilt is inclination from the screen normal; orientation is
++        // its direction (zero points toward screen top). Qt expects x/y tilt
++        // angles in degrees. Android has no standard stylus twist axis.
++        int xTilt = 0, yTilt = 0;
++        if (std::isfinite(tilt) && std::isfinite(orientation)) {
++            const double inclination = qBound(0.0, double(tilt), 1.570795);
++            xTilt = qRound(qRadiansToDegrees(std::atan(std::tan(inclination) * std::sin(double(orientation)))));
++            yTilt = qRound(qRadiansToDegrees(std::atan(-std::tan(inclination) * std::cos(double(orientation)))));
++        }
+@@ -416 +431 @@
 -            buttons, pressure, 0, 0, 0., 0., 0, deviceId, Qt::NoModifier);
-+            buttons, pressure, 0, 0, 0., 0., action == 3 ? -1 : 0, deviceId, Qt::NoModifier);
-@@ -907,3 +912,3 @@
++            buttons, pressure, xTilt, yTilt, 0., 0., action == 3 ? -1 : (hasTilt ? 1 : 0), deviceId, Qt::NoModifier);
+@@ -907,3 +922,3 @@
 -        {"touchAdd","(IIIZIIFFFF)V",(void*)touchAdd},
 -        {"touchEnd","(II)V",(void*)touchEnd},
 -        {"touchCancel", "(I)V", (void *)touchCancel},
 +        {"touchAdd","(IIIZFFFFFF)V",(void*)touchAdd},
 +        {"touchEnd","(IIJ)V",(void*)touchEnd},
 +        {"touchCancel", "(IJ)V", (void *)touchCancel},
+@@ -916 +931 @@
+-        {"tabletEvent", "(IIJIIIFFF)V", (void *)tabletEvent},
++        {"tabletEvent", "(IIJIIIFFFFFZ)V", (void *)tabletEvent},
