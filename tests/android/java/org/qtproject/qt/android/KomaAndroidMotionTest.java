@@ -7,7 +7,7 @@ import android.view.View;
 
 // Emulator-only fixture. This class is never packaged in production APKs.
 // It creates genuine Android MotionEvents with a batched fast corner and sends
-// them into the same Qt adapter that QtWindow.onTouchEvent uses.
+// them through the actual QtWindow.onTouchEvent entry point.
 public final class KomaAndroidMotionTest {
     private static MotionEvent event(long down, long at, int action, float x, float y, float pressure) {
         return event(down, at, action, x, y, pressure, MotionEvent.TOOL_TYPE_FINGER);
@@ -52,15 +52,15 @@ public final class KomaAndroidMotionTest {
         MotionEvent up = event(t, t + 32, MotionEvent.ACTION_UP, x + 30.5f * scale, y + 18.75f * scale, 0.0f);
         try {
             if (move.getHistorySize() != 2) return false;
-            QtInputDelegate.sendTouchEvent(down, id);
-            QtInputDelegate.sendTouchEvent(move, id);
-            QtInputDelegate.sendTouchEvent(up, id);
+            window.onTouchEvent(down);
+            window.onTouchEvent(move);
+            window.onTouchEvent(up);
             long second = t + 48;
             MotionEvent down2 = event(second, second, MotionEvent.ACTION_DOWN, x + 45 * scale, y, 0.5f);
             MotionEvent cancel = event(second, second + 8, MotionEvent.ACTION_CANCEL, x + 45 * scale, y, 0.5f);
             try {
-                QtInputDelegate.sendTouchEvent(down2, id);
-                QtInputDelegate.sendTouchEvent(cancel, id);
+                window.onTouchEvent(down2);
+                window.onTouchEvent(cancel);
             } finally { down2.recycle(); cancel.recycle(); }
             long penTime = t + 72;
             float penY = y + 35 * scale;
@@ -71,9 +71,9 @@ public final class KomaAndroidMotionTest {
             MotionEvent penUp = event(penTime, penTime + 32, MotionEvent.ACTION_UP, x + 30.5f * scale, penY + 18.75f * scale, 0.0f, MotionEvent.TOOL_TYPE_STYLUS);
             try {
                 if (penMove.getHistorySize() != 2) return false;
-                QtInputDelegate.sendTouchEvent(penDown, id);
-                QtInputDelegate.sendTouchEvent(penMove, id);
-                QtInputDelegate.sendTouchEvent(penUp, id);
+                window.onTouchEvent(penDown);
+                window.onTouchEvent(penMove);
+                window.onTouchEvent(penUp);
             } finally { penDown.recycle(); penMove.recycle(); penUp.recycle(); }
             return true;
         } finally { down.recycle(); move.recycle(); up.recycle(); }
@@ -90,9 +90,9 @@ public final class KomaAndroidMotionTest {
                                 x + 25 * scale, y + 12 * scale, 0.5f, tool);
         try {
             if (move.getHistorySize() != 2) return false;
-            QtInputDelegate.sendTouchEvent(down, window.getId());
-            QtInputDelegate.sendTouchEvent(move, window.getId());
-            QtInputDelegate.sendTouchEvent(end, window.getId());
+            window.onTouchEvent(down);
+            window.onTouchEvent(move);
+            window.onTouchEvent(end);
             return true;
         } finally { down.recycle(); move.recycle(); end.recycle(); }
     }
@@ -120,7 +120,7 @@ public final class KomaAndroidMotionTest {
         try {
             if (move.getHistorySize() != 2) return false;
             for (MotionEvent e : new MotionEvent[]{down, second, move, fingerUp, up})
-                QtInputDelegate.sendTouchEvent(e, id);
+                window.onTouchEvent(e);
             return true;
         } finally { down.recycle(); second.recycle(); move.recycle(); fingerUp.recycle(); up.recycle(); }
     }
