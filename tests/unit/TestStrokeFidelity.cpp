@@ -293,8 +293,10 @@ static void continuousCoverageComparison()
     // Negative document coordinates and off-canvas clipping remain translation
     // equivalent across coverage chunks and differently sized artwork tiles.
     if (!std::getenv("KOMAPAINT_DIAG_SKIP_NEGATIVE")) {
-    SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget), translated(128,128,32);
-    Trace negativeTrace{"negative stores"};
+    SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget);
+    Trace negTrace{"negative store"};
+    SparseTileStore translated(128,128,32);
+    Trace translatedTrace{"translated store"};
     const InputSample na{-73.25,-40.75}, nz{50.25,42.75};
     const InputSample ta{na.x+64,na.y+64}, tz{nz.x+64,nz.y+64};
     { ContinuousInkStroke s(negative,b); CHECK(s.begin(na)); CHECK(s.end(nz)); }
