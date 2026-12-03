@@ -23,17 +23,21 @@ static int sweptAlpha(int x, int y, double diameter)
 int main()
 {
     for(double size : {2.,4.,8.,16.,64.}) for(double spacing : {.15,.3,.5}) {
-        SparseTileStore surface(256,128);
+        SparseTileStore surface(256,128), swept(256,128);
         BrushDefinition b; b.size=size; b.spacing=spacing; b.pressureOpacity=0; b.hardness=1;
         BrushStroke line(surface,b); InputSample p; p.x=20.25; p.y=64.25;
         if (!line.begin(p)) return 1;
-        p.x=220.25; if (!line.end(p)) return 1;
-        long long alphaError=0;
+        ContinuousInkStroke continuous(swept,b);
+        if (!continuous.begin(p)) return 1;
+        p.x=220.25; if (!line.end(p) || !continuous.end(p)) return 1;
+        long long alphaError=0, sweptError=0;
         for(int y=0;y<128;++y) for(int x=0;x<256;++x) {
             const int alpha=surface.pixel({x,y}).value_or(0)>>24;
-            alphaError += std::abs(alpha-sweptAlpha(x,y,size));
+            const auto reference=sweptAlpha(x,y,size);
+            alphaError += std::abs(alpha-reference);
+            sweptError += std::abs(int(swept.pixel({x,y}).value_or(0)>>24)-reference);
         }
-        std::printf("size=%.0f spacing=%.2f swept_reference_alpha_error=%lld",size,spacing,alphaError);
+        std::printf("size=%.0f spacing=%.2f reference8_dab_error=%lld reference8_swept4_error=%lld",size,spacing,alphaError,sweptError);
         for(int y=30;y<100;++y) {
             int minimum=255,maximum=0;
             for(int x=30;x<210;++x) {

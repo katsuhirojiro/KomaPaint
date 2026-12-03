@@ -162,3 +162,10 @@ scales; it differed from the bilinear image at 748/44,944 pixels for 1.25 and
 This characterizes the tested software scene graph only; it does not establish
 how Android GPU presentation or a physical screen samples. No display policy
 was changed, so pixel-art sharpness and tile seams cannot silently regress.
+
+Against the separate 8×8 sampled swept-disc reference for a straight 200 px
+path at 30% spacing, summed alpha error for old dabs / experimental 4×4 sweep
+was 18,027/0 (2 px), 9,165/96 (4 px), 5,196/112 (8 px), 9,619/238 (16 px),
+and 47,775/887 (64 px). This independently sampled geometric reference favors
+that specific solid-union model; it is not a test of authored dab appearance or
+proof that the physical Redmi symptom improves.
