@@ -67,7 +67,10 @@ protected:
     void onGrabChanged(QQuickPointerHandler* grabber, QPointingDevice::GrabTransition transition,
                        QPointerEvent* event, QEventPoint& point) override {
         QQuickPointerHandler::onGrabChanged(grabber, transition, event, point);
-        if (grabber == this && transition == QPointingDevice::CancelGrabExclusive)
+        if (grabber == this && transition == QPointingDevice::CancelGrabExclusive &&
+            m_canvas->pointerArbiter().strokeActive() &&
+            (m_canvas->pointerArbiter().activePointerType() == input::PointerType::Pen ||
+             m_canvas->pointerArbiter().activePointerType() == input::PointerType::Eraser))
             m_canvas->cancelPointerGesture();
     }
 private:
@@ -1513,6 +1516,18 @@ void CanvasViewport::injectRawPointerEvent(const input::RawPointerEvent& raw)
 void CanvasViewport::handleTabletEvent(QTabletEvent* e)
 {
     if (!e) return;
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    // The paired Android plugin encodes ACTION_CANCEL in z on the Qt release.
+    // Qt still sees a release and clears its grab; the stroke must roll back.
+    if (e->type() == QEvent::TabletRelease && e->z() == -1) {
+        if (m_arbiter.strokeActive() &&
+            (m_arbiter.activePointerType() == input::PointerType::Pen ||
+             m_arbiter.activePointerType() == input::PointerType::Eraser))
+            cancelPointerGesture();
+        e->accept();
+        return;
+    }
+#endif
     if (!activeToolIsPaintable() &&
         e->type() != QEvent::TabletEnterProximity &&
         e->type() != QEvent::TabletLeaveProximity) {

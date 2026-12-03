@@ -136,7 +136,10 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     const auto& telemetry = canvas->pointerArbiter().telemetry();
     if (!telemetry.hasLastSample() ||
         telemetry.lastSample().timestampNs != quint64(capture.penFrames.last().timestamp) * 1000000ULL)
-        return QStringLiteral("Android uptime did not reach the production pointer arbiter");
+        return QStringLiteral("Android uptime did not reach arbiter: present=%1 got=%2 expected=%3 phase=%4 type=%5")
+            .arg(telemetry.hasLastSample()).arg(telemetry.lastSample().timestampNs)
+            .arg(quint64(capture.penFrames.last().timestamp) * 1000000ULL)
+            .arg(int(telemetry.lastSample().phase)).arg(int(telemetry.lastSample().pointerType));
     auto* document = qobject_cast<CanvasDocument*>(canvas->document());
     const QPointF turn = canvas->viewportToDocument(expected[2].x(), expected[2].y());
     const auto pixel = document->layers()->layerAt(0)->tiles().pixel({qint64(std::floor(turn.x())), qint64(std::floor(turn.y()))});

@@ -76,11 +76,22 @@
 +            case MotionEvent.TOOL_TYPE_ERASER: pointerType = 3; break;
 @@ -573 +571,0 @@
 -
-@@ -577,33 +575,6 @@
--            tabletEvent(id, event.getDeviceId(), event.getEventTime(), event.getActionMasked(),
+@@ -576,0 +575,9 @@
++            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
++                for (int h = 0; h < event.getHistorySize(); ++h)
++                    tabletEvent(id, event.getDeviceId(), event.getHistoricalEventTime(h),
++                                MotionEvent.ACTION_MOVE, pointerType, event.getButtonState(),
++                                event.getHistoricalX(0, h), event.getHistoricalY(0, h),
++                                event.getHistoricalPressure(0, h));
++            }
++            // The paired native plugin carries CANCEL through the tablet release
++            // using a reserved z value so Qt can release its grab without a commit.
+@@ -578,2 +585,2 @@
 -                    pointerType, event.getButtonState(),
 -                    event.getX(), event.getY(), event.getPressure());
--        } else {
++                        pointerType, event.getButtonState(),
++                        event.getX(), event.getY(), event.getPressure());
+@@ -581,30 +588,4 @@
 -            touchBegin(id);
 -            for (int i = 0; i < event.getPointerCount(); ++i) {
 -                touchAdd(id,
@@ -110,21 +121,7 @@
 -
 -                default:
 -                    touchEnd(id, 1);
-+            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-+                for (int h = 0; h < event.getHistorySize(); ++h)
-+                    tabletEvent(id, event.getDeviceId(), event.getHistoricalEventTime(h),
-+                                MotionEvent.ACTION_MOVE, pointerType, event.getButtonState(),
-+                                event.getHistoricalX(0, h), event.getHistoricalY(0, h),
-+                                event.getHistoricalPressure(0, h));
-@@ -610,0 +582,12 @@
-+            // Qt's tablet protocol has no cancellation event; release the grab
-+            // on Android cancellation, as for an interrupted stylus stroke.
-+            int action = event.getActionMasked() == MotionEvent.ACTION_CANCEL
-+                    ? MotionEvent.ACTION_UP : event.getActionMasked();
-+            tabletEvent(id, event.getDeviceId(), event.getEventTime(), action,
-+                        pointerType, event.getButtonState(),
-+                        event.getX(), event.getY(), event.getPressure());
-+        } else {
+-            }
 +            if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
 +                for (int h = 0; h < event.getHistorySize(); ++h)
 +                    sendTouchFrame(event, id, h);
@@ -156,7 +153,12 @@
 @@ -361 +365 @@
 -        QWindowSystemInterface::handleTouchCancelEvent(window, touchDevice);
 +        QWindowSystemInterface::handleTouchCancelEvent(window, ulong(time), touchDevice);
-@@ -907,3 +911,3 @@
+@@ -399,0 +404 @@
++        case 3:     // ACTION_CANCEL: release Qt's grab, but mark it below
+@@ -416 +421 @@
+-            buttons, pressure, 0, 0, 0., 0., 0, deviceId, Qt::NoModifier);
++            buttons, pressure, 0, 0, 0., 0., action == 3 ? -1 : 0, deviceId, Qt::NoModifier);
+@@ -907,3 +912,3 @@
 -        {"touchAdd","(IIIZIIFFFF)V",(void*)touchAdd},
 -        {"touchEnd","(II)V",(void*)touchEnd},
 -        {"touchCancel", "(I)V", (void *)touchCancel},
