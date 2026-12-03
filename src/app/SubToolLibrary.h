@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QTimer>
 #include <QVariantList>
 #include <vector>
 
@@ -53,6 +54,11 @@ class SubToolLibrary : public QObject {
 public:
     using Values = BrushPresetValues;
     explicit SubToolLibrary(BrushSettings* brush, QObject* parent = nullptr);
+    ~SubToolLibrary() override;
+    // Drag interactions retain immediate in-memory updates but batch durable
+    // library writes and list notifications. Final values flush on release.
+    Q_INVOKABLE void beginInteractiveEdit();
+    Q_INVOKABLE void endInteractiveEdit();
 
     void setToolSettings(ToolSettings* toolSettings);
     bool initializePersistence(const QString& filePath);
@@ -188,6 +194,8 @@ private:
     void applyValuesToSettings(const Values& values, bool fallbackErase);
     bool persist();
     void setLastError(const QString& message);
+    void settingsMutated();
+    void flushInteractiveEdit();
     QString uniqueBrushName(const BrushTabData& tab, const QString& baseName) const;
 
     BrushSettings* m_brush = nullptr;
@@ -200,6 +208,11 @@ private:
     QString m_categoryFilter;
     QString m_loadError;
     QString m_lastError;
+    QTimer m_editSaveTimer;
+    QTimer m_editNotifyTimer;
+    int m_interactiveEdits = 0;
+    bool m_editNeedsSave = false;
+    bool m_editNeedsNotify = false;
     bool m_applying = false;
     bool m_persistenceLoadFailed = false;
     bool m_hasDeletedTabBackup = false;

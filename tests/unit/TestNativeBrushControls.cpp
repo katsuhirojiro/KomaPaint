@@ -50,6 +50,11 @@ int main(int argc, char** argv)
     const QString manifest = dir.filePath(QStringLiteral("brush-library.json"));
     const QString source = dir.filePath(QStringLiteral("Marker.kb"));
     auto doc = brush::BrushDocument::fromLegacy({}, "native-controls-test", "Marker");
+    brush::BrushResource image;
+    image.id="shared-grain"; image.name="Grain"; image.width=4; image.height=4;
+    image.kind=brush::ResourceKind::Grayscale8;
+    image.setPixels(std::vector<std::uint8_t>(16, 127));
+    CHECK(doc.addResource(image));
     CHECK(doc.setParameter("aspect", 220));
     CHECK(doc.setParameter("tip-angle", 40));
     CHECK(brush::saveBrushFile(QFileInfo(source).filesystemFilePath(), doc));
@@ -78,7 +83,10 @@ int main(int argc, char** argv)
     CHECK(hasControl(library.nativeControls(), QStringLiteral("tip-angle")));
     CHECK(hasControl(library.nativeControls(), QStringLiteral("follow-direction")));
 
+    const auto beforeUpdate = settings.nativeBrushDocument();
+    const auto* sharedPixels = beforeUpdate->resource("shared-grain")->pixels().data();
     CHECK(library.setNativeControl(QStringLiteral("tip-angle"), 55));
+    CHECK(settings.nativeBrushDocument()->resource("shared-grain")->pixels().data() == sharedPixels);
     CHECK(settings.nativeBrushDocument());
     CHECK(settings.nativeBrushDocument()->parameters.value("tip-angle") == 55);
     CHECK(library.currentNativeModified());

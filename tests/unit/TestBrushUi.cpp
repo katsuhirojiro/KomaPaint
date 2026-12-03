@@ -8,6 +8,7 @@
 // window (and KOMAPAINT_TEST_FONT to a .ttf when the machine has no fonts).
 #include <QtTest/QtTest>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -457,6 +458,7 @@ private slots:
     void initTestCase();
     void iconFilesAreRegisteredSizedAndCentred();
     void subToolLibraryLoadsRemembersAndResets();
+    void interactiveBrushSettingsAreDurablyFlushed();
     void paletteShowsEveryToolAndSelectsOnlyWorkingOnes();
     void brushStudioWindowIsIndependentAndReusable();
     void brushStudioCommandsAndCompactLayout();
@@ -1666,6 +1668,58 @@ void TestBrushUi::iconFilesAreRegisteredSizedAndCentred()
 }
 
 // ------------------------------------------------------------- sub tools
+void TestBrushUi::interactiveBrushSettingsAreDurablyFlushed()
+{
+    QTemporaryDir temp; QVERIFY(temp.isValid());
+    const QString manifest=temp.filePath(QStringLiteral("brushes.json"));
+    BrushSettings brush; SubToolLibrary library(&brush);
+    QVERIFY(library.initializePersistence(manifest)); library.setTool(QStringLiteral("brush"));
+    const auto readFile=[&]() { QFile f(manifest); if (!f.open(QIODevice::ReadOnly)) return QByteArray(); return f.readAll(); };
+    const QByteArray original=readFile(); QVERIFY(!original.isEmpty());
+    QSignalSpy changes(&library,&SubToolLibrary::subToolsChanged);
+    library.beginInteractiveEdit();
+    for(int value=21;value<=120;++value) brush.setSize(value);
+    QCOMPARE(brush.size(),120); // never debounce the actual artist value
+    QCOMPARE(library.subTools().first().toMap().value(QStringLiteral("size")).toInt(),120);
+    QCOMPARE(readFile(),original); // no fsync per tick before timer/release
+    QCOMPARE(changes.size(),0);
+    library.endInteractiveEdit();
+    QCOMPARE(changes.size(),1); QVERIFY(readFile()!=original);
+    BrushSettings restoredBrush; SubToolLibrary restored(&restoredBrush);
+    QVERIFY(restored.initializePersistence(manifest)); restored.setTool(QStringLiteral("brush"));
+    QCOMPARE(restoredBrush.size(),120);
+
+    // A failed final write must not discard the in-memory value; a later retry
+    // must save it after the underlying filesystem problem is resolved.
+    library.beginInteractiveEdit(); brush.setSize(222);
+    const QString backup=manifest+QStringLiteral(".bak");
+    QVERIFY(QFile::rename(manifest,backup)); QVERIFY(QDir().mkdir(manifest));
+    library.endInteractiveEdit();
+    QCOMPARE(brush.size(),222); QVERIFY(!library.lastError().isEmpty());
+    QVERIFY(QDir().rmdir(manifest)); QVERIFY(QFile::rename(backup,manifest));
+    library.beginInteractiveEdit(); library.endInteractiveEdit();
+    QVERIFY(library.lastError().isEmpty());
+    BrushSettings retriedBrush; SubToolLibrary retried(&retriedBrush);
+    QVERIFY(retried.initializePersistence(manifest)); retried.setTool(QStringLiteral("brush"));
+    QCOMPARE(retriedBrush.size(),222);
+
+    // Same library, same filesystem and values, but with and without a drag
+    // scope. This measures synchronous settings propagation, not physical UI
+    // frame time or Android storage performance.
+    QSignalSpy measuredChanges(&library,&SubToolLibrary::subToolsChanged);
+    QElapsedTimer timer; timer.start();
+    for(int i=300;i<340;++i) brush.setSize(i);
+    const double beforeMs=timer.nsecsElapsed()/1e6;
+    QCOMPARE(measuredChanges.size(),40); measuredChanges.clear();
+    library.beginInteractiveEdit(); timer.restart();
+    for(int i=400;i<440;++i) brush.setSize(i);
+    library.endInteractiveEdit();
+    const double afterMs=timer.nsecsElapsed()/1e6;
+    QCOMPARE(measuredChanges.size(),1); QCOMPARE(brush.size(),439);
+    qInfo("MEASURE slider_synchronous_before_ms %.3f",beforeMs);
+    qInfo("MEASURE slider_synchronous_batched_ms %.3f",afterMs);
+}
+
 void TestBrushUi::subToolLibraryLoadsRemembersAndResets()
 {
     BrushSettings brush;

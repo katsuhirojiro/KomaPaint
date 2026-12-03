@@ -21,6 +21,10 @@ on:
       - '.github/workflows/platform-builds.yml'
   workflow_dispatch:
     inputs:
+      development_tests_only:
+        description: Run targeted desktop tests without packaging any application
+        type: boolean
+        default: false
       android_test_sign_only:
         description: Sign and emulator-test the previously verified arm64 candidate using an ephemeral test key
         type: boolean
@@ -70,6 +74,46 @@ env:
   QT_VERSION: 6.8.3
 
 jobs:
+  desktop-development-tests:
+    if: github.event_name == 'workflow_dispatch' && inputs.development_tests_only
+    name: Targeted brush and slider development tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Qt prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build libgl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0
+          python -m pip install 'aqtinstall==3.3.0' 'py7zr==1.1.0'
+          aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 --outputdir "$RUNNER_TEMP/qt" \
+            --archives qtbase qtdeclarative qtquickcontrols2 qtshadertools icu
+      - name: Configure and build targeted tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64" -DKOMAPAINT_BUILD_TESTS=ON
+          cmake --build build --parallel 3 --target test_brush_ui test_native_brush_controls test_stroke_fidelity test_brush_engine test_canvas_viewport
+      - name: Run targeted tests without packaging
+        run: |
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/lib:${LD_LIBRARY_PATH:-}"
+          export QT_PLUGIN_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/plugins"
+          export QML2_IMPORT_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/qml"
+          set -o pipefail
+          build/tests/bin/test_brush_ui interactiveBrushSettingsAreDurablyFlushed toolPropertyControlsDriveTheBrush 2>&1 | tee slider-test.log
+          while IFS= read -r line; do echo "::notice title=Slider synthetic measurement::$line"; done < <(grep 'MEASURE slider_' slider-test.log || true)
+          build/tests/bin/test_native_brush_controls
+          build/tests/bin/test_stroke_fidelity
+          build/tests/bin/test_brush_engine
+          build/tests/bin/test_canvas_viewport previewSamplingClassification
+
   android-test-signed-apk:
     if: github.event_name == 'workflow_dispatch' && inputs.android_test_sign_only
     name: Sign and install the verified Android arm64 test APK
@@ -275,7 +319,7 @@ jobs:
           echo "::error title=Qt Android input build::$diagnostics"
 
   macos:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only && !inputs.android_test_sign_only)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only && !inputs.android_test_sign_only && !inputs.development_tests_only)
     name: macOS ${{ matrix.arch }} build and packaged smoke
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -567,7 +611,7 @@ jobs:
 
   android-emulator:
     name: Android x86_64 emulator runtime smoke
-    if: github.event_name == 'workflow_dispatch' && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only
+    if: github.event_name == 'workflow_dispatch' && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.development_tests_only
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:

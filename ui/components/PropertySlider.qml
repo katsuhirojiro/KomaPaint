@@ -38,7 +38,24 @@ Item {
     // Set by the owner when the tool has no such property.
     property bool available: true
 
+    // Optional persistence batching; the value itself remains live on each move.
+    property var interactionTarget: null
+    property var _interactionOwner: null
     signal edited(int value)
+    function beginInteraction() {
+        if (!_interactionOwner && interactionTarget) {
+            _interactionOwner = interactionTarget
+            _interactionOwner.beginInteractiveEdit()
+        }
+    }
+    function endInteraction() {
+        if (_interactionOwner) {
+            const owner = _interactionOwner
+            _interactionOwner = null
+            owner.endInteractiveEdit()
+        }
+    }
+    Component.onDestruction: endInteraction()
 
     implicitHeight: 40
     implicitWidth: 200
@@ -225,6 +242,7 @@ Item {
             function positionAt(x) { return (x - 1) / Math.max(1, rail.travel) }
 
             onPressed: function(mouse) {
+                root.beginInteraction()
                 dragStartX = mouse.x
                 dragStartValue = root.value
                 tuning = (mouse.modifiers & Qt.ShiftModifier) !== 0
@@ -241,6 +259,8 @@ Item {
                     root.commit(root.valueFor(positionAt(mouse.x)))
                 }
             }
+            onReleased: root.endInteraction()
+            onCanceled: root.endInteraction()
             onDoubleClicked: if (root.resetValue >= 0) root.commit(root.resetValue)
             onWheel: function(wheel) {
                 root.commit(root.value + (wheel.angleDelta.y > 0 ? root.step : -root.step))

@@ -6,6 +6,8 @@
 #include "drawing/BrushDocumentAdapter.h"
 #include "drawing/DigitalBrushCapabilities.h"
 
+#include <QCoreApplication>
+#include <QGuiApplication>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -169,14 +171,27 @@ SubToolLibrary::SubToolLibrary(BrushSettings* brush, QObject* parent)
     }
     if (!m_loadError.isEmpty()) qWarning("[KomaPaint] %s", qUtf8Printable(m_loadError));
 
-    auto onSettingsMutated = [this] {
-        if (m_applying || (m_brush && m_brush->hasNativeBrush())) return;
-        if (!hasCollections()) return;
-        capture();
-        persist();
+    m_editSaveTimer.setInterval(150);
+    m_editSaveTimer.setSingleShot(false);
+    connect(&m_editSaveTimer, &QTimer::timeout, this, [this] {
+        if (m_editNeedsSave && persist()) m_editNeedsSave = false;
+    });
+    m_editNotifyTimer.setInterval(50);
+    m_editNotifyTimer.setSingleShot(false);
+    connect(&m_editNotifyTimer, &QTimer::timeout, this, [this] {
+        if (!m_editNeedsNotify) return;
+        m_editNeedsNotify = false;
         emit subToolsChanged();
         emit currentChanged();
-    };
+    });
+    if (auto* app = QCoreApplication::instance()) {
+        connect(app, &QCoreApplication::aboutToQuit, this, &SubToolLibrary::flushInteractiveEdit);
+        if (auto* gui = qobject_cast<QGuiApplication*>(app))
+            connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+                if (state != Qt::ApplicationActive) flushInteractiveEdit();
+            });
+    }
+    auto onSettingsMutated = [this] { settingsMutated(); };
     if (m_brush) {
         connect(m_brush, &BrushSettings::changed, this, onSettingsMutated);
         connect(m_brush, &BrushSettings::materialMixtureChanged, this, onSettingsMutated);
@@ -202,15 +217,55 @@ void SubToolLibrary::setToolSettings(ToolSettings* toolSettings)
     if (m_toolSettings) disconnect(m_toolSettings, nullptr, this, nullptr);
     m_toolSettings = toolSettings;
     if (m_toolSettings) {
-        connect(m_toolSettings, &ToolSettings::changed, this, [this] {
-            if (m_applying || !hasCollections() || (m_brush && m_brush->hasNativeBrush())) return;
-            capture();
-            persist();
-            emit subToolsChanged();
-            emit currentChanged();
-        });
+        connect(m_toolSettings, &ToolSettings::changed, this, [this] { settingsMutated(); });
     }
     if (hasCollections()) apply();
+}
+
+SubToolLibrary::~SubToolLibrary()
+{
+    flushInteractiveEdit();
+}
+
+void SubToolLibrary::beginInteractiveEdit()
+{
+    if (m_interactiveEdits++ == 0) {
+        m_editSaveTimer.start();
+        m_editNotifyTimer.start();
+    }
+}
+
+void SubToolLibrary::endInteractiveEdit()
+{
+    if (m_interactiveEdits == 0) return;
+    if (--m_interactiveEdits == 0) flushInteractiveEdit();
+}
+
+void SubToolLibrary::flushInteractiveEdit()
+{
+    m_editSaveTimer.stop();
+    m_editNotifyTimer.stop();
+    m_interactiveEdits = 0;
+    if (m_editNeedsSave && persist()) m_editNeedsSave = false;
+    if (m_editNeedsNotify) {
+        m_editNeedsNotify = false;
+        emit subToolsChanged();
+        emit currentChanged();
+    }
+}
+
+void SubToolLibrary::settingsMutated()
+{
+    if (m_applying || (m_brush && m_brush->hasNativeBrush()) || !hasCollections()) return;
+    capture();
+    if (m_interactiveEdits > 0) {
+        m_editNeedsSave = true;
+        m_editNeedsNotify = true;
+    } else {
+        persist();
+        emit subToolsChanged();
+        emit currentChanged();
+    }
 }
 
 bool SubToolLibrary::initializePersistence(const QString& filePath)
@@ -996,6 +1051,10 @@ bool SubToolLibrary::setNativeControl(const QString& key, double value) try
         setLastError(QString::fromStdString(issue));
         return false;
     }
+    // The validated candidate shares immutable image buffers. Publish this
+    // exact snapshot after the durable write instead of reopening and parsing
+    // the same .kb asset for every slider tick.
+    auto next = std::make_shared<const brush::BrushDocument>(std::move(candidate));
     auto& entry = tab->brushes[idx];
     const auto previous = entry.nativeOverrides;
     entry.nativeOverrides.insert(key, value);
@@ -1003,7 +1062,9 @@ bool SubToolLibrary::setNativeControl(const QString& key, double value) try
         entry.nativeOverrides = previous;
         return false;
     }
-    apply();
+    m_applying = true;
+    m_brush->setNativeBrush(std::move(next));
+    m_applying = false;
     setLastError({});
     emit subToolsChanged();
     emit currentChanged();
@@ -1446,12 +1507,13 @@ void SubToolLibrary::capture()
 bool SubToolLibrary::persist()
 {
     if (m_persistenceLoadFailed) return false;
-    if (m_persistencePath.isEmpty()) return true;
+    if (m_persistencePath.isEmpty()) { m_editNeedsSave = false; return true; }
     QString err;
     if (!BrushLibraryStore::save(m_persistencePath, m_collections, &err)) {
         setLastError(err);
         return false;
     }
+    m_editNeedsSave = false;
     setLastError({});
     return true;
 }

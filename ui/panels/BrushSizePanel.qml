@@ -221,8 +221,23 @@ Rectangle {
                 preventStealing: true
                 enabled: panel.painting
                 function apply(x) { panel.brush.size = panel.sizeAt((x - 4) / rail.travel) }
-                onPressed: function(mouse) { apply(mouse.x) }
+                property var interactionOwner: null
+                function finishInteraction() {
+                    if (interactionOwner) {
+                        const owner = interactionOwner
+                        interactionOwner = null
+                        owner.endInteractiveEdit()
+                    }
+                }
+                Component.onDestruction: finishInteraction()
+                onPressed: function(mouse) {
+                    interactionOwner = Workspace.subTools
+                    if (interactionOwner) interactionOwner.beginInteractiveEdit()
+                    apply(mouse.x)
+                }
                 onPositionChanged: function(mouse) { if (pressed) apply(mouse.x) }
+                onReleased: function(mouse) { apply(mouse.x); finishInteraction() }
+                onCanceled: finishInteraction()
                 onWheel: function(wheel) {
                     panel.brush.size = Math.max(panel.brush.minimumSize,
                         Math.min(panel.brush.maximumSize, panel.brush.size + (wheel.angleDelta.y > 0 ? 1 : -1)))

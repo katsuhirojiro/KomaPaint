@@ -26,6 +26,11 @@ Rectangle {
     readonly property var nativeControls: library.nativeControls
     readonly property var inputSettings: Workspace.inputSettings
 
+    // Drag values update immediately; only preset persistence/list refresh is batched.
+    component BrushPropertySlider: PropertySlider {
+        interactionTarget: panel.library
+    }
+
     // A compact label column for the numeric transform fields.
     component FieldLabel: Text {
         Layout.preferredWidth: 56
@@ -411,7 +416,7 @@ Rectangle {
                             id: strokeColumn
                             width: parent.width
                             spacing: KP.gapXS
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushSizeSlider"
                                 width: parent.width
                                 label: qsTr("Size")
@@ -426,7 +431,7 @@ Rectangle {
                                 value: panel.brush.size
                                 onEdited: function(v) { panel.brush.size = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushOpacitySlider"
                                 width: parent.width
                                 label: qsTr("Opacity")
@@ -436,7 +441,7 @@ Rectangle {
                                 value: panel.brush.opacity
                                 onEdited: function(v) { panel.brush.opacity = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushDensitySlider"
                                 width: parent.width
                                 label: qsTr("Density")
@@ -536,7 +541,7 @@ Rectangle {
                                     panel.brush.tipStyle = styles[index]
                                 }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalAspectRatioSlider"
                                 width: parent.width
                                 label: qsTr("Tip flatness")
@@ -546,7 +551,7 @@ Rectangle {
                                 value: panel.brush.aspectRatio
                                 onEdited: function(v) { panel.brush.aspectRatio = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalTipAngleSlider"
                                 width: parent.width
                                 label: qsTr("Tip angle")
@@ -562,7 +567,7 @@ Rectangle {
                                 checked: panel.brush.followDirection
                                 onToggled: panel.brush.followDirection = checked
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalPressureSizeSlider"
                                 width: parent.width
                                 label: qsTr("Pressure → Size")
@@ -572,7 +577,7 @@ Rectangle {
                                 value: panel.brush.pressureSize
                                 onEdited: function(v) { panel.brush.pressureSize = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalPressureOpacitySlider"
                                 width: parent.width
                                 label: qsTr("Pressure → Opacity")
@@ -582,7 +587,7 @@ Rectangle {
                                 value: panel.brush.pressureOpacity
                                 onEdited: function(v) { panel.brush.pressureOpacity = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalPressureFlowSlider"
                                 width: parent.width
                                 label: qsTr("Pressure → Density")
@@ -592,7 +597,7 @@ Rectangle {
                                 value: panel.brush.pressureFlow
                                 onEdited: function(v) { panel.brush.pressureFlow = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalTiltSizeSlider"
                                 width: parent.width
                                 label: qsTr("Tilt → Size")
@@ -614,7 +619,7 @@ Rectangle {
                                 checked: panel.brush.stylusRotation
                                 onToggled: panel.brush.stylusRotation = checked
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalPressureGammaSlider"
                                 width: parent.width
                                 label: qsTr("Pressure curve")
@@ -624,7 +629,7 @@ Rectangle {
                                 value: panel.brush.pressureGamma
                                 onEdited: function(v) { panel.brush.pressureGamma = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalBlendStrengthSlider"
                                 width: parent.width
                                 label: qsTr("Blend / Smudge")
@@ -634,7 +639,7 @@ Rectangle {
                                 value: panel.brush.blendStrength
                                 onEdited: function(v) { panel.brush.blendStrength = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "digitalColorMixSlider"
                                 width: parent.width
                                 visible: panel.brush.blendStrength > 0
@@ -665,7 +670,7 @@ Rectangle {
                             id: materialColumn
                             width: parent.width
                             spacing: KP.gapXS
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushPaintLoadSlider"
                                 width: parent.width
                                 label: qsTr("Paint load")
@@ -675,7 +680,7 @@ Rectangle {
                                 value: panel.brush.paintLoad
                                 onEdited: function(v) { panel.brush.paintLoad = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushPigmentSlider"
                                 width: parent.width
                                 label: qsTr("Concentration")
@@ -685,7 +690,7 @@ Rectangle {
                                 value: panel.brush.pigmentConcentration
                                 onEdited: function(v) { panel.brush.pigmentConcentration = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushWaterSlider"
                                 width: parent.width
                                 label: qsTr("Water")
@@ -695,7 +700,7 @@ Rectangle {
                                 value: panel.brush.waterAmount
                                 onEdited: function(v) { panel.brush.waterAmount = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushBodySlider"
                                 width: parent.width
                                 label: qsTr("Paint body")
@@ -705,7 +710,7 @@ Rectangle {
                                 value: panel.brush.paintBody
                                 onEdited: function(v) { panel.brush.paintBody = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushPickupSlider"
                                 width: parent.width
                                 label: qsTr("Pickup")
@@ -737,7 +742,7 @@ Rectangle {
                             id: advancedColumn
                             width: parent.width
                             spacing: KP.gapXS
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushPressureAmountSlider"
                                 width: parent.width
                                 label: qsTr("Pressure → Amount")
@@ -747,7 +752,7 @@ Rectangle {
                                 value: panel.brush.pressureToAmount
                                 onEdited: function(v) { panel.brush.pressureToAmount = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushPressureContactSlider"
                                 width: parent.width
                                 label: qsTr("Pressure → Contact")
@@ -757,7 +762,7 @@ Rectangle {
                                 value: panel.brush.pressureToContact
                                 onEdited: function(v) { panel.brush.pressureToContact = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushAspectSlider"
                                 width: parent.width
                                 label: qsTr("Tip Shape")
@@ -767,7 +772,7 @@ Rectangle {
                                 value: panel.brush.aspectRatio
                                 onEdited: function(v) { panel.brush.aspectRatio = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushAngleSlider"
                                 width: parent.width
                                 label: qsTr("Angle")
@@ -777,7 +782,7 @@ Rectangle {
                                 value: panel.brush.tipAngle
                                 onEdited: function(v) { panel.brush.tipAngle = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushDepletionSlider"
                                 width: parent.width
                                 label: qsTr("Depletion")
@@ -787,7 +792,7 @@ Rectangle {
                                 value: panel.brush.depletion
                                 onEdited: function(v) { panel.brush.depletion = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushToothSlider"
                                 width: parent.width
                                 label: qsTr("Paper tooth")
@@ -797,7 +802,7 @@ Rectangle {
                                 value: panel.brush.toothResponse
                                 onEdited: function(v) { panel.brush.toothResponse = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushEdgeSlider"
                                 width: parent.width
                                 label: qsTr("Edge")
@@ -807,7 +812,7 @@ Rectangle {
                                 value: panel.brush.edgeAccumulation
                                 onEdited: function(v) { panel.brush.edgeAccumulation = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushDryingSpeedSlider"
                                 width: parent.width
                                 label: qsTr("Drying speed")
@@ -883,7 +888,7 @@ Rectangle {
                             id: paperPhysicsColumn
                             width: parent.width
                             spacing: KP.gapXS
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperAbsorbencySlider"
                                 width: parent.width
                                 label: qsTr("Absorbency")
@@ -893,7 +898,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfaceAbsorbency : 60
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfaceAbsorbency = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperAbsorptionRateSlider"
                                 width: parent.width
                                 label: qsTr("Absorption rate")
@@ -903,7 +908,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfaceAbsorptionRate : 55
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfaceAbsorptionRate = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperPorositySlider"
                                 width: parent.width
                                 label: qsTr("Porosity")
@@ -913,7 +918,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfacePorosity : 58
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfacePorosity = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperWaterRetentionSlider"
                                 width: parent.width
                                 label: qsTr("Water retention")
@@ -923,7 +928,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfaceWaterRetention : 62
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfaceWaterRetention = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperToothDepthSlider"
                                 width: parent.width
                                 label: qsTr("Tooth / texture")
@@ -933,7 +938,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfaceTooth : 52
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfaceTooth = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperRoughnessSlider"
                                 width: parent.width
                                 label: qsTr("Roughness")
@@ -943,7 +948,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfaceRoughness : 48
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfaceRoughness = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperPigmentRetentionSlider"
                                 width: parent.width
                                 label: qsTr("Pigment retention")
@@ -953,7 +958,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfacePigmentRetention : 60
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfacePigmentRetention = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperGranulationSlider"
                                 width: parent.width
                                 label: qsTr("Granulation interaction")
@@ -963,7 +968,7 @@ Rectangle {
                                 value: panel.doc ? panel.doc.surfaceGranulation : 65
                                 onEdited: function(v) { if (panel.doc) panel.doc.surfaceGranulation = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "paperRewettingSlider"
                                 width: parent.width
                                 label: qsTr("Rewetting response")
@@ -1026,7 +1031,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 width: parent.width
                                 label: qsTr("Boundary sensitivity")
                                 unit: "%"
@@ -1034,7 +1039,7 @@ Rectangle {
                                 value: panel.ts ? panel.ts.boundarySensitivity : 65
                                 onEdited: function(v) { if (panel.ts) panel.ts.boundarySensitivity = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 width: parent.width
                                 label: qsTr("Gap tolerance")
                                 unit: "px"
@@ -1077,7 +1082,7 @@ Rectangle {
                             id: correctionColumn
                             width: parent.width
                             spacing: KP.gapXS
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "brushStabilizationSlider"
                                 width: parent.width
                                 label: qsTr("Stabilisation")
@@ -1185,7 +1190,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "toolToleranceSlider"
                                 width: parent.width
                                 visible: toolPropsCol.isRegionTool
@@ -1194,7 +1199,7 @@ Rectangle {
                                 value: panel.ts ? panel.ts.tolerance : 28
                                 onEdited: function(v) { if (panel.ts) panel.ts.tolerance = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "toolBoundarySensitivitySlider"
                                 width: parent.width
                                 visible: toolPropsCol.isSmartFill || toolPropsCol.t === "wand"
@@ -1204,7 +1209,7 @@ Rectangle {
                                 value: panel.ts ? panel.ts.boundarySensitivity : 65
                                 onEdited: function(v) { if (panel.ts) panel.ts.boundarySensitivity = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "toolGapClosingSlider"
                                 width: parent.width
                                 visible: toolPropsCol.isRegionTool
@@ -1214,7 +1219,7 @@ Rectangle {
                                 value: panel.ts ? panel.ts.gapClosing : 0
                                 onEdited: function(v) { if (panel.ts) panel.ts.gapClosing = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 objectName: "toolAreaScalingSlider"
                                 width: parent.width
                                 visible: toolPropsCol.isRegionTool
@@ -1317,7 +1322,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 width: parent.width
                                 visible: toolPropsCol.t === "lasso" && panel.ts && panel.ts.lassoMode === "magnetic"
                                 label: qsTr("Edge snap strength")
@@ -1326,7 +1331,7 @@ Rectangle {
                                 value: panel.ts ? panel.ts.magneticStrength : 65
                                 onEdited: function(v) { if (panel.ts) panel.ts.magneticStrength = v }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 width: parent.width
                                 label: qsTr("Feather")
                                 unit: "px"
@@ -1398,7 +1403,7 @@ Rectangle {
                                     }
                                 }
                             }
-                            PropertySlider {
+                            BrushPropertySlider {
                                 width: parent.width
                                 label: qsTr("Stroke width")
                                 unit: "px"
@@ -1417,7 +1422,7 @@ Rectangle {
                     visible: toolPropsCol.t === "text"
                     contentTopMargin: KP.gapS
                     contentBottomMargin: KP.gapS
-                    PropertySlider {
+                    BrushPropertySlider {
                         width: parent.width
                         label: qsTr("Font size")
                         unit: "px"

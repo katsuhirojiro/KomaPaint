@@ -47,7 +47,9 @@ Canvas {
             preview._dirtyPaint = true
             return
         }
-        paintCoalesceTimer.restart()
+        // Throttle to a frame, rather than postponing every paint until the
+        // pointer stops moving. The paint reads the newest settings.
+        if (!paintCoalesceTimer.running) paintCoalesceTimer.start()
     }
     onVisibleChanged: {
         if (visible && _dirtyPaint) schedulePaint()
