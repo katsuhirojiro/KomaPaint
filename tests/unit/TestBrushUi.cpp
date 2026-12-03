@@ -461,6 +461,7 @@ private slots:
     void subToolLibraryLoadsRemembersAndResets();
     void interactiveBrushSettingsAreDurablyFlushed();
     void nativeSliderDragRemainsLive();
+    void sizeRailDragUsesLiveBrushSettings();
     void paletteShowsEveryToolAndSelectsOnlyWorkingOnes();
     void brushStudioWindowIsIndependentAndReusable();
     void brushStudioCommandsAndCompactLayout();
@@ -1670,6 +1671,38 @@ void TestBrushUi::iconFilesAreRegisteredSizedAndCentred()
 }
 
 // ------------------------------------------------------------- sub tools
+void TestBrushUi::sizeRailDragUsesLiveBrushSettings()
+{
+    Running app; QVERIFY(start(app, QStringLiteral("BrushSizeRailDrag")));
+    QTemporaryDir temp; QVERIFY(temp.isValid());
+    auto* library=app.workspace.subTools(); auto* brush=app.workspace.brush();
+    const QString manifest=temp.filePath(QStringLiteral("library.json"));
+    QVERIFY(library->initializePersistence(manifest)); app.workspace.setActiveTool(QStringLiteral("brush"));
+    auto* rail=item(app,QStringLiteral("brushSizeRail")); QVERIFY(rail && rail->isVisible());
+    QTest::qWait(200); app.canvas->refreshNow();
+    const auto compositions=app.canvas->compositeCount();
+    QSignalSpy changes(library,&SubToolLibrary::subToolsChanged);
+    auto* preview=item(app,QStringLiteral("activeBrushStrokePreview")); QVERIFY(preview && preview->isVisible());
+    QSignalSpy previewPaints(preview,SIGNAL(painted())); QVERIFY(previewPaints.isValid());
+    auto point=[&](double t){ return rail->mapToScene(QPointF(4+t*(rail->width()-8),rail->height()/2)).toPoint(); };
+    const QPoint first=point(.15), middle=point(.45), last=point(.8);
+    QTest::mouseMove(app.window,first); QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,first);
+    QTest::mouseMove(app.window,middle,10); QTest::qWait(70);
+    const int mid=brush->size(); QTest::mouseMove(app.window,point(.6),10); QTest::qWait(30);
+    QTest::mouseMove(app.window,point(.7),10); QTest::qWait(30);
+    QTest::mouseMove(app.window,last,10); QTest::qWait(60);
+    QVERIFY(brush->size()>mid); const int finalSize=brush->size();
+    QVERIFY(previewPaints.size()>0); // preview paints while pointer is still held
+    QTest::mouseRelease(app.window,Qt::LeftButton,Qt::NoModifier,last);
+    QCOMPARE(brush->size(),finalSize);
+    QVERIFY(changes.size()<=5); // throttled model updates, not one per move
+    app.canvas->refreshNow(); QCOMPARE(app.canvas->compositeCount(),compositions);
+    BrushSettings reloaded; SubToolLibrary restart(&reloaded);
+    QVERIFY(restart.initializePersistence(manifest)); restart.setTool(QStringLiteral("brush"));
+    QCOMPARE(reloaded.size(),finalSize);
+    QVERIFY2(app.warnings.isEmpty(),qPrintable(app.warnings.join(QLatin1Char('\n'))));
+}
+
 void TestBrushUi::nativeSliderDragRemainsLive()
 {
     Running app; QVERIFY(start(app, QStringLiteral("NativeSliderDrag")));

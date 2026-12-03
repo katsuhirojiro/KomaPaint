@@ -214,6 +214,7 @@ Rectangle {
             }
             MouseArea {
                 id: railMouse
+                objectName: "brushSizeRail"
                 anchors.fill: parent
                 anchors.topMargin: -6
                 anchors.bottomMargin: -6

@@ -77,6 +77,7 @@ Rectangle {
                 border.color: KP.hairline
 
                 BrushStrokePreview {
+                    objectName: "activeBrushStrokePreview"
                     anchors.fill: parent
                     anchors.margins: 2
                     brushSize: panel.brush.size
