@@ -56,6 +56,13 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     settings->setTouchMode(QStringLiteral("allow_all"));
     canvas->setActiveTool(QStringLiteral("brush"));
     Capture capture;
+    QList<quint64> acceptedTabletTimes;
+    QList<int> tabletDecisions;
+    QObject::connect(canvas, &CanvasViewport::androidTabletSampleProcessed, &capture,
+                     [&](quint64 time, int decision) {
+                         acceptedTabletTimes.append(time);
+                         tabletDecisions.append(decision);
+                     });
     capture.window = window;
     window->installEventFilter(&capture);
     canvas->installEventFilter(&capture);
@@ -133,13 +140,15 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
     }
     if (capture.penFrames.first().type != QEvent::TabletPress || capture.penFrames.last().type != QEvent::TabletRelease)
         return QStringLiteral("Stylus lifecycle was not preserved");
-    const auto& telemetry = canvas->pointerArbiter().telemetry();
-    if (!telemetry.hasLastSample() ||
-        telemetry.lastSample().timestampNs != quint64(capture.penFrames.last().timestamp) * 1000000ULL)
-        return QStringLiteral("Android uptime did not reach arbiter: present=%1 got=%2 expected=%3 phase=%4 type=%5")
-            .arg(telemetry.hasLastSample()).arg(telemetry.lastSample().timestampNs)
-            .arg(quint64(capture.penFrames.last().timestamp) * 1000000ULL)
-            .arg(int(telemetry.lastSample().phase)).arg(int(telemetry.lastSample().pointerType));
+    if (acceptedTabletTimes.size() != 5)
+        return QStringLiteral("Expected 5 processed tablet samples, got %1").arg(acceptedTabletTimes.size());
+    for (int i = 0; i < 5; ++i) {
+        if (tabletDecisions[i] != int(input::ArbiterDecision::Accept) ||
+            acceptedTabletTimes[i] != quint64(capture.penFrames[i].timestamp) * 1000000ULL)
+            return QStringLiteral("Tablet arbiter sample %1 rejected or timestamp changed: decision=%2 actual=%3 expected=%4")
+                .arg(i).arg(tabletDecisions[i]).arg(acceptedTabletTimes[i])
+                .arg(quint64(capture.penFrames[i].timestamp) * 1000000ULL);
+    }
     auto* document = qobject_cast<CanvasDocument*>(canvas->document());
     const QPointF turn = canvas->viewportToDocument(expected[2].x(), expected[2].y());
     const auto pixel = document->layers()->layerAt(0)->tiles().pixel({qint64(std::floor(turn.x())), qint64(std::floor(turn.y()))});

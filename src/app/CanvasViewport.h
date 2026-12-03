@@ -220,6 +220,8 @@ public:
     const input::PointerStrokeArbiter& pointerArbiter() const noexcept { return m_arbiter; }
     void injectRawPointerEvent(const input::RawPointerEvent& raw);
 signals:
+    // Emitted only in Android input self-test builds, after arbiter processing.
+    void androidTabletSampleProcessed(quint64 timestampNs, int decision);
     void canvasColoursChanged();
     void documentChanged();
     void historyChanged();

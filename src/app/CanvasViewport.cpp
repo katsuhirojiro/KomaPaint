@@ -1541,6 +1541,9 @@ void CanvasViewport::handleTabletEvent(QTabletEvent* e)
     }
     const QPointF docPt = viewportToDocument(raw.viewX, raw.viewY);
     const auto res = m_arbiter.process(raw, docPt.x(), docPt.y());
+#if defined(KOMAPAINT_ANDROID_INPUT_SELFTEST)
+    emit androidTabletSampleProcessed(res.sample.timestampNs, int(res.decision));
+#endif
     if (res.decision == input::ArbiterDecision::Accept) {
         e->accept();
         processArbiterResult(res);
