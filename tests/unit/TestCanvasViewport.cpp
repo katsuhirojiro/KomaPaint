@@ -150,6 +150,9 @@ void TestCanvasViewport::previewDisplayScaleClassification()
 
 void TestCanvasViewport::experimentalInkTransaction()
 {
+#ifndef KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK
+    QSKIP("Continuous ink is excluded from production builds");
+#endif
     // Environment opt-in is development-only and scoped even on test failure.
     struct Env { QByteArray previous=qgetenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK");
         bool present=qEnvironmentVariableIsSet("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK");

@@ -100,6 +100,9 @@ target_compile_definitions(komapaint_app PRIVATE
     KOMAPAINT_RESOURCE_DIR="${CMAKE_SOURCE_DIR}/resources"
 )
 
+if(KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK)
+    target_compile_definitions(komapaint_app PUBLIC KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=1)
+endif()
 add_library(komapaint::app ALIAS komapaint_app)
 
 if(ANDROID AND KOMAPAINT_ANDROID_INPUT_SELFTEST)

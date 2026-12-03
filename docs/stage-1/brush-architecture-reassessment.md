@@ -113,7 +113,8 @@ format, temporal resampler or telemetry recorder.
 
 ## Experimental swept-ink production path (not migration completion)
 
-`KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=1` opts the canvas into an incremental,
+Only a developer build configured with `-DKOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=ON`,
+then launched with `KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=1`, opts the canvas into an incremental,
 CPU 4×4 subpixel union of linearly varying-radius swept discs for a strictly
 eligible solid legacy Digital brush. The default remains the original renderer.
 Native `.kb`, textured, pixel, translucent, pressure-opacity/flow, smudge,
@@ -138,7 +139,11 @@ hash-table overhead. CPU-only, no GPU path or persistent stroke history is
 provided. Tests compare the 4×4 sample model, self-overlap, pressure/tilt,
 segmented replay and the existing renderer; these do not prove physical visual
 quality. This mode is unsuitable as a default until performance, brush coverage,
-recovery, cross-platform and physical validation are complete.
+recovery, cross-platform and physical validation are complete. A Windows
+optimized fidelity test has exhibited a reproducible process crash when the
+negative-coordinate case runs; AddressSanitizer did not reproduce it. Its
+cause is not established, so the canvas route is compiled out of normal builds
+as a safety precaution. Do not ship an experimental-enabled build.
 
 An x86 synthetic 200-event path (seven-run medians, `-O2`, not a device
 measurement) showed dab/swept times of 1.605/0.810 ms at 2 px, 0.914/1.864 ms

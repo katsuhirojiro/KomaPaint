@@ -39,6 +39,7 @@ option(KOMAPAINT_ANDROID_INPUT_SELFTEST "Include emulator-only Android MotionEve
 if(KOMAPAINT_ANDROID_INPUT_SELFTEST AND (NOT ANDROID OR NOT KOMAPAINT_ANDROID_HISTORY_INPUT))
     message(FATAL_ERROR "Android MotionEvent self-test requires the patched Android input build")
 endif()
+option(KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK "Enable unvalidated continuous ink in developer builds only." OFF)
 option(KOMAPAINT_BUILD_TESTS      "Build unit tests."             ${KOMAPAINT_BUILD_TESTS_DEFAULT})
 option(KOMAPAINT_ENABLE_WARNINGS  "Enable strict compiler warnings." ON)
 option(KOMAPAINT_BUILD_BENCHMARKS "Build the Qt-free workload benchmarks." OFF)

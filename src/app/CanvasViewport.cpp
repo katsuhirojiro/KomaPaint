@@ -1174,7 +1174,12 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
     try {
         m_stroke = std::make_unique<drawing::DocumentStroke>(
             layer->tiles(), std::move(document), definition, ++m_strokeSerial, native,
-            qEnvironmentVariableIntValue("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK") == 1);
+#if defined(KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK)
+            qEnvironmentVariableIntValue("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK") == 1
+#else
+            false
+#endif
+            );
     }
     catch (const std::bad_alloc&) {
         m_history->cancelStroke();

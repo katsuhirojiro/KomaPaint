@@ -103,7 +103,7 @@ jobs:
       - name: Configure and build targeted tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64" -DKOMAPAINT_BUILD_TESTS=ON
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64" -DKOMAPAINT_BUILD_TESTS=ON -DKOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=ON
           cmake --build build --parallel 3 --target test_brush_ui test_native_brush_controls test_stroke_fidelity test_brush_engine test_canvas_viewport
       - name: Run targeted tests without packaging
         run: |
