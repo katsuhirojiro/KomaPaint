@@ -6,6 +6,8 @@
 #include "brush/BrushModel.h"
 #include "canvas/SparseTileStore.h"
 #include <chrono>
+#include <exception>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -370,6 +372,15 @@ static void continuousCoverageComparison()
 int main()
 {
     std::setvbuf(stdout,nullptr,_IONBF,0);
+    std::set_terminate([] {
+        std::puts("fidelity: terminate called");
+        if (auto exception=std::current_exception()) {
+            try { std::rethrow_exception(exception); }
+            catch (const std::exception& e) { std::printf("fidelity exception: %s\n",e.what()); }
+            catch (...) { std::puts("fidelity: unknown exception"); }
+        }
+        std::abort();
+    });
     std::puts("fidelity: start continuous comparison");
     continuousCoverageComparison();
     std::puts("fidelity: continuous comparison complete");
