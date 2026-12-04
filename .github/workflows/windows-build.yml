@@ -3,6 +3,10 @@ name: Windows Build
 on:
   workflow_dispatch:
     inputs:
+      coordinate_probe:
+        description: Compare the guarded historical optimized negative-coordinate context
+        type: boolean
+        default: false
       fidelity_release:
         description: Run the Windows fidelity release diagnostic only
         type: boolean
@@ -24,7 +28,7 @@ on:
 
 jobs:
   build:
-    if: ${{ !inputs.fidelity_asan && !inputs.fidelity_release }}
+    if: ${{ !inputs.fidelity_asan && !inputs.fidelity_release && !inputs.coordinate_probe }}
     name: Windows x64 (MSVC 2022, Qt 6.8.3)
     runs-on: windows-2022
 
@@ -718,7 +722,7 @@ jobs:
           retention-days: 30
 
   fidelity:
-    if: inputs.fidelity_asan || inputs.fidelity_release
+    if: (inputs.fidelity_asan || inputs.fidelity_release) && !inputs.coordinate_probe
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -777,4 +781,51 @@ jobs:
             if ($escaped.Length -gt 3500) { $escaped = $escaped.Substring(0,3500) }
             Write-Host "::error title=Windows fidelity sanitizer exit $status::$escaped"
             exit $status
+          }
+
+  probe:
+    if: inputs.coordinate_probe
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Qt and extract historical guarded source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install 'aqtinstall==3.3.0' 'py7zr==1.1.0'
+          aqt install-qt --outputdir "$env:RUNNER_TEMP\qt" windows desktop 6.8.3 win64_msvc2022_64 --archives qtbase qtdeclarative qtquickcontrols2 qtshadertools qttools icu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory old | Out-Null
+          git archive 11ac8c22f71e6593c5ce342eaefc0d9bf35d5894 | tar -x -C old
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item old/src/drawing/BrushEngine.cpp old/BrushEngine.original.cpp
+          $qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
+          cmake -S old -B old-build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt" -DKOMAPAINT_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare guarded original, context trace, and arithmetic correction
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:KOMAPAINT_DIAG_SWEEP='1'
+          foreach ($mode in @('baseline','trace','fixed')) {
+            python tools/investigation/patch_old_chunk_probe.py old $mode
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build old-build --target test_continuous_negative --parallel 3
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $output = & old-build/tests/bin/test_continuous_negative.exe 2>&1 | Out-String
+            $status = $LASTEXITCODE
+            Write-Host "$mode exit=$status $output"
+            $escaped = $output.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
+            Write-Host "::notice title=Historical $mode exit $status::$escaped"
+            if ($mode -eq 'fixed' -and $status -ne 0) { exit $status }
           }
