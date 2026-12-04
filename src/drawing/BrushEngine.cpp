@@ -1184,6 +1184,10 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 const TilePoint key{chunkIndex(x),chunkIndex(y)};
                 auto it=m_state->chunks.find(key);
                 const auto lx=static_cast<std::size_t>(x-key.x*kCoverageChunk), ly=static_cast<std::size_t>(y-key.y*kCoverageChunk);
+                if (lx>=kCoverageChunk || ly>=kCoverageChunk) {
+                    if(std::getenv("KOMAPAINT_DIAG_SWEEP")) std::fprintf(stderr,"sweep bad index x=%lld y=%lld key=%lld,%lld local=%llu,%llu\n",(long long)x,(long long)y,(long long)key.x,(long long)key.y,(unsigned long long)lx,(unsigned long long)ly);
+                    m_failure=SparseTileStore::WriteResult::InvalidPixel; break;
+                }
                 if (it!=m_state->chunks.end() && it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
                 std::uint16_t mask=0;
                 for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
