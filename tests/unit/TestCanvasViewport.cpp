@@ -223,6 +223,24 @@ void TestCanvasViewport::nativeDprFrameReference()
         qunsetenv("KOMAPAINT_NATIVE_DPR_FRAME"); view->panBy(-.25,-.5);
     }
     QVERIFY(strictlyBetter);
+    // A bounded paired CPU measurement of the same full-frame pan refresh.
+    // This excludes scene-graph presentation and is not input-to-photon latency.
+    view->setZoom(175);
+    for (int mode : {0,1}) {
+        if (mode) qputenv("KOMAPAINT_NATIVE_DPR_FRAME","1");
+        else qunsetenv("KOMAPAINT_NATIVE_DPR_FRAME");
+        view->refreshNow();
+        std::vector<qint64> elapsed; elapsed.reserve(30);
+        for (int i=0;i<35;++i) {
+            QElapsedTimer timer; timer.start();
+            view->panBy((i&1) ? -.125 : .125, 0); view->refreshNow();
+            if(i>=5) elapsed.push_back(timer.nsecsElapsed()/1000);
+        }
+        std::sort(elapsed.begin(),elapsed.end());
+        qInfo() << "MEASURE native_dpr_cpu" << "dpr" << dpr << "native" << mode
+                << "refresh_p50_us" << elapsed[elapsed.size()/2]
+                << "refresh_p95_us" << elapsed[(elapsed.size()*95-1)/100];
+    }
     for(int x=18;x<110;++x) QCOMPARE(layer->tiles().pixel({x,35+(x-18)/2}).value(),0xff000000U);
 }
 

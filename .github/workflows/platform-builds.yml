@@ -151,7 +151,7 @@ jobs:
               echo "::error title=Preview scale $scale::$(tail -20 scale-test.log | tr '\n' ' ' | cut -c1-3500)"
               exit "$test_status"
             fi
-            echo "::notice title=Preview scale $scale::$(grep 'display scale\|MEASURE native_dpr_frame\|MEASURE native_dpr_visible' scale-test.log | tr '\n' ' ')"
+            echo "::notice title=Preview scale $scale::$(grep 'display scale\|MEASURE native_dpr_frame\|MEASURE native_dpr_visible\|MEASURE native_dpr_cpu' scale-test.log | tr '\n' ' ')"
           done
 
   android-test-signed-apk:
