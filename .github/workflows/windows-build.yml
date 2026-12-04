@@ -827,8 +827,13 @@ jobs:
           foreach ($mode in @('baseline','trace','fixed')) {
             python tools/investigation/patch_old_chunk_probe.py old $mode
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cmake --build old-build --target test_continuous_negative --parallel 3
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $build = & cmake --build old-build --target test_continuous_negative --parallel 1 2>&1 | Out-String
+            $status = $LASTEXITCODE; Write-Host $build
+            if ($status -ne 0) {
+              $message=$build.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
+              if ($message.Length -gt 3500) { $message=$message.Substring($message.Length-3500) }
+              Write-Host "::error title=Historical listing build::$message"; exit $status
+            }
             $output = & old-build/tests/bin/test_continuous_negative.exe 2>&1 | Out-String
             $status = $LASTEXITCODE
             Write-Host "$mode exit=$status $output"
