@@ -23,5 +23,19 @@ int main() {
             if (!stroke.begin(p) || !stroke.end(p)) { std::printf("boundary failure %d,%d reason %d\n",x,y,int(stroke.failureReason())); return 4; }
         }
     }
+    // Large, clipped stroke crosses both negative and positive tile/chunk
+    // boundaries. A translated independent store must have the same output.
+    for (double size : {2.0, 64.0, 200.0}) {
+        BrushDefinition large=b; large.size=size;
+        SparseTileStore left(-128,-128,256,256,32,SparseTileStore::DefaultPixelBudget), right(256,256,64);
+        const InputSample p{-125.25,-80.75}, q{101.25,91.25};
+        const InputSample pp{p.x+128,p.y+128}, qq{q.x+128,q.y+128};
+        { ContinuousInkStroke s(left,large); if(!s.begin(p)||!s.end(q)) return 5; }
+        { ContinuousInkStroke s(right,large); if(!s.begin(pp)||!s.end(qq)) return 6; }
+        for(int y=-128;y<128;++y) for(int x=-128;x<128;++x)
+            if(left.pixel({x,y})!=right.pixel({x+128,y+128})) {
+                std::printf("large %.0f mismatch %d,%d\n",size,x,y); return 7;
+            }
+    }
     std::puts("negative fractional stroke and signed chunk boundaries passed");
 }
