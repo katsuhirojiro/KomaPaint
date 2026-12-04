@@ -1162,6 +1162,14 @@ bool ContinuousInkStroke::extend(InputSample p) {
         if (m_failure==SparseTileStore::WriteResult::Unchanged) m_failure=SparseTileStore::WriteResult::InvalidPixel;
         return false;
     }
+    // An identical endpoint disc was already unioned by the preceding
+    // segment. Compare effective size too: pressure and speed may change it
+    // even when the pointer does not move.
+    if (p.x==m_previous.x && p.y==m_previous.y &&
+        BrushRasterizer::effectiveDiameter(withSpeed(m_brush,p.speed),p)==
+        BrushRasterizer::effectiveDiameter(withSpeed(m_brush,m_previous.speed),m_previous)) {
+        m_previous=p; return true;
+    }
     if (!segment(m_previous,p,true)) return false;
     m_previous=p; return true;
 }
@@ -1279,7 +1287,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                 const auto before=cell.mask ? cell.before : m_store.pixel({x,y}).value_or(0);
                 unsigned count=0; for(auto v=combined;v;v=std::uint16_t(v&(v-1))) ++count;
                 const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/16);
-                const auto old=m_store.pixel({x,y}).value_or(0);
+                const auto old=cell.mask ? m_store.pixel({x,y}).value_or(0) : before;
                 if (old!=next) {
                     const auto address=m_store.geometry().address({x,y});
                     if (!address) { m_failure=SparseTileStore::WriteResult::OutOfBounds; break; }

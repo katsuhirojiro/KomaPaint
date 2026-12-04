@@ -151,3 +151,20 @@ Peak bytes are budget-accounted, not process RSS. This is not device latency.
 Prior gprof sampling identifies segment geometry, hash lookups, and tile/dirty
 writes; it does not isolate allocation, cache misses, or compositing, and the
 benchmarks do not yet independently time all requested cost categories.
+
+The follow-up `results/swept-stationary-cache.txt` uses the same program,
+compiler, machine and seven-run procedure with the experimental change that
+avoids replaying an identical endpoint and reuses the first artwork read.
+All per-mode hashes matched the baseline. The baseline and follow-up are
+sequential rather than interleaved and show scheduling noise (for example the
+64 px curve follow-up has a high median); they are directional measurements,
+not a controlled speedup claim. A separate attempt to skip already-covered
+subsamples was measured on this same matrix and abandoned: larger cases did
+not show a consistent improvement, despite matching output hashes.
+
+A `-pg` run of the full matrix (including hashing, warm-ups and both renderers)
+had ~51% sampled self time in the combined sweep segment, ~7% in tile address,
+~6% in pixel reads, ~4% in vector fill, and ~3% in deposit. These function
+samples are not a clean separation of swept geometry, coverage, allocation,
+compositing and traversal: inlining and benchmark overhead are included.
+Independent component timing and cache/bandwidth measurements remain needed.

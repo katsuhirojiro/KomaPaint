@@ -42,6 +42,19 @@ int main() {
             if (!stroke.begin(p) || !stroke.end(p)) { std::printf("boundary failure %d,%d reason %d\n",x,y,int(stroke.failureReason())); return 4; }
         }
     }
+    // A stationary pointer may still grow because pressure changes. A repeated
+    // identical sample must be inert, but the enlarged endpoint must draw.
+    {
+        BrushDefinition pressure=b; pressure.size=64; pressure.pressureSize=1;
+        SparseTileStore store(-64,-64,128,128,32,SparseTileStore::DefaultPixelBudget);
+        ContinuousInkStroke stroke(store,pressure);
+        InputSample low{-.25,-.75}; low.pressure=.2;
+        InputSample high=low; high.pressure=1;
+        if (!stroke.begin(low)) return 9;
+        const auto before=store.pixel({20,0});
+        if (!stroke.extend(low) || store.pixel({20,0})!=before || !stroke.extend(high)) return 10;
+        if (store.pixel({20,0}).value_or(0)==before.value_or(0) || !stroke.end(high)) return 11;
+    }
     // Large, clipped stroke crosses both negative and positive tile/chunk
     // boundaries. A translated independent store must have the same output.
     for (double size : {2.0, 64.0, 200.0}) {
