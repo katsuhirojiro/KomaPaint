@@ -824,6 +824,11 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
           $env:KOMAPAINT_DIAG_SWEEP='1'
+          & cl /nologo /O2 /Ob2 /EHsc /std:c++20 tools/investigation/msvc_inline_chunk_probe.cpp /Fe:"$env:RUNNER_TEMP\inline-probe.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inline = & "$env:RUNNER_TEMP\inline-probe.exe" 2>&1 | Out-String
+          $inlineStatus=$LASTEXITCODE
+          Write-Host "::notice title=Isolated MSVC inline probe exit $inlineStatus::$inline"
           foreach ($mode in @('baseline','trace','fixed')) {
             python tools/investigation/patch_old_chunk_probe.py old $mode
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
