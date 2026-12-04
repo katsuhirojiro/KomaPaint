@@ -1107,6 +1107,17 @@ struct CoverageHash {
         return a ^ (b + std::size_t(0x9e3779b9U) + (a<<6) + (a>>2));
     }
 };
+// The row edit owns each acquired tile until finish; its destructor closes an
+// open edit on any failure, before the enclosing batch notification is sent.
+struct CoverageRowEdit {
+    SparseTileStore& store;
+    TilePoint tile{};
+    std::uint32_t* pixels=nullptr;
+    std::size_t* nonzero=nullptr;
+    bool changed=false;
+    ~CoverageRowEdit() { finish(); }
+    void finish() noexcept { if (pixels) store.endTileEdit(tile,changed); pixels=nullptr; changed=false; }
+};
 std::int64_t chunkIndex(std::int64_t p) noexcept {
     // Avoid negative remainder handling: MSVC /O2 produced an incorrect
     // quotient at negative exact chunk boundaries (e.g. -64 -> -3).
@@ -1170,6 +1181,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
     m_store.beginBatch();
     try {
         for (auto y=bounds->top;y<bounds->bottom;++y) {
+            CoverageRowEdit edit{m_store};
             // A conservative row interval avoids scanning a huge diagonal bounding box.
             double t0=0,t1=1;
             if (dy!=0) {
@@ -1267,9 +1279,25 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                 const auto before=cell.mask ? cell.before : m_store.pixel({x,y}).value_or(0);
                 unsigned count=0; for(auto v=combined;v;v=std::uint16_t(v&(v-1))) ++count;
                 const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/16);
-                const auto result=m_store.setPixel({x,y},next);
-                if (result!=SparseTileStore::WriteResult::Changed && result!=SparseTileStore::WriteResult::Unchanged) {
-                    m_failure=result; break;
+                const auto old=m_store.pixel({x,y}).value_or(0);
+                if (old!=next) {
+                    const auto address=m_store.geometry().address({x,y});
+                    if (!address) { m_failure=SparseTileStore::WriteResult::OutOfBounds; break; }
+                    if (!edit.pixels || !(edit.tile==address->tile)) {
+                        edit.finish(); edit.tile=address->tile;
+                        const auto tileBounds=m_store.geometry().tileBounds(edit.tile);
+                        if (!tileBounds) { m_failure=SparseTileStore::WriteResult::OutOfBounds; break; }
+                        bool created=false;
+                        const auto result=m_store.beginTileEdit(edit.tile,{x,y,std::min(right,tileBounds->right),y+1},
+                                                                 edit.pixels,edit.nonzero,created);
+                        if (result!=SparseTileStore::WriteResult::Changed) { m_failure=result; break; }
+                    }
+                    const auto stride=std::size_t(m_store.geometry().tileSize());
+                    const auto index=std::size_t(address->local.y)*stride+std::size_t(address->local.x);
+                    auto& dst=edit.pixels[index];
+                    if (!dst && next) ++*edit.nonzero;
+                    if (dst && !next) --*edit.nonzero;
+                    dst=next; edit.changed=true;
                 }
                 cell.before=before; cell.mask=combined;
                 if (combined==0xffff) ++cachedChunk->fullCount;
