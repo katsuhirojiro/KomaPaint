@@ -444,6 +444,22 @@ static void smallCoverageOracle() {
           CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
         CHECK((curved.pixel({-8,-12}).value_or(0)>>24)>(edge>>24));
     }
+    // Coverage is unioned once against the artwork present at stroke start;
+    // a later stroke still composites over the result, including on a
+    // translucent, coloured background.
+    {
+        BrushDefinition b; b.size=2; b.pressureOpacity=0; b.color=0xff1848a0;
+        SparseTileStore canvas(64,64,16); const std::uint32_t original=0x80402010;
+        CHECK(canvas.setPixel({30,31},original)==SparseTileStore::WriteResult::Changed);
+        InputSample a{10.25,30.25},z{50.25,30.25};
+        { ContinuousInkStroke st(canvas,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(a)); CHECK(st.extend(z)); CHECK(st.end(a)); }
+        const auto once=BrushRasterizer::deposit(original,b.color,.25);
+        CHECK(canvas.pixel({30,31}).value_or(0)==once);
+        { ContinuousInkStroke st(canvas,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(a)); CHECK(st.end(z)); }
+        CHECK(canvas.pixel({30,31}).value_or(0)==BrushRasterizer::deposit(once,b.color,.25));
+    }
     // A single moderate direction change can be an intentional corner.
     // The inferred geometry must stay within one quarter pixel of its chord.
     {
