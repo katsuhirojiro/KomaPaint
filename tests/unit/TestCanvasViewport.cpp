@@ -329,7 +329,7 @@ void TestCanvasViewport::smallSolidZoomReference()
     struct Env { QByteArray old=qgetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); bool present=qEnvironmentVariableIsSet("KOMAPAINT_SMALL_SOLID_COVERAGE");
         ~Env() { if(present) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE",old); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); } } env;
     for(int zoom : {100,175,300}) {
-        QImage frames[2]; QPointF origins[2];
+        QImage frames[2], source[2], filtered[2]; QPointF origins[2];
         for(int mode : {0,1}) {
             if(mode) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
             CanvasDocument doc; doc.setSize(QSize(128,128)); doc.setTransparentBackground(false); doc.setBackgroundColor(Qt::white);
@@ -341,10 +341,22 @@ void TestCanvasViewport::smallSolidZoomReference()
             QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::black)); view.endStroke(z.x(),z.y(),1); view.refreshNow();
             origins[mode]=view.documentToViewport(0,0); frames[mode]=view.frameSnapshot();
             QVERIFY(!frames[mode].isNull());
+            source[mode]=QImage(128,128,QImage::Format_RGB32); source[mode].fill(Qt::white);
+            for(int y=0;y<128;++y) for(int x=0;x<128;++x) {
+                const auto pixel=doc.layers()->layerAt(0)->tiles().pixel({x,y}).value_or(0);
+                const int white=255-int(pixel>>24); source[mode].setPixel(x,y,qRgb(white,white,white));
+            }
         }
         QCOMPARE(origins[0],origins[1]);
         const double scale=zoom/100.,dx=85.,dy=55.,den=dx*dx+dy*dy;
-        long long error[2]={}; int pixels=0;
+        // Hypothetical whole-image filtering is measured, not enabled: it may
+        // blur unrelated raster, textured, and pixel-art content.
+        for(int mode : {0,1}) {
+            filtered[mode]=QImage(384,384,QImage::Format_RGB32); filtered[mode].fill(Qt::white);
+            QPainter painter(&filtered[mode]); painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
+            painter.translate(origins[mode]); painter.scale(scale,scale); painter.drawImage(QPointF(0,0),source[mode]);
+        }
+        long long error[2]={}, filteredError[2]={}; int pixels=0;
         const QRect area=QRectF(origins[0]+QPointF(17,22)*scale,QSizeF(91*scale,62*scale))
             .toAlignedRect().intersected(frames[0].rect());
         for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x) {
@@ -355,12 +367,16 @@ void TestCanvasViewport::smallSolidZoomReference()
                 hits+=(px-t*dx)*(px-t*dx)+(py-t*dy)*(py-t*dy)<=1.;
             }
             const int reference=255-(hits*255+32)/64;
-            for(int mode : {0,1}) error[mode]+=std::abs(qRed(frames[mode].pixel(x,y))-reference);
+            for(int mode : {0,1}) {
+                error[mode]+=std::abs(qRed(frames[mode].pixel(x,y))-reference);
+                filteredError[mode]+=std::abs(qRed(filtered[mode].pixel(x,y))-reference);
+            }
             ++pixels;
         }
         QVERIFY(pixels>0);
         qInfo() << "MEASURE small_solid zoom_reference" << "zoom" << zoom << "old_error" << error[0]
-                << "candidate_error" << error[1] << "pixels" << pixels;
+                << "candidate_error" << error[1] << "filtered_old" << filteredError[0]
+                << "filtered_candidate" << filteredError[1] << "pixels" << pixels;
     }
 }
 
