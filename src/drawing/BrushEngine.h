@@ -230,6 +230,6 @@ private:
     InputSample m_previous{};
     bool m_started = false;
     SparseTileStore::WriteResult m_failure = SparseTileStore::WriteResult::Unchanged;
-    bool segment(InputSample from, InputSample to);
+    bool segment(InputSample from, InputSample to, bool previousDiscPainted);
 };
 }

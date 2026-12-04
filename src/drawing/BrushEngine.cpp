@@ -1144,18 +1144,18 @@ bool ContinuousInkStroke::supports(const BrushDefinition& b) noexcept {
 }
 bool ContinuousInkStroke::begin(InputSample p) {
     if (m_started || !supports(m_brush) || !valid(p)) { m_failure=SparseTileStore::WriteResult::InvalidPixel; return false; }
-    m_started=true; m_previous=p; return segment(p,p);
+    m_started=true; m_previous=p; return segment(p,p,false);
 }
 bool ContinuousInkStroke::extend(InputSample p) {
     if (!m_started || m_failure!=SparseTileStore::WriteResult::Unchanged || !valid(p)) {
         if (m_failure==SparseTileStore::WriteResult::Unchanged) m_failure=SparseTileStore::WriteResult::InvalidPixel;
         return false;
     }
-    if (!segment(m_previous,p)) return false;
+    if (!segment(m_previous,p,true)) return false;
     m_previous=p; return true;
 }
 bool ContinuousInkStroke::end(InputSample p) { return extend(p); }
-bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
+bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previousDiscPainted) {
     const double r0=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,from.speed),from)*.5;
     const double r1=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,to.speed),to)*.5;
     const double dx=to.x-from.x, dy=to.y-from.y, dr=r1-r0, r=std::max(r0,r1);
@@ -1181,10 +1181,24 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
             const double xa=from.x+dx*t0, xb=from.x+dx*t1;
             const auto left=clampPixelEdge(std::floor(std::min(xa,xb)-r-1),bounds->left,bounds->right);
             const auto right=clampPixelEdge(std::ceil(std::max(xa,xb)+r+1),bounds->left,bounds->right);
+            // The preceding segment already painted the endpoint disc. A
+            // whole pixel whose four corners are strictly inside that disc is
+            // saturated in the coverage union; skip its horizontal run.
+            auto coveredLeft=left, coveredRight=left;
+            const double farY=std::max(std::abs(double(y)-from.y),std::abs(double(y+1)-from.y));
+            if (previousDiscPainted && farY<r0) {
+                const double half=std::sqrt(std::max(0.0,(r0-farY)*(r0+farY)));
+                const double lo=std::nextafter(from.x-half, std::numeric_limits<double>::infinity());
+                const double hi=std::nextafter(from.x+half-1, -std::numeric_limits<double>::infinity());
+                coveredLeft=clampPixelEdge(std::ceil(lo),left,right);
+                coveredRight=clampPixelEdge(std::floor(hi)+1,left,right);
+                if (coveredRight<coveredLeft) coveredRight=coveredLeft;
+            }
             CoverageChunk* cachedChunk=nullptr;
             TilePoint cachedKey{};
             bool cacheValid=false;
             for (auto x=left;x<right;++x) {
+                if (x>=coveredLeft && x<coveredRight) { x=coveredRight-1; continue; }
                 const TilePoint key{chunkIndex(x),chunkIndex(y)};
                 if (!cacheValid || !(key==cachedKey)) {
                     cachedKey=key; cacheValid=true;
