@@ -139,19 +139,23 @@ hash-table overhead. CPU-only, no GPU path or persistent stroke history is
 provided. Tests compare the 4×4 sample model, self-overlap, pressure/tilt,
 segmented replay and the existing renderer; these do not prove physical visual
 quality. This mode is unsuitable as a default until performance, brush coverage,
-recovery, cross-platform and physical validation are complete. A Windows
-optimized fidelity test has exhibited a reproducible process crash when the
-negative-coordinate case runs; AddressSanitizer did not reproduce it. Its
-cause is not established, so the canvas route is compiled out of normal builds
-as a safety precaution. Do not ship an experimental-enabled build.
+recovery, cross-platform and physical validation are complete. The canvas route is compiled out of normal builds while the replacement remains
+incomplete and too slow for large brushes. Do not ship an experimental-enabled
+build until all regression and performance gates pass.
 
-An x86 synthetic 200-event path (seven-run medians, `-O2`, not a device
-measurement) showed dab/swept times of 1.357/1.023 ms at 2 px, 0.778/2.804 ms
-at 8 px, 1.412/31.631 ms at 64 px and 3.201/205.459 ms at 200 px. The 200 px
-swept range was 202.784–217.852 ms; peak accounted memory was 3,552 KiB versus
-2,048 KiB for dabs (including the same 2,048 KiB artwork). Geometry and tile
-optimizations were removed while investigating the Windows crash; removing them
-did not resolve the failure. These are noisy local runs, not a device benchmark.
+For a synthetic x86 200-event curved path, seven-run medians (`-O2`, no
+UI or device) before optimization were dab/sweep 1.357/1.023 ms (2 px),
+0.778/2.804 ms (8 px), 1.412/31.631 ms (64 px), 3.201/205.459 ms (200 px).
+After geometry rejection, full-chunk skipping, a row-local chunk cache and
+conservative reuse of the prior endpoint disc, a separate run measured
+1.473/1.072, 1.036/2.310, 1.588/15.259 and 3.503/54.041 ms respectively.
+For 20 and 600 events, the 200 px dab/sweep medians were 0.807/9.771 and
+8.184/151.540 ms. These noisy runs are not device latency. At 200 events, peak
+accounted memory was 3,552 KiB swept versus 2,048 KiB dabs (the same 2,048 KiB
+artwork). A local gprof sample of the earlier baseline attributed 66% self time
+to segment evaluation and 9.5% to coverage chunk hash lookup, with millions of
+per-pixel tile and dirty operations. It is a sampled synthetic profile, not
+hardware profiling.
 The severe large-tip
 cost rules out shipping this mode as a general replacement; no size threshold
 is silently introduced. Further optimization and real hardware measurements are
@@ -176,10 +180,16 @@ and 47,775/887 (64 px). This independently sampled geometric reference favors
 that specific solid-union model; it is not a test of authored dab appearance or
 proof that the physical Redmi symptom improves.
 
-Windows isolation: the optimized release fidelity test still crashes when the
-negative-coordinate case is included. Disabling MSVC inlining across the drawing
-library avoided the crash in one diagnostic build; disabling it only in the test
-or marking the swept segment non-inline did not. Removing coverage shortcuts
-and tile-row writes did not fix it. MSVC AddressSanitizer builds passed, so the
-root cause remains unknown; compiler flags are not treated as a fix. The test
-remains enabled and the developer-only route stays disabled in normal builds.
+Windows isolation: the original optimized MSVC build mapped document x=-64
+to chunk -3 instead of -2. The resulting local x=32 indexed into the next
+coverage row and at some positions exceeded the allocation, corrupting memory;
+the negative-coordinate reproducer returned an invalid-pixel failure and the
+larger fidelity test crashed. The previous signed quotient/remainder adjustment
+was replaced by an overflow-safe negative floor-division formulation and a
+checked local-index guard. The exact failing fractional path and exact signed
+chunk-boundary cases pass in the same optimized Windows configuration, including
+the full fidelity executable. A reduced-inlining build and ASan had passed
+before the change; they were not accepted as a fix. The behavior of the old
+expression in that optimized configuration is observed, but whether an MSVC
+code-generation defect or another interaction caused that behavior is not
+established. Experimental mode remains excluded from normal builds.

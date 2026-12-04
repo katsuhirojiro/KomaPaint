@@ -113,7 +113,7 @@ strokes at different sizes and spacing. It isolates dab/coverage effects from
 curve fitting and presentation, but does not identify a device symptom.
 
 **`continuous_ink_bench.cpp`** compares the guarded experimental swept-ink
-path against legacy dabs for the same 200-event sinusoidal path. It reports
+path against legacy dabs for 20, 200 and 600 events on the same sinusoidal path. It reports
 seven-run median and range of CPU time and document-budget peak for a synthetic standalone store,
 not frame time, input latency, or hardware/device measurements. Build with:
 
