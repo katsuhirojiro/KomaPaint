@@ -841,7 +841,17 @@ jobs:
             Write-Host "::notice title=Historical $mode exit $status::$escaped"
             if ($mode -eq 'baseline') {
               $asm = Get-ChildItem -Path . -Filter '*BrushEngine*' -Recurse -File | Where-Object { $_.Extension -in @('.asm','.cod') } | Select-Object -First 1
-              if ($asm) { Write-Host "Listing: $($asm.FullName)"; Copy-Item $asm.FullName "$env:RUNNER_TEMP\historical-BrushEngine.asm" }
+              if ($asm) {
+                Write-Host "Listing: $($asm.FullName)"; Copy-Item $asm.FullName "$env:RUNNER_TEMP\historical-BrushEngine.asm"
+                $lines=Get-Content $asm.FullName
+                $match=Select-String -Path $asm.FullName -Pattern 'const TilePoint key' | Select-Object -First 1
+                if ($match) {
+                  $start=[Math]::Max(0,$match.LineNumber-6); $end=[Math]::Min($lines.Length-1,$match.LineNumber+100)
+                  $excerpt=($lines[$start..$end] -join ' || ').Replace('%','%25')
+                  if ($excerpt.Length -gt 11000) { $excerpt=$excerpt.Substring(0,11000) }
+                  Write-Host "::notice title=Historical inlined index assembly::$excerpt"
+                } else { Write-Host '::warning title=Assembly diagnostic::Source index line not found in listing' }
+              }
               else { Write-Host '::warning title=Assembly diagnostic::Historical assembly listing not found' }
             }
             if ($mode -eq 'fixed' -and $status -ne 0) { exit $status }
