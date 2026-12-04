@@ -811,7 +811,7 @@ jobs:
           $qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
-          $configure = & cmake -S old -B old-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=/FAcs "-DCMAKE_PREFIX_PATH=$qt" -DKOMAPAINT_BUILD_TESTS=ON 2>&1 | Out-String
+          $configure = & cmake -S old -B old-build -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /FAcs' "-DCMAKE_PREFIX_PATH=$qt" -DKOMAPAINT_BUILD_TESTS=ON 2>&1 | Out-String
           $status=$LASTEXITCODE; Write-Host $configure
           if ($status -ne 0) {
             $message=$configure.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
