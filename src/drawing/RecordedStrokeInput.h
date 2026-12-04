@@ -47,6 +47,13 @@ public:
         if(result==Result::Ok) output=sample;
         return result;
     }
+    // Internal recovery has no raw release. The journal derives the terminal
+    // canonical sample from the last accepted event, not from invented input.
+    Result recoveredEnd(CanonicalStrokeSample& output) {
+        const auto result = m_journal.recoveredEnd();
+        if (result == Result::Ok) output = *m_journal.events().back().canonical;
+        return result;
+    }
     Result cancel(std::optional<input::RawPointerEvent> raw = {},
                   std::optional<CanonicalStrokeSample> sample = {}) {
         return m_journal.cancel(std::move(raw),std::move(sample));

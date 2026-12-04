@@ -1,0 +1,49 @@
+Synthetic journal append; baseline d3e1a57 vector vs fixed blocks; virtual x86-64 Xeon, g++ 12.2 -O2 -DNDEBUG; no UI/raster; accounting excludes process memory.
+Memory pressure check disabled; baseline
+round=0 events=100002 p50_us=0.069 p99_us=1.866 p999_us=11.546 max_us=13707.522 retained=54525952 peak=81788928
+round=1 events=100002 p50_us=0.069 p99_us=1.891 p999_us=4.123 max_us=13871.041 retained=54525952 peak=81788928
+round=2 events=100002 p50_us=0.069 p99_us=2.014 p999_us=4.463 max_us=14129.503 retained=54525952 peak=81788928
+round=3 events=100002 p50_us=0.069 p99_us=1.941 p999_us=4.666 max_us=14048.480 retained=54525952 peak=81788928
+round=4 events=100002 p50_us=0.069 p99_us=1.893 p999_us=3.928 max_us=13805.574 retained=54525952 peak=81788928
+Memory pressure check disabled; blocks
+round=0 events=100002 p50_us=0.080 p99_us=5.350 p999_us=7.843 max_us=56.200 retained=41638320 peak=41638320
+round=1 events=100002 p50_us=0.081 p99_us=1.366 p999_us=2.288 max_us=70.658 retained=41638320 peak=41638320
+round=2 events=100002 p50_us=0.080 p99_us=1.176 p999_us=1.687 max_us=26.870 retained=41638320 peak=41638320
+round=3 events=100002 p50_us=0.080 p99_us=1.048 p999_us=1.518 max_us=41.352 retained=41638320 peak=41638320
+round=4 events=100002 p50_us=0.081 p99_us=1.039 p999_us=1.489 max_us=29.693 retained=41638320 peak=41638320
+Memory pressure check disabled; blocks
+round=0 events=100002 p50_us=0.077 p99_us=5.248 p999_us=7.692 max_us=92.016 retained=41638320 peak=41638320
+round=1 events=100002 p50_us=0.078 p99_us=1.332 p999_us=2.228 max_us=30.967 retained=41638320 peak=41638320
+round=2 events=100002 p50_us=0.077 p99_us=1.170 p999_us=1.624 max_us=29.459 retained=41638320 peak=41638320
+round=3 events=100002 p50_us=0.078 p99_us=1.082 p999_us=1.553 max_us=30.848 retained=41638320 peak=41638320
+round=4 events=100002 p50_us=0.078 p99_us=1.269 p999_us=1.766 max_us=28.119 retained=41638320 peak=41638320
+Memory pressure check disabled; baseline
+round=0 events=100002 p50_us=0.073 p99_us=1.695 p999_us=2.926 max_us=12778.110 retained=54525952 peak=81788928
+round=1 events=100002 p50_us=0.073 p99_us=1.876 p999_us=3.814 max_us=13850.674 retained=54525952 peak=81788928
+round=2 events=100002 p50_us=0.073 p99_us=1.860 p999_us=3.963 max_us=13929.970 retained=54525952 peak=81788928
+round=3 events=100002 p50_us=0.073 p99_us=1.853 p999_us=3.986 max_us=13639.271 retained=54525952 peak=81788928
+round=4 events=100002 p50_us=0.073 p99_us=1.852 p999_us=4.153 max_us=13599.327 retained=54525952 peak=81788928
+Normal system memory check; baseline
+round=0 events=100002 p50_us=0.069 p99_us=1.657 p999_us=3.239 max_us=12696.087 retained=54525952 peak=81788928
+round=1 events=100002 p50_us=0.069 p99_us=1.855 p999_us=4.046 max_us=14042.346 retained=54525952 peak=81788928
+round=2 events=100002 p50_us=0.070 p99_us=1.907 p999_us=4.182 max_us=14298.339 retained=54525952 peak=81788928
+round=3 events=100002 p50_us=0.070 p99_us=1.873 p999_us=4.140 max_us=14240.819 retained=54525952 peak=81788928
+round=4 events=100002 p50_us=0.069 p99_us=1.853 p999_us=4.108 max_us=13878.575 retained=54525952 peak=81788928
+Normal system memory check; blocks
+round=0 events=100002 p50_us=0.081 p99_us=13.603 p999_us=19.098 max_us=217.432 retained=41638320 peak=41638320
+round=1 events=100002 p50_us=0.080 p99_us=9.330 p999_us=14.768 max_us=301.145 retained=41638320 peak=41638320
+round=2 events=100002 p50_us=0.080 p99_us=9.347 p999_us=14.228 max_us=253.952 retained=41638320 peak=41638320
+round=3 events=100002 p50_us=0.080 p99_us=9.358 p999_us=15.215 max_us=241.220 retained=41638320 peak=41638320
+round=4 events=100002 p50_us=0.081 p99_us=9.666 p999_us=19.325 max_us=269.703 retained=41638320 peak=41638320
+Normal system memory check; blocks
+round=0 events=100002 p50_us=0.077 p99_us=13.614 p999_us=23.098 max_us=262.545 retained=41638320 peak=41638320
+round=1 events=100002 p50_us=0.078 p99_us=9.303 p999_us=17.616 max_us=218.136 retained=41638320 peak=41638320
+round=2 events=100002 p50_us=0.077 p99_us=9.240 p999_us=17.338 max_us=207.595 retained=41638320 peak=41638320
+round=3 events=100002 p50_us=0.077 p99_us=9.244 p999_us=13.819 max_us=228.760 retained=41638320 peak=41638320
+round=4 events=100002 p50_us=0.077 p99_us=9.295 p999_us=13.818 max_us=243.849 retained=41638320 peak=41638320
+Normal system memory check; baseline
+round=0 events=100002 p50_us=0.069 p99_us=1.638 p999_us=2.724 max_us=12462.339 retained=54525952 peak=81788928
+round=1 events=100002 p50_us=0.069 p99_us=1.830 p999_us=3.594 max_us=13681.707 retained=54525952 peak=81788928
+round=2 events=100002 p50_us=0.069 p99_us=1.863 p999_us=3.894 max_us=13895.307 retained=54525952 peak=81788928
+round=3 events=100002 p50_us=0.069 p99_us=1.870 p999_us=3.662 max_us=14196.958 retained=54525952 peak=81788928
+round=4 events=100002 p50_us=0.069 p99_us=1.906 p999_us=4.100 max_us=14117.137 retained=54525952 peak=81788928

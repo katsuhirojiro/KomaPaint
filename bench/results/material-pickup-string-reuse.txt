@@ -1,0 +1,33 @@
+Same synthetic 8-stroke overlapping watercolor workload, simulated wet step, compare all material cell fields, compositions and reservoir digest; virtual Xeon g++12.2 -O2; no display latency.
+baseline
+round=0 stroke_ms=146.926 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=1 stroke_ms=144.923 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=2 stroke_ms=152.002 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=3 stroke_ms=152.008 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=4 stroke_ms=145.542 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=5 stroke_ms=144.004 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=6 stroke_ms=183.131 tiles=8 bytes=1278223 hash=23342f3beeab8301
+candidate
+round=0 stroke_ms=149.704 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=1 stroke_ms=140.454 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=2 stroke_ms=143.836 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=3 stroke_ms=140.742 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=4 stroke_ms=141.170 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=5 stroke_ms=140.463 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=6 stroke_ms=142.196 tiles=8 bytes=1278223 hash=23342f3beeab8301
+candidate
+round=0 stroke_ms=143.610 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=1 stroke_ms=139.072 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=2 stroke_ms=139.811 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=3 stroke_ms=140.574 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=4 stroke_ms=143.628 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=5 stroke_ms=153.286 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=6 stroke_ms=143.555 tiles=8 bytes=1278223 hash=23342f3beeab8301
+baseline
+round=0 stroke_ms=145.351 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=1 stroke_ms=139.169 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=2 stroke_ms=139.920 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=3 stroke_ms=139.620 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=4 stroke_ms=141.353 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=5 stroke_ms=141.486 tiles=8 bytes=1278223 hash=23342f3beeab8301
+round=6 stroke_ms=151.139 tiles=8 bytes=1278223 hash=23342f3beeab8301

@@ -1,0 +1,30 @@
+--- a/src/material/MaterialEngine.cpp
++++ b/src/material/MaterialEngine.cpp
+@@ -2347,14 +2347,25 @@
+ 
+                         const auto& comp = compositions[cell.compositionId];
+                         liftedScratch.mediumId = comp.mediumId;
+-                        liftedScratch.pigments.clear();
++                        std::size_t liftedCount = 0;
+                         const double liftedPigment = double(cell.pigmentMass) * fraction;
+                         if (liftedPigment > 0.0) {
+                             for (const auto& pc : comp.pigments) {
+                                 const double m = pc.mass * liftedPigment;
+-                                if (m > 0.0) liftedScratch.pigments.push_back({pc.pigmentId, pc.residualArgb, m});
++                                if (m > 0.0) {
++                                    if (liftedCount == liftedScratch.pigments.size())
++                                        liftedScratch.pigments.push_back({pc.pigmentId, pc.residualArgb, m});
++                                    else {
++                                        auto& component = liftedScratch.pigments[liftedCount];
++                                        component.pigmentId = pc.pigmentId;
++                                        component.residualArgb = pc.residualArgb;
++                                        component.mass = m;
++                                    }
++                                    ++liftedCount;
++                                }
+                             }
+                         }
++                        liftedScratch.pigments.resize(liftedCount);
+                         liftedScratch.water = double(cell.water) * fraction;
+                         liftedScratch.binder = double(cell.binder) * fraction;
+                         liftedScratch.filler = double(cell.filler) * fraction;
