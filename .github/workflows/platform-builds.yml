@@ -116,7 +116,7 @@ jobs:
           export QML2_IMPORT_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/qml"
           set -o pipefail
           set +e
-          build/tests/bin/test_brush_ui interactiveBrushSettingsAreDurablyFlushed nativeSliderDragRemainsLive sizeRailDragUsesLiveBrushSettings toolPropertyControlsDriveTheBrush 2>&1 | tee slider-test.log
+          build/tests/bin/test_brush_ui interactiveBrushSettingsAreDurablyFlushed nativeSliderDragRemainsLive sizeRailDragUsesLiveBrushSettings toolPropertyControlsDriveTheBrush tooltipFocusDistinguishesKeyboardAndMouse colorPanelTabsPreserveWheelAndMixerState 2>&1 | tee slider-test.log
           test_status=${PIPESTATUS[0]}
           set -e
           while IFS= read -r line; do echo "::notice title=Slider synthetic measurement::$line"; done < <(grep 'MEASURE slider_' slider-test.log || true)
