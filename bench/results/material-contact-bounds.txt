@@ -31,3 +31,37 @@ round=3 stroke_ms=229.066 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
 round=4 stroke_ms=243.630 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
 round=5 stroke_ms=269.169 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
 round=6 stroke_ms=245.663 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+
+Exploratory contact bounds, overlapping watercolor 180px aspect 4; same digest; alternating groups; virtual Xeon g++12.2 -O2; no display latency.
+baseline
+round=0 stroke_ms=337.221 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=1 stroke_ms=383.747 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=2 stroke_ms=369.669 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=3 stroke_ms=395.807 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=4 stroke_ms=363.636 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=5 stroke_ms=343.580 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=6 stroke_ms=328.749 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+candidate
+round=0 stroke_ms=409.312 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=1 stroke_ms=380.752 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=2 stroke_ms=328.394 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=3 stroke_ms=370.548 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=4 stroke_ms=510.648 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=5 stroke_ms=371.221 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=6 stroke_ms=332.730 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+candidate
+round=0 stroke_ms=386.112 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=1 stroke_ms=381.287 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=2 stroke_ms=330.056 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=3 stroke_ms=342.837 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=4 stroke_ms=348.004 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=5 stroke_ms=310.776 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=6 stroke_ms=319.590 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+baseline
+round=0 stroke_ms=367.074 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=1 stroke_ms=332.041 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=2 stroke_ms=331.767 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=3 stroke_ms=321.040 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=4 stroke_ms=324.701 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=5 stroke_ms=330.809 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
+round=6 stroke_ms=321.614 tiles=16 bytes=2236815 hash=6891ba14cd2f01a3
