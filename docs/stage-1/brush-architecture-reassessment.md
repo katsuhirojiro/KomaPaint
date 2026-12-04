@@ -287,3 +287,17 @@ opt-in missing, it is not selected; production builds exclude the entire route.
 The same viewport regression runs both strategies through live rendering,
 commit, undo, redo, cancel and forced memory failure. Unsupported brush types
 still use dabs. This is an internal engineering path, not a release candidate.
+
+Run 47325499553 also captured the optimized MSVC 14.44.35207 listing for the
+historical guarded context. In the x-index calculation, the compiler masks the
+low five bits into `rcx`, then for every negative x subtracts 32 from `rcx`;
+it decrements the quotient when that value is negative. For x=-64, the masked
+bits are zero, so this generates a negative value (-32) and decrements the
+correct quotient -2 to -3. The corresponding y sequence has the same shape.
+That observed instruction sequence explains the bad index and subsequent
+out-of-bounds write; it is not how C++ signed remainder behaves for an exact
+multiple. A forced-inline standalone runtime loop passed, and extra tracing
+changes the generated behavior. This is concrete evidence of incorrect code
+generation in the original context, but it does not yet exclude preceding UB
+as a contributor. The checked index and safe replacement formula remain in
+place. The recorded failure and same-build fix were reproduced with `/O2`.
