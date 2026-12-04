@@ -809,8 +809,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item old/src/drawing/BrushEngine.cpp old/BrushEngine.original.cpp
           $qt = Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64'
-          cmake -S old -B old-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=/FAcs "-DCMAKE_PREFIX_PATH=$qt" -DKOMAPAINT_BUILD_TESTS=ON
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $configure = & cmake -S old -B old-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=/FAcs "-DCMAKE_PREFIX_PATH=$qt" -DKOMAPAINT_BUILD_TESTS=ON 2>&1 | Out-String
+          $status=$LASTEXITCODE; Write-Host $configure
+          if ($status -ne 0) {
+            $message=$configure.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
+            if ($message.Length -gt 3500) { $message=$message.Substring($message.Length-3500) }
+            Write-Host "::error title=Historical probe configure::$message"; exit $status
+          }
       - name: Compare guarded original, context trace, and arithmetic correction
         shell: pwsh
         run: |
