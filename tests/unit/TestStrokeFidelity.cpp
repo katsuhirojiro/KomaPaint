@@ -161,6 +161,35 @@ void exactBoundaryDoesNotDuplicateDab() {
         CHECK(positions[0] == 10); CHECK(positions[1] == 15); CHECK(positions[2] == 20);
     }
 }
+// Fractional phase near zero must not suppress an unstamped release endpoint.
+// The same line subdivided into different event counts must reach the release.
+void fractionalSpacingRelease() {
+    for (int stride : {1, 6}) {
+        SparseTileStore tiles(-256,-128,512,256,64);
+        BrushDefinition brush; brush.size=2; brush.spacing=.15; brush.pressureSize=0;
+        std::vector<double> positions;
+        BrushStroke stroke(tiles, brush, countStamp, &positions);
+        InputSample p; p.x=-150.25; p.y=-10.75; CHECK(stroke.begin(p));
+        for (int i=stride;i<=240;i+=stride) {
+            p.x=-150.25+300.0*i/240;
+            CHECK(i==240 ? stroke.end(p) : stroke.extend(p));
+        }
+        CHECK(positions.size()==1001);
+        CHECK(!positions.empty() && std::abs(positions.back()-149.75)<1e-9);
+    }
+}
+SparseTileStore::WriteResult failReleaseStamp(SparseTileStore&, const BrushDefinition&, InputSample p,
+                                                double, std::uint32_t, bool, void*) {
+    return p.x > 10.5 ? SparseTileStore::WriteResult::AllocationFailed : SparseTileStore::WriteResult::Unchanged;
+}
+void releaseFailureIsReported() {
+    SparseTileStore tiles(32,32); BrushDefinition brush; brush.size=10; brush.spacing=.5;
+    BrushStroke stroke(tiles,brush,failReleaseStamp,nullptr);
+    InputSample p; p.x=10; p.y=10; CHECK(stroke.begin(p));
+    p.x=11; CHECK(!stroke.end(p));
+    CHECK(stroke.failed());
+    CHECK(stroke.failureReason()==SparseTileStore::WriteResult::AllocationFailed);
+}
 void print(const char* name, const Result& r) {
     std::printf("%s: received=%d processed=%d dabs=%llu cpu-stroke-ms=%.3f covered=%d\n", name,
                 r.received, r.processed, static_cast<unsigned long long>(r.dabs), r.ms, r.covered);
@@ -363,6 +392,8 @@ int main()
     exactBoundaryDoesNotDuplicateDab();
     productionDocumentArcComparison();
     canonicalReplayMatchesLegacy();
+    fractionalSpacingRelease();
+    releaseFailureIsReported();
     // Model a batched Android move where the middle point is history. This is
     // not an Android event test: it demonstrates what downstream interpolation
     // can and cannot recover once the historical corner is already lost.

@@ -100,6 +100,16 @@ int main()
         CHECK(out.pressure > 0.2 && out.pressure < 1.0);
         CHECK(out.x > 0 && out.x < 10);
     }
+    // Capabilities are per sample: enabling stabilization must not leave the
+    // brush believing pressure is synthetic after a capability transition.
+    {
+        StrokeStabilizer s(30);
+        InputSample first; first.hasPressure=false; s.begin(first);
+        InputSample next=first; next.x=1; next.pressure=.6; next.hasPressure=true;
+        CHECK(s.filter(next).hasPressure);
+        next.x=2; next.hasPressure=false;
+        CHECK(!s.filter(next).hasPressure);
+    }
     // Out-of-range strengths are clamped; broken samples are passed on
     // untouched so the brush engine rejects them as it always has.
     {

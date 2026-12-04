@@ -1086,7 +1086,11 @@ bool BrushStroke::end(InputSample p) {
     // Finish the tail with the pointer's final sample unless the last extend
     // already placed a stamp there. This preserves the old "no duplicate dab"
     // behaviour for stationary strokes.
-    if (m_moved && !m_endpointStamped && m_remaining > 1.0e-9) place(p, m_travelled);
+    // A nearly-zero remaining phase can mean the next dab lies just beyond
+    // the endpoint due to rounding, not that it was already placed there.
+    // m_endpointStamped tracks actual placement, including near-endpoint dabs.
+    if (m_moved && !m_endpointStamped) place(p, m_travelled);
+    if (m_failed) return false;
     if (m_taperDistanceOut > 0.0 || m_delayDistance > 0.0) return flushPending(true);
     return true;
 }

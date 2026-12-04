@@ -24,3 +24,5 @@ komapaint_add_bench(bench_edge_coverage edge_coverage_bench.cpp)
 
 komapaint_add_bench(bench_continuous_ink continuous_ink_bench.cpp)
 komapaint_add_bench(bench_span_coverage span_coverage_bench.cpp)
+komapaint_add_bench(bench_stroke_quality stroke_quality_bench.cpp)
+target_link_libraries(bench_stroke_quality PRIVATE komapaint::input_core)

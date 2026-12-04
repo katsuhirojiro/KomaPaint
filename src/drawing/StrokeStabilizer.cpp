@@ -26,6 +26,8 @@ InputSample StrokeStabilizer::filter(InputSample raw)
     m_current.x += (raw.x - m_current.x) * m_weight;
     m_current.y += (raw.y - m_current.y) * m_weight;
     m_current.pressure += (raw.pressure - m_current.pressure) * m_weight;
+    // Capability provenance is not a filterable value; use the current event.
+    m_current.hasPressure = raw.hasPressure;
     // Stabilisation smooths geometry, not the speed signal. Speed Dynamics has
     // its own time-based smoothing and must react to the pointer that produced
     // this sample.
