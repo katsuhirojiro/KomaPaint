@@ -24,6 +24,7 @@
 #include "layers/Layer.h"
 #include "region/RegionEngine.h"
 #include <QTemporaryDir>
+#include <QtMath>
 #include <cmath>
 
 using namespace komapaint;
@@ -53,6 +54,7 @@ private slots:
     void smallSolidInputToFrame();
     void smallSolidZoomReference();
     void previewDisplayScaleClassification();
+    void nativeDprFrameReference();
     void dirtyAndLayers();
     void blendModeChangesInvalidateComposite();
     void brushInputAndLayerRules();
@@ -150,6 +152,65 @@ void TestCanvasViewport::previewDisplayScaleClassification()
     QVERIFY(compareCount>0);
     qInfo() << "display scale" << dpr << "nearest mismatches" << nearestDifferences
             << "filtered mismatches" << filteredDifferences << "samples" << compareCount;
+    for(int x=18;x<110;++x) QCOMPARE(layer->tiles().pixel({x,35+(x-18)/2}).value(),0xff000000U);
+}
+
+// Compare the actual opt-in viewport frame with independently transformed
+// document pixels at physical display resolution. This isolates the extra
+// logical-frame resampling stage; it does not reconstruct missing subpixels.
+void TestCanvasViewport::nativeDprFrameReference()
+{
+    struct RestoreEnv {
+        QByteArray old=qgetenv("KOMAPAINT_NATIVE_DPR_FRAME");
+        bool existed=qEnvironmentVariableIsSet("KOMAPAINT_NATIVE_DPR_FRAME");
+        ~RestoreEnv() { if(existed) qputenv("KOMAPAINT_NATIVE_DPR_FRAME",old);
+                        else qunsetenv("KOMAPAINT_NATIVE_DPR_FRAME"); }
+    } restore;
+    qunsetenv("KOMAPAINT_NATIVE_DPR_FRAME");
+    CanvasDocument doc; doc.setSize(QSize(128,128)); doc.setTransparentBackground(false);
+    auto* layer=doc.layers()->layerAt(0);
+    QImage source(128,128,QImage::Format_ARGB32_Premultiplied); source.fill(Qt::white);
+    for(int x=18;x<110;++x) {
+        const int y=35+(x-18)/2;
+        source.setPixel(x,y,0xff000000U);
+        QCOMPARE(layer->tiles().setPixel({x,y},0xff000000U),SparseTileStore::WriteResult::Changed);
+    }
+    QQuickWindow window; window.resize(360,360);
+    auto* view=new CanvasViewport(window.contentItem()); view->setWidth(360); view->setHeight(360);
+    view->setDocument(&doc); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const qreal dpr=window.effectiveDevicePixelRatio(); QVERIFY(dpr>1.0);
+    bool strictlyBetter=false;
+    for(int zoom : {100,175,300}) {
+        view->setZoom(zoom); view->panBy(.25,.5); view->refreshNow();
+        const QImage old=view->frameSnapshot();
+        QCOMPARE(old.devicePixelRatio(),qreal(1));
+        qputenv("KOMAPAINT_NATIVE_DPR_FRAME","1"); view->refreshNow();
+        const QImage frame=view->frameSnapshot();
+        QCOMPARE(frame.devicePixelRatio(),dpr);
+        QCOMPARE(frame.size(),QSize(qCeil(360*dpr),qCeil(360*dpr)));
+        QImage reference(frame.size(),QImage::Format_ARGB32_Premultiplied);
+        reference.setDevicePixelRatio(dpr); reference.fill(Qt::white);
+        QPainter painter(&reference);
+        const QPointF origin=view->documentToViewport(0,0);
+        const qreal scale=zoom/100.;
+        painter.translate(origin); painter.scale(scale,scale); painter.drawImage(QPointF(0,0),source);
+        painter.end();
+        const QImage enlarged=old.scaled(frame.size(),Qt::IgnoreAspectRatio,Qt::FastTransformation);
+        const QRect area=QRectF((origin.x()+25*scale)*dpr,(origin.y()+25*scale)*dpr,
+                               75*scale*dpr,75*scale*dpr).toAlignedRect().intersected(frame.rect());
+        int oldErrors=0,nativeErrors=0;
+        for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x) {
+            oldErrors += enlarged.pixel(x,y)!=reference.pixel(x,y);
+            nativeErrors += frame.pixel(x,y)!=reference.pixel(x,y);
+        }
+        qInfo() << "MEASURE native_dpr_frame" << "dpr" << dpr << "zoom" << zoom
+                << "old_pixel_mismatches" << oldErrors << "native_pixel_mismatches" << nativeErrors
+                << "old_bytes" << old.sizeInBytes() << "native_bytes" << frame.sizeInBytes();
+        QCOMPARE(nativeErrors,0);
+        QVERIFY(nativeErrors<=oldErrors); strictlyBetter |= nativeErrors<oldErrors;
+        qunsetenv("KOMAPAINT_NATIVE_DPR_FRAME"); view->panBy(-.25,-.5);
+    }
+    QVERIFY(strictlyBetter);
     for(int x=18;x<110;++x) QCOMPARE(layer->tiles().pixel({x,35+(x-18)/2}).value(),0xff000000U);
 }
 

@@ -804,6 +804,10 @@ void CanvasViewport::itemChange(ItemChange change, const ItemChangeData& value)
     QQuickPaintedItem::itemChange(change, value);
     if (change == ItemSceneChange) {
         if (value.window) {
+            connect(value.window, &QQuickWindow::screenChanged, this, [this](QScreen*) {
+                if (qEnvironmentVariableIntValue("KOMAPAINT_NATIVE_DPR_FRAME") == 1)
+                    invalidateAll();
+            });
             connect(value.window, &QQuickWindow::activeChanged, this, [this] {
                 if (window() && !window()->isActive()) {
                     if (m_arbiter.handleFocusLost()) {
@@ -825,6 +829,10 @@ void CanvasViewport::itemChange(ItemChange change, const ItemChangeData& value)
         } else if (m_winTab) {
             m_winTab->detachWindow();
         }
+        // A frame made before the item entered a window used logical pixels.
+        // Rebuild it when the actual display scale becomes available.
+        if (qEnvironmentVariableIntValue("KOMAPAINT_NATIVE_DPR_FRAME") == 1)
+            invalidateAll();
     }
 }
 
@@ -1934,25 +1942,45 @@ void CanvasViewport::refreshNow()
     m_scheduled = false;
     QRectF dirty = m_pending;
     m_pending = {};
-    const QSize frameSize(qCeil(width()), qCeil(height()));
-    if (frameSize.width() <= 0 || frameSize.height() <= 0) return;
-    if (static_cast<qint64>(frameSize.width()) * frameSize.height() > 32LL * 1024 * 1024) {
+    const QSize logicalSize(qCeil(width()), qCeil(height()));
+    if (logicalSize.width() <= 0 || logicalSize.height() <= 0) return;
+    constexpr qint64 maxFramePixels = 32LL * 1024 * 1024;
+    if (static_cast<qint64>(logicalSize.width()) * logicalSize.height() > maxFramePixels) {
         qWarning("Canvas viewport too large to allocate safely"); return;
     }
+    // This is a viewport-sized frame, not a supersampled canvas or artwork.
+    // The default logical-pixel frame remains the rollback route. If the
+    // native-size frame exceeds the existing allocation guard, retain the
+    // logical frame rather than failing or discarding any artwork.
+    qreal frameDpr = 1.0;
+    if (qEnvironmentVariableIntValue("KOMAPAINT_NATIVE_DPR_FRAME") == 1 && window()) {
+        const qreal requested = window()->effectiveDevicePixelRatio();
+        if (std::isfinite(requested) && requested > 1.0 &&
+            width() * requested <= maxFramePixels && height() * requested <= maxFramePixels &&
+            std::ceil(width() * requested) * std::ceil(height() * requested) <= maxFramePixels)
+            frameDpr = requested;
+    }
+    QSize frameSize(qCeil(width() * frameDpr), qCeil(height() * frameDpr));
     try {
         QMutexLocker lock(&m_frameMutex);
-        if (m_frame.size() != frameSize) {
+        if (m_frame.size() != frameSize || m_frame.devicePixelRatio() != frameDpr) {
             QImage next(frameSize, QImage::Format_ARGB32_Premultiplied);
+            if (next.isNull() && frameDpr != 1.0) {
+                frameDpr = 1.0;
+                frameSize = logicalSize;
+                next = QImage(frameSize, QImage::Format_ARGB32_Premultiplied);
+            }
             if (next.isNull()) { qWarning("Canvas viewport allocation failed"); return; }
+            next.setDevicePixelRatio(frameDpr);
             m_frame = std::move(next);
-            dirty = QRectF(QPointF(0, 0), QSizeF(frameSize));
+            dirty = QRectF(0, 0, width(), height());
         }
         if (dirty.isEmpty()) return;
         if (m_document && !m_originInitialized) {
             m_origin = QPointF((width() - m_document->width() * m_zoom / 100) / 2,
                                (height() - m_document->height() * m_zoom / 100) / 2);
             m_originInitialized = true;
-            dirty = QRectF(QPointF(0, 0), QSizeF(frameSize));
+            dirty = QRectF(0, 0, width(), height());
             QMetaObject::invokeMethod(this, &CanvasViewport::viewChanged, Qt::QueuedConnection);
         }
         QPainter painter(&m_frame);

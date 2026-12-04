@@ -144,14 +144,14 @@ jobs:
           done
           for scale in 1.25 2; do
             set +e
-            QT_SCALE_FACTOR="$scale" build/tests/bin/test_canvas_viewport previewDisplayScaleClassification 2>&1 | tee scale-test.log
+            QT_SCALE_FACTOR="$scale" build/tests/bin/test_canvas_viewport previewDisplayScaleClassification nativeDprFrameReference 2>&1 | tee scale-test.log
             test_status=${PIPESTATUS[0]}
             set -e
             if [ "$test_status" -ne 0 ]; then
               echo "::error title=Preview scale $scale::$(tail -20 scale-test.log | tr '\n' ' ' | cut -c1-3500)"
               exit "$test_status"
             fi
-            echo "::notice title=Preview scale $scale::$(grep 'display scale' scale-test.log | tr '\n' ' ')"
+            echo "::notice title=Preview scale $scale::$(grep 'display scale\|MEASURE native_dpr_frame' scale-test.log | tr '\n' ' ')"
           done
 
   android-test-signed-apk:
