@@ -256,3 +256,24 @@ portability and recovery complexity; CPU remains authoritative until measured
 end-to-end evidence justifies otherwise. Textured, pixel, directional and
 material brushes retain their own simulations and are not mapped onto this
 solid union. Native presets, input, tile ownership and undo remain unchanged.
+
+### Historical compiler and menu follow-ups
+
+The guarded historical source at `11ac8c22f71e6593c5ce342eaefc0d9bf35d5894`
+was rebuilt in Windows Release `/O2` in run 47321897595: the original again
+mapped x=-64 to chunk -3 and failed safely. The alternate floor-division
+formula passed in that same source/build. An additional recomputation trace
+changed the optimized context and moved the failure to y=-32, so that trace
+was not a reliable observation of the original instruction stream. A second,
+slightly larger trace eliminated reproduction entirely (run 47322292304).
+This confirms optimizer/context sensitivity, but does not distinguish a compiler
+code-generation defect from another undefined-behavior interaction. No broad
+root-cause claim is justified yet; the bounded guard remains important.
+
+The separate intermittent menu test had clicked while the menu reveal was
+still animating. In the recorded failure the file-entry center was at scene
+y=25.187, above its clipped reveal whose top was y=26. The test now waits for
+the actual full reveal height and asserts the intended point is inside the
+clip before performing the unchanged menu-open assertion. Both macOS UI suites
+passed in run 47321768755. This classifies the recorded failure as a test timing
+race, not proof that all real-world menu interactions are correct.
