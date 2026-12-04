@@ -194,7 +194,7 @@ expression in that optimized configuration is observed, but whether an MSVC
 code-generation defect or another interaction caused that behavior is not
 established. Experimental mode remains excluded from normal builds.
 
-### Follow-up coordinate audit (2026-12-04)
+### Follow-up coordinate audit
 
 The previous quotient/remainder expression is mathematically correct under
 C++ signed-division rules for a positive divisor. A noinline isolated MSVC /O2
@@ -213,7 +213,7 @@ regression run 47307767054 passed with the first coordinate hardening. Further
 platform runs cover the later span changes. This is not a proof for every
 coordinate use in the entire application.
 
-### macOS interaction investigation (2026-12-04)
+### macOS interaction investigation
 
 An offscreen ARM run showed a nonmodal Qt Quick ToolTip, owned by the “Add to
 Mixer” button, overlapping the Paint Mixer tab and taking the window's mouse

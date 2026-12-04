@@ -124,9 +124,9 @@ g++ -std=c++20 -O2 -Isrc bench/continuous_ink_bench.cpp \
   -o continuous_ink_bench
 ```
 
-### Reproducible swept baseline (2026-12-04)
+### Reproducible swept baseline
 
-Repository started on branch `arena/5a5c9850-komapaint`, HEAD
+The sandbox clock reported `2026-12-04T09:17:00Z` at capture. Repository started on branch `arena/5a5c9850-komapaint`, HEAD
 `b93188d0aaa1282da0832ebb454d8af5b2e262b4`; `git status --porcelain -uall`
 was empty. The baseline result `results/swept-baseline-b93188d.txt` was
 collected after adding this benchmark matrix and the coordinate-safety change,
