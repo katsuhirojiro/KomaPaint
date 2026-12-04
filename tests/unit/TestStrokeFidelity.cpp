@@ -464,6 +464,54 @@ static void smallCoverageOracle() {
     }
 }
 
+// Separately approximate the candidate's received-point cubic at 64 pieces per
+// segment and supersample it at 16x16. This checks coverage *and* the four
+// chord approximation against the same reconstructed geometry, rather than
+// treating a different, unobserved dense trajectory as the oracle.
+static void reconstructedTrajectoryOracle() {
+    const std::vector<InputSample> p{{-20.25,-12.25},{-10.25,-12.25},{-.25,-8.25},{9.75,-.25}};
+    std::vector<InputSample> dense{p[0],p[1]}; double priorTurn=0;
+    for(std::size_t i=2;i<p.size();++i) {
+        const auto& a=p[i-1]; const auto& z=p[i]; const auto& before=p[i-2];
+        const double dx=z.x-a.x,dy=z.y-a.y,len=std::hypot(dx,dy);
+        const double vx=(a.x-before.x)/std::hypot(a.x-before.x,a.y-before.y);
+        const double vy=(a.y-before.y)/std::hypot(a.x-before.x,a.y-before.y);
+        const double ux=dx/len,uy=dy/len,dot=ux*vx+uy*vy,cross=vx*uy-vy*ux;
+        const double turn=std::atan2(cross,dot),ratio=std::abs(priorTurn)>1e-6?std::abs(turn/priorTurn):0;
+        const bool consistent=turn*priorTurn>0 && ratio>=.65 && ratio<=1.5;
+        const double bound=dot>=.766044443118978?1.5:.5;
+        const double blend=std::min(consistent?1.:.5,bound/(.148148148148148*len*std::abs(cross)));
+        for(int j=1;j<=64;++j) {
+            const double t=j/64.,h=t*(1-t)*(1-t); InputSample q=z;
+            q.x=a.x+dx*t+len*(vx-ux)*blend*h; q.y=a.y+dy*t+len*(vy-uy)*blend*h;
+            dense.push_back(q);
+        } priorTurn=turn;
+    }
+    BrushDefinition b; b.size=2; b.pressureOpacity=0;
+    SparseTileStore result(-32,-32,64,64,16);
+    { ContinuousInkStroke st(result,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+      CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
+    long long error=0; int missed=0;
+    for(int y=-20;y<8;++y) for(int x=-25;x<15;++x) {
+        int hits=0;
+        for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
+            const double px=x+(sx+.5)/16,py=y+(sy+.5)/16; bool hit=false;
+            for(std::size_t i=1;i<dense.size();++i) {
+                const auto& a=dense[i-1]; const auto& z=dense[i];
+                if(px<std::min(a.x,z.x)-1 || px>std::max(a.x,z.x)+1 || py<std::min(a.y,z.y)-1 || py>std::max(a.y,z.y)+1) continue;
+                const double dx=z.x-a.x,dy=z.y-a.y,den=dx*dx+dy*dy;
+                const double t=den>0?std::clamp(((px-a.x)*dx+(py-a.y)*dy)/den,0.,1.):0.;
+                const double ex=px-a.x-t*dx,ey=py-a.y-t*dy;
+                if(ex*ex+ey*ey<=1) {hit=true;break;}
+            } hits+=hit;
+        }
+        const int ref=(hits*255+128)/256,actual=int(result.pixel({x,y}).value_or(0)>>24);
+        error+=std::abs(ref-actual); missed+=ref>128&&actual==0;
+    }
+    std::printf("reconstructed same-trajectory 16x reference error=%lld missed=%d\n",error,missed);
+    CHECK(error<1500); CHECK(missed==0);
+}
+
 // Actual DocumentStroke production selection, compared with the same input
 // through the preserved dab path and an independent 8x8 swept-disc reference.
 static void productionSmallSolidCoverage() {
@@ -499,7 +547,9 @@ static void productionSmallSolidCoverage() {
     b.pressureOpacity=1; drawing::DocumentStroke pressure(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!pressure.usesContinuousInk()); b.pressureOpacity=0; b.opacity=.5;
     drawing::DocumentStroke translucent(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
-    CHECK(!translucent.usesContinuousInk()); b.opacity=1; b.size=4;
+    CHECK(!translucent.usesContinuousInk()); b.opacity=1; b.pressureSize=1;
+    drawing::DocumentStroke pressureSize(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!pressureSize.usesContinuousInk()); b.pressureSize=0; b.size=4;
     drawing::DocumentStroke medium(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!medium.usesContinuousInk());
     b.size=2; b.spacing=.5;
@@ -523,6 +573,7 @@ int main()
     continuousCoverageComparison();
     productionSmallSolidCoverage();
     smallCoverageOracle();
+    reconstructedTrajectoryOracle();
     std::puts("fidelity: continuous comparison complete");
     exactBoundaryDoesNotDuplicateDab();
     productionDocumentArcComparison();

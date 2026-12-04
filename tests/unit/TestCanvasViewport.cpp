@@ -237,6 +237,24 @@ void TestCanvasViewport::smallSolidProductionTransaction()
     const QPointF b=view.documentToViewport(20.25,60.25), c=view.documentToViewport(100.25,60.25);
     QVERIFY(view.beginStroke(b.x(),b.y(),1,&brush,Qt::black)); view.endStroke(c.x(),c.y(),1);
     QVERIFY((layer->tiles().pixel({40,61}).value() >> 24) != 64U);
+    // Pressure size/opacity remains on the legacy route: identical input,
+    // including a pressure transition and sharp corner, must give identical
+    // pixels whether the candidate is enabled or disabled.
+    CanvasDocument refDoc, optDoc; refDoc.setSize(QSize(128,128)); optDoc.setSize(QSize(128,128));
+    refDoc.setTransparentBackground(true); optDoc.setTransparentBackground(true);
+    UndoStack refHistory,optHistory; CanvasViewport refView,optView;
+    refView.setWidth(256); refView.setHeight(256); refView.setDocument(&refDoc); refView.setHistory(&refHistory); refView.refreshNow();
+    optView.setWidth(256); optView.setHeight(256); optView.setDocument(&optDoc); optView.setHistory(&optHistory); optView.refreshNow();
+    brush.setPressureSize(100); brush.setPressureOpacity(50);
+    auto drawPressure=[&](CanvasViewport& v) {
+        const QPointF p=v.documentToViewport(20.25,20.25),q=v.documentToViewport(70.25,20.25),r=v.documentToViewport(70.25,70.25);
+        if(!v.beginStroke(p.x(),p.y(),.2,&brush,Qt::black)) return false;
+        v.continueStroke(q.x(),q.y(),.9); v.endStroke(r.x(),r.y(),.4); return true;
+    };
+    qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); QVERIFY(drawPressure(refView));
+    qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); QVERIFY(drawPressure(optView));
+    for(int y=0;y<128;++y) for(int x=0;x<128;++x)
+        QCOMPARE(refDoc.layers()->layerAt(0)->tiles().pixel({x,y}).value_or(0), optDoc.layers()->layerAt(0)->tiles().pixel({x,y}).value_or(0));
 }
 
 // Software event-to-composited-frame timing, not physical input-to-photon.
