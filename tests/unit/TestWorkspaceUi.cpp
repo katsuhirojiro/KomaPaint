@@ -723,21 +723,27 @@ void TestWorkspaceUi::androidMenuRevealDoesNotMoveOrBlockWorkspace()
     QTRY_VERIFY(app.root->property("autoHideApplicationMenu").toBool());
     auto* handle = findInWindow(app.window, QStringLiteral("androidMenuHandle"));
     auto* reveal = findInWindow(app.window, QStringLiteral("applicationMenuReveal"));
+    auto* menuBar = findInWindow(app.window, QStringLiteral("applicationMenuBar"));
     auto* create = findInWindow(app.window, QStringLiteral("emptyWorkspaceNewProjectButton"));
     auto* empty = findInWindow(app.window, QStringLiteral("emptyWorkspace"));
-    QVERIFY(handle && reveal && create && empty);
+    QVERIFY(handle && reveal && menuBar && create && empty);
     QTRY_VERIFY(handle->isVisible());
     QTRY_COMPARE(reveal->height(), 0.0);
     const QPointF workspacePosition = empty->mapToScene(QPointF(0, 0));
     click(app.window, handle);
     QTRY_VERIFY(app.root->property("menuExpanded").toBool());
-    QTRY_VERIFY(reveal->height() > 20);
+    // The bar slides upward inside a clipped reveal. Mid-animation the
+    // entry's center can still be outside the clip even though both items
+    // report visible, so wait for the real end state before clicking it.
+    QTRY_COMPARE(reveal->height(), menuBar->height());
     QCOMPARE(empty->mapToScene(QPointF(0, 0)), workspacePosition);
 
     // It is the same File menu as desktop, not replacement open/save buttons.
     auto* fileEntry = findInWindow(app.window, QStringLiteral("applicationMenuEntry_File"));
     auto* fileMenu = app.root->findChild<QObject*>(QStringLiteral("applicationFileMenu"));
     QVERIFY(fileEntry && fileMenu);
+    const auto entryCenter=fileEntry->mapToScene(QPointF(fileEntry->width()/2,fileEntry->height()/2));
+    QVERIFY(reveal->contains(reveal->mapFromScene(entryCenter)));
     click(app.window, fileEntry);
     if (!fileMenu->property("visible").toBool())
         qInfo() << "MAC_TEST_DIAG file menu" << "window" << app.window->size()
