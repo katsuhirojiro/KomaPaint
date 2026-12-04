@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -747,6 +748,20 @@ static void productionSmallSolidCoverage() {
     CHECK(!offset.usesContinuousInk());
     drawing::DocumentStroke native(before,doc,b,7,true,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!native.usesContinuousInk());
+    for(int which=0;which<7;++which) {
+        auto invalid=b;
+        const auto nan=std::numeric_limits<double>::quiet_NaN();
+        if(which==0) invalid.size=.5;
+        if(which==1) invalid.spacing=.01;
+        if(which==2) invalid.spacing=nan;
+        if(which==3) invalid.pressureSize=nan;
+        if(which==4) invalid.pressureGamma=nan;
+        if(which==5) invalid.minSizeRatio=nan;
+        if(which==6) invalid.colorMix=nan;
+        drawing::DocumentStroke bad(before,doc,invalid,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+        CHECK(!bad.usesContinuousInk()); CHECK(!bad.begin({-10.,0.})); CHECK(bad.failed());
+        CHECK(bad.failureReason()==SparseTileStore::WriteResult::InvalidPixel);
+    }
 }
 
 int main()

@@ -576,8 +576,12 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const bru
         m_document->generators.front().kind == brush::GeneratorKind::Continuous &&
         m_document->generators.front().enabled && m_document->generators.front().groupId.empty() &&
         m_document->groups.empty() && m_document->randomization.empty();
-    const bool productionSolid = smallSolidCoverage && !m_native && m_base.size <= 4.0 &&
-        m_base.spacing <= 0.15 && stored(*m_document,"scatter-x") == 0.0 &&
+    const bool productionSolid = smallSolidCoverage && !m_native &&
+        m_base.size >= brush::MinBrushDiameter && m_base.size <= 4.0 &&
+        std::isfinite(m_base.spacing) && m_base.spacing >= 0.05 && m_base.spacing <= 0.15 &&
+        std::isfinite(m_base.pressureSize) && std::isfinite(m_base.pressureGamma) &&
+        std::isfinite(m_base.minSizeRatio) && std::isfinite(m_base.colorMix) &&
+        std::isfinite(m_base.angleRadians) && stored(*m_document,"scatter-x") == 0.0 &&
         stored(*m_document,"scatter-y") == 0.0 && stored(*m_document,"scatter-count") == 1.0 &&
         (m_base.pressureSize == 0.0 || (m_base.pressureGamma == 1.0 && !m_base.pressureSizeCurve)) &&
         m_base.tiltSize == 0.0 && m_base.speed.master == 0.0 && plainComponent && plainGenerator &&
