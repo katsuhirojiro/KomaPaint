@@ -5,6 +5,7 @@
 #include "drawing/StrokeInputPipeline.h"
 #include "brush/BrushModel.h"
 #include "canvas/SparseTileStore.h"
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
@@ -764,10 +765,43 @@ static void productionSmallSolidCoverage() {
     }
 }
 
+// Two half-covered opaque colors have identical per-layer pixel values in
+// both configurations, but their subpixel overlap is different. Averaging
+// first and then compositing cannot recover that correlation. This protects
+// against treating one coverage mask, or integrated alpha, as sufficient for
+// arbitrary multilayer/translucent artwork. It is not a viewport-quality test.
+void integratedPixelsLoseOverlapCorrelation()
+{
+    auto average = [](bool complementary) {
+        unsigned a=0, r=0, b=0;
+        for (int i=0;i<64;++i) {
+            const bool red=i<32;
+            const bool blue=complementary ? i>=32 : i<32;
+            std::uint32_t pixel=0;
+            if (red) pixel=BrushRasterizer::deposit(pixel,0xffff0000U,1.0);
+            if (blue) pixel=BrushRasterizer::deposit(pixel,0xff0000ffU,1.0);
+            a+=(pixel>>24)&255U; r+=(pixel>>16)&255U; b+=pixel&255U;
+        }
+        return std::array<unsigned,3>{(a+32)/64,(r+32)/64,(b+32)/64};
+    };
+    const auto overlap=average(false), separate=average(true);
+    CHECK(overlap[0]==128 && overlap[1]==0 && overlap[2]==128);
+    CHECK(separate[0]==255 && separate[1]==128 && separate[2]==128);
+    // The input to the current tile compositor is identical in both cases:
+    // each layer contains one 50%-covered pixel. No pixel-only algorithm can
+    // choose both correct outputs after the subpixel arrangements are discarded.
+    const std::uint32_t red=BrushRasterizer::deposit(0,0xffff0000U,0.5);
+    const std::uint32_t blue=BrushRasterizer::deposit(0,0xff0000ffU,0.5);
+    CHECK((red>>24)==128 && (blue>>24)==128);
+    std::printf("subpixel overlap oracle: same layer pixels; coincident alpha=%u separated alpha=%u\n",
+                overlap[0],separate[0]);
+}
+
 int main()
 {
     std::setvbuf(stdout,nullptr,_IONBF,0);
     std::puts("fidelity: start continuous comparison");
+    integratedPixelsLoseOverlapCorrelation();
     continuousCoverageComparison();
     productionSmallSolidCoverage();
     smallCoverageOracle();
