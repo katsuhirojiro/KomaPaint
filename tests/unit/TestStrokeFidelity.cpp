@@ -394,7 +394,7 @@ static void smallCoverageOracle() {
         {{-18.25,12.25},{0.25,12.25},{0.25,-12.25},{18.25,-12.25}}
     };
     for(double size:{1.,2.}) for(std::size_t shape=0;shape<paths.size();++shape) {
-        BrushDefinition b; b.size=size; b.pressureOpacity=0; b.color=0xff000000;
+        BrushDefinition b; b.size=size; b.pressureOpacity=0; b.color=0xff000000; b.reconstructCurves=false;
         const auto& p=paths[shape]; SparseTileStore old(-32,-32,64,64,16), hi(-32,-32,64,64,16), split(-32,-32,64,64,32);
         { BrushStroke stroke(old,b); CHECK(stroke.begin(p.front())); for(std::size_t i=1;i<p.size();++i) CHECK(stroke.extend(p[i])); CHECK(stroke.end(p.back())); }
         { ContinuousInkStroke stroke(hi,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
