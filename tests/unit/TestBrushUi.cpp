@@ -2697,6 +2697,7 @@ void TestBrushUi::tooltipFocusDistinguishesKeyboardAndMouse()
     button->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(button->hasActiveFocus());
     QVERIFY(button->property("tooltipFocus").toBool());
+    button->setFocus(false);
     button->forceActiveFocus(Qt::MouseFocusReason);
     QTRY_COMPARE(button->property("focusReason").value<Qt::FocusReason>(),Qt::MouseFocusReason);
     QVERIFY(!button->property("tooltipFocus").toBool());
