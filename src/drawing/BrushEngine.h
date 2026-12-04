@@ -237,6 +237,7 @@ private:
     bool m_started = false, m_reconstructCurves = false, m_hasInputDirection = false;
     bool m_highPrecisionCoverage = false;
     SparseTileStore::WriteResult m_failure = SparseTileStore::WriteResult::Unchanged;
+    bool paintSegment(InputSample from, InputSample to, bool previousDiscPainted);
     bool segment(InputSample from, InputSample to, bool previousDiscPainted);
 };
 }

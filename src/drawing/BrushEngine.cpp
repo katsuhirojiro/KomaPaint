@@ -1250,18 +1250,43 @@ bool ContinuousInkStroke::extend(InputSample p) {
                     q.rotationRadians=a+std::remainder(b-a,turn)*t;
                 } else q.rotationRadians=p.hasRotation?p.rotationRadians:from.rotationRadians;
                 if(i==4) q=p;
-                if(!segment(previous,q,true)) return false;
+                if(!paintSegment(previous,q,true)) return false;
                 previous=q;
             }
             curved=true;
         }
     }
-    if(!curved && !segment(from,p,true)) return false;
+    if(!curved && !paintSegment(from,p,true)) return false;
     if(std::isfinite(len) && len>0) { m_inputDx=dx; m_inputDy=dy; m_hasInputDirection=true; }
     m_previousTurn=nextTurn;
     m_previous=p; return true;
 }
 bool ContinuousInkStroke::end(InputSample p) { return extend(p); }
+// On a linearly responding pressure-size tip, the diameter is piecewise
+// linear because the rasterizer enforces its 0.5-pixel minimum. Split at that
+// knee instead of smearing it across a sparse segment. Other experimental
+// dynamics retain their previous behaviour and remain ineligible for this path.
+bool ContinuousInkStroke::paintSegment(InputSample from, InputSample to, bool previousDiscPainted) {
+    const double weight=std::clamp(m_brush.pressureSize,0.0,1.0);
+    const double minScale=std::clamp(m_brush.minSizeRatio,0.05,1.0);
+    const double slope=weight*(1.0-minScale);
+    if (m_highPrecisionCoverage && slope>0 && m_brush.pressureGamma==1.0 &&
+        !m_brush.pressureSizeCurve && m_brush.tiltSize==0 && m_brush.speed.master==0 &&
+        from.pressure>=0 && from.pressure<=1 && to.pressure>=0 && to.pressure<=1 &&
+        from.pressure!=to.pressure) {
+        const double intercept=1.0-weight+weight*minScale;
+        const double knee=(0.5/m_brush.size-intercept)/slope;
+        const double t=(knee-from.pressure)/(to.pressure-from.pressure);
+        if(std::isfinite(t) && t>0 && t<1) {
+            InputSample middle=to;
+            middle.x=from.x+(to.x-from.x)*t; middle.y=from.y+(to.y-from.y)*t;
+            middle.pressure=knee;
+            if(!segment(from,middle,previousDiscPainted)) return false;
+            return segment(middle,to,true);
+        }
+    }
+    return segment(from,to,previousDiscPainted);
+}
 bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previousDiscPainted) {
     const double r0=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,from.speed),from)*.5;
     const double r1=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,to.speed),to)*.5;

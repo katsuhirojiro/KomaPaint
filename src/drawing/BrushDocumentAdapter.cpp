@@ -559,11 +559,12 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const bru
             !(c.transform == brush::ComponentTransform{}))
             m_base.reconstructCurves = false;
     }
-    // Only a provably plain, opaque, fixed-diameter legacy tip uses the new
-    // small-ink coverage path. Every other authored brush stays on the dab
-    // engine, including pressure opacity/size, native components and textures.
+    // Only a provably plain, opaque legacy tip uses the new small-ink path.
+    // Linear pressure-to-size is handled explicitly; pressure opacity, native
+    // components, textures and nonlinear size response remain on the dab path.
     const bool plainDynamics = std::all_of(m_document->dynamics.begin(), m_document->dynamics.end(),
-        [](const auto& binding) { return binding.parameter == "opacity" && binding.signal == brush::Signal::Pressure; });
+        [](const auto& binding) { return (binding.parameter == "opacity" || binding.parameter == "size") &&
+            binding.signal == brush::Signal::Pressure; });
     const bool plainComponent = m_document->components.size() == 1 && [&] {
         const auto& c = m_document->components.front();
         return c.kind == brush::ComponentKind::ProceduralShape && c.visible && c.opacity == 1.0 &&
@@ -578,8 +579,8 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const bru
     const bool productionSolid = smallSolidCoverage && !m_native && m_base.size <= 2.0 &&
         m_base.spacing <= 0.15 && stored(*m_document,"scatter-x") == 0.0 &&
         stored(*m_document,"scatter-y") == 0.0 && stored(*m_document,"scatter-count") == 1.0 &&
-        m_base.pressureSize == 0.0 && m_base.tiltSize == 0.0 && m_base.speed.master == 0.0 &&
-        plainComponent && plainGenerator &&
+        (m_base.pressureSize == 0.0 || (m_base.pressureGamma == 1.0 && !m_base.pressureSizeCurve)) &&
+        m_base.tiltSize == 0.0 && m_base.speed.master == 0.0 && plainComponent && plainGenerator &&
         plainDynamics && stored(*m_document,"component-scale") == 100.0 &&
         stored(*m_document,"component-opacity") == 100.0 &&
         stored(*m_document,"hue-variation") == 0.0 && stored(*m_document,"saturation-variation") == 0.0 &&

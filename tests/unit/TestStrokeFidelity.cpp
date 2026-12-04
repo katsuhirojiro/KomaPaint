@@ -516,6 +516,59 @@ static void smallCoverageOracle() {
           CHECK(!st.begin({10.25,10.25})); CHECK(st.failureReason()==SparseTileStore::WriteResult::DocumentMemoryLimit); }
         CHECK(budget->usedBytes()==0); CHECK(limited.allocatedTiles()==0);
     }
+    // Linear pressure-to-size has a 0.5-pixel diameter floor. The sparse
+    // segment must have the same footprint as dense samples crossing the
+    // floor, including a sharp pressure reversal and the endpoint.
+    {
+        BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
+        const InputSample a{-20.25,-4.25,0.}, z{20.25,-4.25,1.};
+        SparseTileStore sparse(-32,-32,64,64,16), dense(-32,-32,64,64,16), reverse(-32,-32,64,64,16);
+        { ContinuousInkStroke st(sparse,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(a)); CHECK(st.end(z)); }
+        { ContinuousInkStroke st(dense,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(a)); for(int i=1;i<=81;++i) { const double t=i/81.; InputSample p=z;
+              p.x=a.x+(z.x-a.x)*t; p.pressure=t; CHECK(st.extend(p)); } CHECK(st.end(z)); }
+        { ContinuousInkStroke st(reverse,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(z)); CHECK(st.end(a)); }
+        int mismatches=0, gaps=0; long long diff=0;
+        for(int y=-9;y<1;++y) for(int x=-25;x<25;++x) {
+            auto p=sparse.pixel({x,y}).value_or(0),q=dense.pixel({x,y}).value_or(0),r=reverse.pixel({x,y}).value_or(0);
+            mismatches+=p!=q; diff+=std::abs(int(p>>24)-int(q>>24)); CHECK(p==r);
+        }
+        for(int x=-20;x<20;++x) gaps+=(sparse.pixel({x,-5}).value_or(0)>>24)==0;
+        std::printf("pressure-size floor sparse-vs-dense mismatch=%d alpha-diff=%lld gaps=%d\n",mismatches,diff,gaps);
+        CHECK(mismatches==0); CHECK(gaps==0);
+        brush::LegacyBrush legacy; legacy.size=2; legacy.hardness=100; legacy.spacing=15;
+        legacy.pressureSize=100; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+        auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"size-pressure","Size pressure"));
+        StrokeRuntime rt; auto definition=drawing::digitalDefinition(*doc,rt);
+        SparseTileStore adapted(-32,-32,64,64,16), old(-32,-32,64,64,16);
+        { drawing::DocumentStroke st(adapted,doc,definition,3,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+          CHECK(st.usesContinuousInk()); CHECK(st.begin(a)); CHECK(st.end(z)); }
+        { drawing::DocumentStroke st(old,doc,definition,3,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,false);
+          CHECK(!st.usesContinuousInk()); CHECK(st.begin(a)); CHECK(st.end(z)); }
+        const double k=(.25-.15)/.85, mx=a.x+(z.x-a.x)*k;
+        long long errorHigh=0,errorOld=0;
+        for(int y=-9;y<1;++y) for(int x=-25;x<25;++x) {
+            CHECK(sparse.pixel({x,y})==adapted.pixel({x,y}));
+            int hits=0;
+            for(int sy=0;sy<16;++sy) for(int sx=0;sx<16;++sx) {
+                const double px=x+(sx+.5)/16,py=y+(sy+.5)/16;
+                auto covers=[&](double ax,double bx,double r0,double dr) {
+                    const double dx=bx-ax,xx=px-ax,yy=py-a.y;
+                    const double A=dx*dx-dr*dr,B=-2*(xx*dx+r0*dr),C=xx*xx+yy*yy-r0*r0;
+                    const double t=A>0?std::clamp(-B/(2*A),0.,1.):(A+B<0?1.:0.);
+                    return (A*t+B)*t+C<=0;
+                };
+                hits+=covers(a.x,mx,.25,0.) || covers(mx,z.x,.25,.75);
+            }
+            const int expected=(hits*255+128)/256;
+            errorHigh+=std::abs(int(adapted.pixel({x,y}).value_or(0)>>24)-expected);
+            errorOld+=std::abs(int(old.pixel({x,y}).value_or(0)>>24)-expected);
+        }
+        std::printf("pressure-size 16x oracle old=%lld candidate=%lld\n",errorOld,errorHigh);
+        CHECK(errorHigh<errorOld);
+    }
     // Varying radius, including a stationary pressure update and a sharp turn.
     BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
     std::vector<InputSample> p{{-15.,-5.,.2},{0.,-5.,1.},{0.,-5.,.3},{0.,12.,.8}};
@@ -635,7 +688,10 @@ static void productionSmallSolidCoverage() {
     drawing::DocumentStroke translucent(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!translucent.usesContinuousInk()); b.opacity=1; b.pressureSize=1;
     drawing::DocumentStroke pressureSize(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
-    CHECK(!pressureSize.usesContinuousInk()); b.pressureSize=0; b.size=4;
+    CHECK(pressureSize.usesContinuousInk());
+    b.pressureGamma=2;
+    drawing::DocumentStroke nonlinearSize(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!nonlinearSize.usesContinuousInk()); b.pressureGamma=1; b.pressureSize=0; b.size=4;
     drawing::DocumentStroke medium(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!medium.usesContinuousInk());
     b.size=2; b.spacing=.5;

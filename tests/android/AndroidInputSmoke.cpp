@@ -78,6 +78,14 @@ static QString verifySmallSolidViewport()
     if (!view.beginStroke(a.x(),a.y(),1,&brush,Qt::red)) return QStringLiteral("Small solid cancel stroke did not begin");
     view.continueStroke(z.x(),z.y(),1); view.cancelStroke();
     if (layer->tiles().pixel({40,31}).value_or(0)!=pixel) return QStringLiteral("Small solid cancel mismatch");
+    brush.setPressureSize(100);
+    const QPointF low=view.documentToViewport(20.25,60.25), high=view.documentToViewport(100.25,60.25);
+    if (!view.beginStroke(low.x(),low.y(),0,&brush,Qt::black)) return QStringLiteral("Pressure-size stroke did not begin");
+    view.continueStroke(high.x(),high.y(),1); view.endStroke(high.x(),high.y(),1);
+    if (layer->tiles().pixel({25,61}).value_or(0)!=0 || !(layer->tiles().pixel({95,61}).value_or(0)>>24))
+        return QStringLiteral("Pressure-size geometry mismatch");
+    history.undo(); if (layer->tiles().pixel({95,61}).value_or(0)!=0) return QStringLiteral("Pressure-size undo mismatch");
+    brush.setPressureSize(0);
     qInfo("Android emulator small solid software event-to-frame %lld us", static_cast<long long>(micros));
     // Paired repeated timings: same input and refresh cadence, both renderers.
     // This is still software event-to-frame time, not device input-to-photon.

@@ -256,6 +256,22 @@ void TestCanvasViewport::smallSolidProductionTransaction()
     qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); QVERIFY(drawPressure(optView));
     for(int y=0;y<128;++y) for(int x=0;x<128;++x)
         QCOMPARE(refDoc.layers()->layerAt(0)->tiles().pixel({x,y}).value_or(0), optDoc.layers()->layerAt(0)->tiles().pixel({x,y}).value_or(0));
+    // Linear pressure-to-size with fixed opacity takes the candidate path;
+    // check the growing tip through the actual viewport transaction.
+    CanvasDocument sizeDoc; sizeDoc.setSize(QSize(128,128)); sizeDoc.setTransparentBackground(true);
+    UndoStack sizeHistory; CanvasViewport sizeView; sizeView.setWidth(256); sizeView.setHeight(256);
+    sizeView.setHistory(&sizeHistory); sizeView.setDocument(&sizeDoc); sizeView.refreshNow();
+    brush.setPressureSize(100); brush.setPressureOpacity(0);
+    const QPointF p=sizeView.documentToViewport(20.25,30.25), q=sizeView.documentToViewport(100.25,30.25);
+    QVERIFY(sizeView.beginStroke(p.x(),p.y(),0,&brush,Qt::black));
+    sizeView.continueStroke(q.x(),q.y(),1); sizeView.refreshNow();
+    auto* sizeLayer=sizeDoc.layers()->layerAt(0);
+    QCOMPARE(sizeLayer->tiles().pixel({25,31}).value_or(0),0U);
+    QVERIFY((sizeLayer->tiles().pixel({95,31}).value_or(0)>>24)>0);
+    const auto thick=sizeLayer->tiles().pixel({95,31}).value_or(0);
+    sizeView.endStroke(q.x(),q.y(),1); QVERIFY(sizeHistory.canUndo()); sizeHistory.undo();
+    QCOMPARE(sizeLayer->tiles().pixel({95,31}).value_or(0),0U);
+    sizeHistory.redo(); QCOMPARE(sizeLayer->tiles().pixel({95,31}).value_or(0),thick);
 }
 
 // Software event-to-composited-frame timing, not physical input-to-photon.
