@@ -193,3 +193,36 @@ before the change; they were not accepted as a fix. The behavior of the old
 expression in that optimized configuration is observed, but whether an MSVC
 code-generation defect or another interaction caused that behavior is not
 established. Experimental mode remains excluded from normal builds.
+
+### Follow-up coordinate audit (2026-12-04)
+
+The previous quotient/remainder expression is mathematically correct under
+C++ signed-division rules for a positive divisor. A noinline isolated MSVC /O2
+check of the old expression for -65 through zero and nearby boundaries passed
+(run 47305577038), whereas the former inlined sweep context produced chunk -3
+for -64. This does not identify compiler miscompilation versus another
+interaction in the old context. Do not infer that the whole defect class is
+resolved. The tile geometry division now uses the same overflow-safe negative
+formula; exhaustive representative negative ranges, non-power-of-two tile
+sizes, INT64_MIN origins, and out-of-range tile indices are tested. The audit
+also found independent signed-overflow risks in snapping origins, multiplying
+caller-supplied tile indices and subtracting extreme rectangle edges. Those
+paths now reject unrepresentable storage spans or use checked/saturating
+arithmetic. Local optimized UBSan geometry and store tests passed; Windows full
+regression run 47307767054 passed with the first coordinate hardening. Further
+platform runs cover the later span changes. This is not a proof for every
+coordinate use in the entire application.
+
+### macOS interaction investigation (2026-12-04)
+
+An offscreen ARM run showed a nonmodal Qt Quick ToolTip, owned by the “Add to
+Mixer” button, overlapping the Paint Mixer tab and taking the window's mouse
+grab; the button still had mouse focus despite no hover. The previous policy
+showed its tooltip for any active focus, so the popup persisted after the
+pointer left. The button now shows focus-triggered help for non-mouse focus,
+while retaining hover and press help. This corrects an actual UI policy that
+can obstruct another control; whether the offscreen delivery exactly matches
+physical macOS still requires verification. The existing tab assertion remains
+in place, and keyboard versus mouse focus is separately tested. The intermittent
+menu failure has not yet been independently classified. Check the latest CI
+runs for both macOS architectures before declaring resolution.
