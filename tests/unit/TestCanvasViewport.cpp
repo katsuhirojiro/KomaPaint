@@ -178,7 +178,8 @@ void TestCanvasViewport::nativeDprFrameReference()
     QQuickWindow window; window.resize(360,360);
     auto* view=new CanvasViewport(window.contentItem()); view->setWidth(360); view->setHeight(360);
     view->setDocument(&doc); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
-    const qreal dpr=window.effectiveDevicePixelRatio(); QVERIFY(dpr>1.0);
+    const qreal dpr=window.effectiveDevicePixelRatio();
+    if (dpr <= 1.0) QSKIP("Native-scale comparison requires a device pixel ratio above one");
     bool strictlyBetter=false;
     for(int zoom : {100,175,300}) {
         view->setZoom(zoom); view->panBy(.25,.5); view->refreshNow();
