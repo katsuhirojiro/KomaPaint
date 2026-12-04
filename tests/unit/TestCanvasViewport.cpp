@@ -278,6 +278,17 @@ void TestCanvasViewport::smallSolidProductionTransaction()
     sizeView.endStroke(q.x(),q.y(),1); QVERIFY(sizeHistory.canUndo()); sizeHistory.undo();
     QCOMPARE(sizeLayer->tiles().pixel({95,31}).value_or(0),0U);
     sizeHistory.redo(); QCOMPARE(sizeLayer->tiles().pixel({95,31}).value_or(0),thick);
+    // A high-resolution coverage allocation can fail after the first piece.
+    // The production history transaction must roll back all partial paint.
+    brush.setPressureSize(0);
+    const QPointF failA=view.documentToViewport(20.25,115.25), failZ=view.documentToViewport(100.25,115.25);
+    auto budget=doc.layers()->documentBudget(); const auto oldLimit=budget->limit();
+    QSignalSpy errors(&view,&CanvasViewport::strokeError);
+    QVERIFY(view.beginStroke(failA.x(),failA.y(),1,&brush,Qt::red));
+    QVERIFY(budget->setLimit(budget->usedBytes())); view.continueStroke(failZ.x(),failZ.y(),1);
+    QVERIFY(budget->setLimit(oldLimit));
+    QCOMPARE(errors.size(),1); QCOMPARE(layer->tiles().pixel({20,115}).value_or(0),0U);
+    QCOMPARE(layer->tiles().pixel({40,31}).value_or(0),during);
 }
 
 // Software event-to-composited-frame timing, not physical input-to-photon.
