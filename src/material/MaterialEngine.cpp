@@ -2145,8 +2145,8 @@ SparseTileStore::WriteResult MaterialDab::apply(MaterialTileStore& store,
     const double carriedMass = reservoir.batch().totalMass();
     const double waterFraction = carriedMass > 0 ? reservoir.batch().water / carriedMass : 0.0;
     const TilePoint centerTilePoint{
-        clampPixelEdge(std::round(centerX), 0, geometry.width() - 1),
-        clampPixelEdge(std::round(centerY), 0, geometry.height() - 1)};
+        clampPixelEdge(std::round(centerX), geometry.left(), geometry.right() - 1),
+        clampPixelEdge(std::round(centerY), geometry.top(), geometry.bottom() - 1)};
     const auto* centerPrior = store.findCell(centerTilePoint);
     const double priorCenterWet = (centerPrior && !centerPrior->empty())
         ? double(centerPrior->wetness) * (1.0 - double(centerPrior->drying))
@@ -3018,9 +3018,9 @@ bool MaterialStroke::stamp(MaterialSample sample)
     const BrushDefinition adjusted = speedAdjustedBrush(m_brush, sample.input.speed);
     const auto& geometry = m_surfacePixels ? m_surfacePixels->geometry() : m_surfaceMaterial->geometry();
     const double reach = std::max(m_brush.size, adjusted.size) * 4.0 + 1.0;
-    if (sample.x < -reach || sample.y < -reach
-        || sample.x > double(geometry.width()) + reach
-        || sample.y > double(geometry.height()) + reach)
+    if (sample.x < double(geometry.left()) - reach || sample.y < double(geometry.top()) - reach
+        || sample.x > double(geometry.right()) + reach
+        || sample.y > double(geometry.bottom()) + reach)
         return true;
     const auto result = m_eraseMaterial
         ? eraseMaterialDab(adjusted, sample)
@@ -3080,8 +3080,8 @@ bool MaterialStroke::extend(MaterialSample sample)
     const double reach = std::max(m_brush.size,
         speedAdjustedBrush(m_brush, sample.input.speed).size) * 4.0 + 1.0;
     double enter = 0.0, leave = 1.0;
-    if (!clipAxis(m_previous.x, dx, -reach, double(geometry.width()) + reach, enter, leave)
-        || !clipAxis(m_previous.y, dy, -reach, double(geometry.height()) + reach, enter, leave)) {
+    if (!clipAxis(m_previous.x, dx, double(geometry.left()) - reach, double(geometry.right()) + reach, enter, leave)
+        || !clipAxis(m_previous.y, dy, double(geometry.top()) - reach, double(geometry.bottom()) + reach, enter, leave)) {
         m_previous = sample;
         return true;
     }

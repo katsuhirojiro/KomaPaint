@@ -1413,8 +1413,38 @@ void materialRotationWrapMatchesUnwrappedRaster()
         CHECK(wrapped.pixel({x,y}) == unwrapped.pixel({x,y}));
 }
 
+// Translating identical material and input across document zero must not
+// change pickup, deposition, reservoir state, or clipping of a valid stroke.
+static void signedMaterialStrokeTranslation()
+{
+    PigmentLibrary pigments; MaterialEngine engine(pigments);
+    auto presets=defaultBrushDefinitions();
+    auto it=std::find_if(presets.begin(),presets.end(),[](const auto& b){return b.id=="watercolour-wash";});
+    CHECK(it!=presets.end()); if(it==presets.end()) return;
+    auto brush=*it; brush.size=12; brush.nominalSize=12;
+    brush.toothResponse=0; brush.granulationResponse=0; brush.textureStrength=0;
+    MaterialTileStore negative(-512,-512,256,256,32), positive(256,256,32);
+    const TilePoint n{-470,-470}, p{42,42};
+    CHECK(negative.setBatch(n,brush.initialPaint)==MaterialTileStore::Result::Changed);
+    CHECK(positive.setBatch(p,brush.initialPaint)==MaterialTileStore::Result::Changed);
+    BrushReservoir rn(brush.effectiveReservoirCapacity()), rp(brush.effectiveReservoirCapacity());
+    MaterialStroke a(negative,brush,rn,engine,watercolourProfile(),coldPressedPaper());
+    MaterialStroke b(positive,brush,rp,engine,watercolourProfile(),coldPressedPaper());
+    MaterialSample na{-470.25,-470.25,{.8,.2,.1,0}}, nz{-390.25,-418.75,{.65,.4,.15,0}};
+    MaterialSample pa=na, pz=nz; pa.x+=512; pa.y+=512; pz.x+=512; pz.y+=512;
+    CHECK(a.begin(na)); CHECK(b.begin(pa)); CHECK(a.end(nz)); CHECK(b.end(pz));
+    CHECK(!a.failed() && !b.failed());
+    CHECK(rn.batch().totalMass()==rp.batch().totalMass());
+    for(int y=0;y<192;++y) for(int x=0;x<192;++x) {
+        if(negative.cellAt({x-512,y-512})!=positive.cellAt({x,y})) {
+            std::cerr << "FAIL signed material translation at " << x << "," << y << '\n'; ++failures; return;
+        }
+    }
+}
+
 int main()
 {
+    signedMaterialStrokeTranslation();
     {
         MaterialTileStore store(32,32);
         const auto initial=store.geometry().bounds();
