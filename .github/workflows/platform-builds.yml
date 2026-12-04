@@ -397,6 +397,7 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
             -DKOMAPAINT_BUILD_TESTS=${{ (inputs.macos_tests_only || inputs.macos_ui_diagnostic_only) && 'ON' || 'OFF' }} \
+            -DKOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=${{ inputs.macos_tests_only && 'ON' || 'OFF' }} \
             -DKOMAPAINT_ENABLE_WARNINGS=ON
 
       - name: Build

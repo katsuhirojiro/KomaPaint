@@ -746,14 +746,14 @@ jobs:
           $flags = @(if ('${{ inputs.fidelity_asan }}' -eq 'true') { '-DCMAKE_BUILD_TYPE=Release'; '-DCMAKE_CXX_FLAGS=/fsanitize=address /Zi'; '-DCMAKE_EXE_LINKER_FLAGS=/INCREMENTAL:NO' } else { '-DCMAKE_BUILD_TYPE=Release' })
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
-          $configure = & cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" @flags -DKOMAPAINT_BUILD_TESTS=ON 2>&1 | Out-String
+          $configure = & cmake -S . -B build -G Ninja "-DCMAKE_PREFIX_PATH=$qt" @flags -DKOMAPAINT_BUILD_TESTS=ON -DKOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=ON 2>&1 | Out-String
           $status = $LASTEXITCODE; Write-Host $configure
           if ($status -ne 0) {
             $message = $configure.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
             if ($message.Length -gt 3500) { $message=$message.Substring($message.Length-3500) }
             Write-Host "::error title=Fidelity configure::$message"; exit $status
           }
-          $build = & cmake --build build --target test_stroke_fidelity test_continuous_negative test_sampled_span_coverage test_span_stroke --parallel 3 2>&1 | Out-String
+          $build = & cmake --build build --target test_stroke_fidelity test_continuous_negative test_sampled_span_coverage test_span_stroke test_canvas_viewport --parallel 3 2>&1 | Out-String
           $status = $LASTEXITCODE; Write-Host $build
           if ($status -ne 0) {
             $message = $build.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
@@ -765,6 +765,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
+          $env:PATH = (Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64\bin') + ';' + $env:PATH
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $viewport = & build/tests/bin/test_canvas_viewport.exe experimentalInkTransaction 2>&1 | Out-String
+          $viewportStatus=$LASTEXITCODE; Write-Host $viewport
+          if ($viewportStatus -ne 0) { Write-Host "::error title=Windows experimental canvas transaction::$viewport"; exit $viewportStatus }
           foreach ($test in @('test_sampled_span_coverage','test_span_stroke')) {
             & "build/tests/bin/$test.exe"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
