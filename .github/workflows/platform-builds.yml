@@ -136,7 +136,7 @@ jobs:
               exit "$test_status"
             fi
             if [ "$test" = test_stroke_fidelity ]; then
-              echo "::notice title=Coverage comparison::$(grep 'same-polyline\|same-trajectory\|production small solid' targeted-test.log | tr '\n' ' ')"
+              echo "::notice title=Coverage comparison::$(grep 'same-polyline\|same-trajectory\|production small solid\|horizontal edge opacity' targeted-test.log | tr '\n' ' ')"
             fi
             if [ "$test" = test_canvas_viewport ]; then
               echo "::notice title=Small solid software event-to-frame::$(grep 'MEASURE small_solid' targeted-test.log | tr '\n' ' ')"

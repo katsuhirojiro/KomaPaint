@@ -456,6 +456,24 @@ static void smallCoverageOracle() {
           CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
         for(int y=-25;y<5;++y) for(int x=-15;x<8;++x) CHECK(curved.pixel({x,y})==linear.pixel({x,y}));
     }
+    // A horizontal edge has known fractional coverage: report its spatial
+    // variation and assert that event spacing does not modulate opacity.
+    {
+        BrushDefinition b; b.size=2; b.pressureOpacity=0;
+        SparseTileStore old(-32,-32,64,64,16), precise(-32,-32,64,64,16);
+        const InputSample a{-20.25,.25}, z{20.25,.25};
+        { BrushStroke st(old,b); CHECK(st.begin(a)); CHECK(st.end(z)); }
+        { ContinuousInkStroke st(precise,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+          CHECK(st.begin(a)); CHECK(st.extend({-16.05,.25})); CHECK(st.extend({-2.15,.25})); CHECK(st.end(z)); }
+        int oldMin=255,oldMax=0,newMin=255,newMax=0;
+        for(int x=-16;x<16;++x) {
+            const int o=int(old.pixel({x,1}).value_or(0)>>24), n=int(precise.pixel({x,1}).value_or(0)>>24);
+            oldMin=std::min(oldMin,o); oldMax=std::max(oldMax,o); newMin=std::min(newMin,n); newMax=std::max(newMax,n);
+            CHECK((precise.pixel({x,0}).value_or(0)>>24)==255);
+        }
+        std::printf("horizontal edge opacity old=%d..%d continuous=%d..%d expected=64\n",oldMin,oldMax,newMin,newMax);
+        CHECK(newMin==64 && newMax==64);
+    }
     // The larger mask is charged to the document budget, including failure
     // before any tile is painted, and is released with the stroke.
     {
