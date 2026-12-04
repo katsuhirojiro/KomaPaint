@@ -2716,7 +2716,9 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
     scrollIntoView(mixerTabBtn);
     QTest::mouseMove(app.window, centre(mixerTabBtn));
     const QPoint pressAt=centre(mixerTabBtn);
-    qInfo() << "MAC_TEST_DIAG before press" << pressAt << "grabber" << app.window->mouseGrabberItem();
+    qInfo() << "MAC_TEST_DIAG before press" << pressAt << "grabber" << app.window->mouseGrabberItem()
+            << "add button hover" << addToMixerBtn->property("hovered")
+            << "focus" << addToMixerBtn->hasActiveFocus() << "reason" << addToMixerBtn->property("focusReason");
     QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
     qInfo() << "MAC_TEST_DIAG after press" << "grabber" << app.window->mouseGrabberItem()
             << "button down" << mixerTabBtn->property("down") << "new centre" << centre(mixerTabBtn);
@@ -2726,7 +2728,8 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
             if (child->isVisible()) qInfo() << "MAC_TEST_DIAG overlay child" << child->objectName()
                 << child->metaObject()->className() << "bounds" << child->position() << child->size()
                 << "contains" << child->contains(p) << "parentObject" << child->parent()
-                << "modal" << child->property("modal");
+                << "modal" << child->property("modal")
+                << "popup text" << (child->parent() ? child->parent()->property("text") : QVariant());
         }
     }
     QTest::mouseRelease(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
