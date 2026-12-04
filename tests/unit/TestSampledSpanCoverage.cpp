@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <random>
+#include <limits>
 using komapaint::drawing::SampledSpanCoverage;
 int main() {
     std::mt19937_64 rng(0x21ca074d);
@@ -30,6 +31,20 @@ int main() {
                     return 1;
                 }
             }
+        }
+    }
+    // Huge valid document coordinates bypass quarter-index multiplication and
+    // stay on scalar coverage rather than overflowing temporary span indices.
+    const auto min=std::numeric_limits<std::int64_t>::min();
+    const auto max=std::numeric_limits<std::int64_t>::max();
+    for (auto base : {min,max-8}) {
+        SampledSpanCoverage geom{double(base),double(base),4,0,0,0};
+        SampledSpanCoverage::Row row(geom,base,base,base+4);
+        for(auto x=base;x<base+4;++x) {
+            std::uint16_t reference=0;
+            for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx)
+                if(geom.contains(x,base,sx,sy)) reference|=std::uint16_t(1u<<(sy*4+sx));
+            if (row.mask(x)!=reference) return 3;
         }
     }
     std::puts("sampled span coverage matches scalar geometry");
