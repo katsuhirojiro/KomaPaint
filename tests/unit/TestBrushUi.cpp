@@ -2720,6 +2720,15 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
     QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
     qInfo() << "MAC_TEST_DIAG after press" << "grabber" << app.window->mouseGrabberItem()
             << "button down" << mixerTabBtn->property("down") << "new centre" << centre(mixerTabBtn);
+    if (auto* grabber=app.window->mouseGrabberItem()) {
+        for (auto* child:grabber->childItems()) {
+            const auto p=child->mapFromScene(pressAt);
+            if (child->isVisible()) qInfo() << "MAC_TEST_DIAG overlay child" << child->objectName()
+                << child->metaObject()->className() << "bounds" << child->position() << child->size()
+                << "contains" << child->contains(p) << "parentObject" << child->parent()
+                << "modal" << child->property("modal");
+        }
+    }
     QTest::mouseRelease(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
     QCoreApplication::processEvents();
     if (colorPanel->property("activeTab").toInt()!=1) {
