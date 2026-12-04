@@ -456,6 +456,16 @@ static void smallCoverageOracle() {
           CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
         for(int y=-25;y<5;++y) for(int x=-15;x<8;++x) CHECK(curved.pixel({x,y})==linear.pixel({x,y}));
     }
+    // The larger mask is charged to the document budget, including failure
+    // before any tile is painted, and is released with the stroke.
+    {
+        auto budget=std::make_shared<DocumentMemoryBudget>(12000,nullptr);
+        SparseTileStore limited(64,64,16); CHECK(limited.setDocumentBudget(budget));
+        BrushDefinition b; b.size=2; b.pressureOpacity=0;
+        { ContinuousInkStroke st(limited,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(!st.begin({10.25,10.25})); CHECK(st.failureReason()==SparseTileStore::WriteResult::DocumentMemoryLimit); }
+        CHECK(budget->usedBytes()==0); CHECK(limited.allocatedTiles()==0);
+    }
     // Varying radius, including a stationary pressure update and a sharp turn.
     BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
     std::vector<InputSample> p{{-15.,-5.,.2},{0.,-5.,1.},{0.,-5.,.3},{0.,12.,.8}};
@@ -559,7 +569,19 @@ static void productionSmallSolidCoverage() {
     // No silent substitution for brushes with opacity, pressure or native
     // evaluator behavior. The old route remains selectable even when eligible.
     b.pressureOpacity=1; drawing::DocumentStroke pressure(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
-    CHECK(!pressure.usesContinuousInk()); b.pressureOpacity=0; b.opacity=.5;
+    CHECK(!pressure.usesContinuousInk());
+    // At half pressure the legacy source-over model can accumulate opacity
+    // along the same stroke. A flat 50% swept union would not preserve it.
+    {
+        SparseTileStore ref(128,128,16), opt(128,128,16);
+        drawing::DocumentStroke one(ref,doc,b,9,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,false);
+        drawing::DocumentStroke two(opt,doc,b,9,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+        InputSample a{15.25,40.25,.5}, z{110.25,40.25,.5};
+        CHECK(!two.usesContinuousInk()); CHECK(one.begin(a)); CHECK(two.begin(a)); CHECK(one.end(z)); CHECK(two.end(z));
+        CHECK((ref.pixel({50,40}).value_or(0)>>24)>128);
+        for(int y=38;y<43;++y) for(int x=10;x<115;++x) CHECK(ref.pixel({x,y})==opt.pixel({x,y}));
+    }
+    b.pressureOpacity=0; b.opacity=.5;
     drawing::DocumentStroke translucent(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!translucent.usesContinuousInk()); b.opacity=1; b.pressureSize=1;
     drawing::DocumentStroke pressureSize(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
