@@ -835,8 +835,8 @@ jobs:
             $escaped = $output.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
             Write-Host "::notice title=Historical $mode exit $status::$escaped"
             if ($mode -eq 'baseline') {
-              $asm = Get-ChildItem -Path old-build -Filter 'BrushEngine.asm' -Recurse | Select-Object -First 1
-              if ($asm) { Copy-Item $asm.FullName "$env:RUNNER_TEMP\historical-BrushEngine.asm" }
+              $asm = Get-ChildItem -Path . -Filter '*BrushEngine*' -Recurse -File | Where-Object { $_.Extension -in @('.asm','.cod') } | Select-Object -First 1
+              if ($asm) { Write-Host "Listing: $($asm.FullName)"; Copy-Item $asm.FullName "$env:RUNNER_TEMP\historical-BrushEngine.asm" }
               else { Write-Host '::warning title=Assembly diagnostic::Historical assembly listing not found' }
             }
             if ($mode -eq 'fixed' -and $status -ne 0) { exit $status }
