@@ -767,8 +767,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $env:PATH = (Join-Path $env:RUNNER_TEMP 'qt\6.8.3\msvc2022_64\bin') + ';' + $env:PATH
           $env:QT_QPA_PLATFORM = 'offscreen'
-          $viewport = & build/tests/bin/test_canvas_viewport.exe experimentalInkTransaction 2>&1 | Out-String
-          $viewportStatus=$LASTEXITCODE; Write-Host $viewport
+          $viewportFile=Join-Path $env:RUNNER_TEMP 'viewport-experimental.txt'
+          & build/tests/bin/test_canvas_viewport.exe experimentalInkTransaction -o "$viewportFile,txt"
+          $viewportStatus=$LASTEXITCODE
+          $viewport = if (Test-Path $viewportFile) { Get-Content $viewportFile -Raw } else { 'Missing Qt test report' }
+          Write-Host $viewport
           if ($viewportStatus -ne 0) { Write-Host "::error title=Windows experimental canvas transaction::$viewport"; exit $viewportStatus }
           if ($viewport -notmatch 'PASS\s*:\s*TestCanvasViewport::experimentalInkTransaction\(scalar\)' -or
               $viewport -notmatch 'PASS\s*:\s*TestCanvasViewport::experimentalInkTransaction\(spans\)') {
