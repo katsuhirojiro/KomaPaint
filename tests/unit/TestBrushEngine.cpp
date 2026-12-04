@@ -270,7 +270,59 @@ static void testCausalCurveRaster()
         CHECK(preserved->pixel({x,y}) == original->pixel({x,y}));
 }
 
+struct RotatedCaptureProbe { int calls=0, failAt=0; };
+static SparseTileStore::CaptureResult rotatedCapture(void* context, TilePoint, bool,
+                                                      std::span<const std::uint32_t>) noexcept {
+    auto& probe=*static_cast<RotatedCaptureProbe*>(context);
+    return ++probe.calls==probe.failAt ? SparseTileStore::CaptureResult::AllocationFailed
+                                      : SparseTileStore::CaptureResult::Ready;
+}
+
+// Reference is the original full-row production path. Compare after every
+// rotated dab, including signed tile boundaries, partial clipping, pressure,
+// different tip aspect ratios and overlapping opaque colours.
+static void testRotatedRowCullingPixelExact() {
+    SparseTileStore fast(-256,-256,512,512,64), reference(-256,-256,512,512,64);
+    int changesFast=0, changesReference=0;
+    fast.setChangeCallback(countCallback,&changesFast); reference.setChangeCallback(countCallback,&changesReference);
+    std::uint32_t seed=0x3a5e129bU;
+    auto next=[&]() { seed=seed*1664525U+1013904223U; return seed; };
+    for(int i=0;i<160;++i) {
+        BrushDefinition b; b.size=128+(next()%273); b.hardness=1; b.pressureOpacity=0;
+        b.aspectRatio=1.+(next()%301)/100.; b.angleRadians=(int(next()%1257)-628)/100.;
+        if(b.angleRadians==0) b.angleRadians=.00001;
+        b.color=0xff000000U | (next()&0xffffffU); b.pressureSize=(i%3==0)?1.:0.;
+        InputSample p; p.x=(int(next()%800)-400)+.125*(next()%8);
+        p.y=(int(next()%800)-400)+.125*(next()%8); p.pressure=.25+(next()%76)/100.; p.hasPressure=true;
+        auto ref=b; ref.optimizeRotatedRows=false;
+        CHECK(BrushRasterizer::dab(fast,b,p)==BrushRasterizer::dab(reference,ref,p));
+        CHECK(fast.dirtyVersion()==reference.dirtyVersion() && changesFast==changesReference);
+        CHECK(fast.allocatedTiles()==reference.allocatedTiles());
+        for(auto tile:fast.allocatedTilePoints()) {
+            auto a=fast.tilePixels(tile), z=reference.tilePixels(tile);
+            CHECK(a.size()==z.size() && std::equal(a.begin(),a.end(),z.begin()));
+        }
+    }
+    // A failed tile capture must occur at the same point as the reference;
+    // both callers retain identical partial state for their transaction owner
+    // to roll back, with no hidden notification or extra tile capture.
+    for(int failAt : {1,3,7,15}) {
+        SparseTileStore a(-256,-256,512,512,64), z(-256,-256,512,512,64);
+        RotatedCaptureProbe x{0,failAt}, y{0,failAt};
+        a.setBeforeChange(rotatedCapture,&x); z.setBeforeChange(rotatedCapture,&y);
+        BrushDefinition b; b.size=400; b.angleRadians=.7; b.aspectRatio=3.; b.pressureOpacity=0;
+        auto ref=b; ref.optimizeRotatedRows=false; InputSample p; p.x=-1.375; p.y=2.625;
+        CHECK(BrushRasterizer::dab(a,b,p)==BrushRasterizer::dab(z,ref,p));
+        CHECK(x.calls==y.calls && a.dirtyVersion()==z.dirtyVersion() && a.allocatedTiles()==z.allocatedTiles());
+        for(auto tile:a.allocatedTilePoints()) {
+            auto one=a.tilePixels(tile), two=z.tilePixels(tile);
+            CHECK(one.size()==two.size() && std::equal(one.begin(),one.end(),two.begin()));
+        }
+    }
+}
+
 int main() {
+    testRotatedRowCullingPixelExact();
     testSaturatedOverlapIsPixelExact();
     testResampledSensors();
     testCausalCurveRaster();

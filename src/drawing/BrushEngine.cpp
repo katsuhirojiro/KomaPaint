@@ -467,6 +467,10 @@ SparseTileStore::WriteResult BrushRasterizer::dab(SparseTileStore& store, const 
         !(bitmap && b.bitmapColour) && !b.pixelMask;
     const std::uint32_t saturatedColor = 0xff000000U | (b.color & 0x00ffffffU);
     const std::size_t tileStride = static_cast<std::size_t>(g.tileSize());
+    const bool clipRotatedRow = b.optimizeRotatedRows && !bitmap && hasRotation &&
+        b.tip == BrushTip::Round && softness == 0.0 && !b.textureGates && skipSaturatedPixel &&
+        radius >= 64.0 && radiusPlusHalf <= 2048.0 && aspectX <= 4.0 && aspectY <= 4.0 &&
+        std::abs(p.x) <= 1000000000.0 && std::abs(p.y) <= 1000000000.0;
 
     // Inside this radius a hard tip is fully covered, so the square root is only
     // needed on the antialiased rim. The inner test is exact: (radiusPlusHalf -
@@ -572,6 +576,21 @@ SparseTileStore::WriteResult BrushRasterizer::dab(SparseTileStore& store, const 
                     const double hi = p.x + halfSpan - 0.5;
                     rowBegin = clampPixelEdge(std::ceil(lo) - 1.0, x0, x1);
                     rowEnd = clampPixelEdge(std::floor(hi) + 2.0, x0, x1);
+                } else if (clipRotatedRow) [[unlikely]] {
+                    // Solve the rotated ellipse's horizontal extent with a
+                    // deliberately expanded radius; the unchanged per-pixel
+                    // coverage test remains authoritative. Extreme numerical
+                    // ranges retain the original full-row route.
+                    const double ax2=aspectX*aspectX, ay2=aspectY*aspectY;
+                    const double a=cosA*cosA*ax2 + sinA*sinA*ay2;
+                    const double cross=cosA*sinA*(ay2-ax2)*dy;
+                    const double c=dy*dy*(sinA*sinA*ax2+cosA*cosA*ay2)
+                        - (radiusPlusHalf+2.0)*(radiusPlusHalf+2.0);
+                    const double discriminant=cross*cross-a*c;
+                    if (discriminant <= 0.0) continue;
+                    const double centre=-cross/a, halfSpan=std::sqrt(discriminant)/a;
+                    rowBegin = clampPixelEdge(std::ceil(p.x + centre - halfSpan - 0.5) - 1.0, x0, x1);
+                    rowEnd = clampPixelEdge(std::floor(p.x + centre + halfSpan - 0.5) + 2.0, x0, x1);
                 }
                 for (std::int64_t x = rowBegin; x < rowEnd; ++x) {
                     const std::size_t idx = lyOffset + static_cast<std::size_t>(x - tileOriginX);

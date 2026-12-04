@@ -44,6 +44,7 @@ struct BrushDefinition {
     double hardness = 1;          // 1 = crisp edge; 0 = fades from the centre to the rim
     bool antialias = true;        // false = hard one-bit coverage on the tip rim
     bool reconstructCurves = true; // causal, bounded interpolation for eligible round tips
+    bool optimizeRotatedRows = true; // internal exact-output row culling; false retains full-row reference
     bool erase = false;           // remove paint from the layer instead of depositing colour
 
     // Tip geometry & directionality
