@@ -569,6 +569,28 @@ static void smallCoverageOracle() {
         std::printf("pressure-size 16x oracle old=%lld candidate=%lld\n",errorOld,errorHigh);
         CHECK(errorHigh<errorOld);
     }
+    // Irregular curved polyline and pressure reversals across the diameter
+    // floor: subdivision of each identical received segment must not change
+    // the coverage or drop its sharp corner.
+    {
+        BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
+        const std::vector<InputSample> p{{-19.3,-14.7,0.},{-5.1,3.2,1.},{7.8,-8.6,.03},{19.2,9.4,.87},{19.2,9.4,1.}};
+        SparseTileStore sparse(-32,-32,64,64,16), dense(-32,-32,64,64,16);
+        { ContinuousInkStroke st(sparse,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(p[0])); for(std::size_t i=1;i<p.size();++i) CHECK(st.extend(p[i])); CHECK(st.end(p.back())); }
+        { ContinuousInkStroke st(dense,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(p[0])); for(std::size_t i=1;i<p.size();++i) for(int j=1;j<=12;++j) {
+              const double t=j/12.; InputSample q=p[i]; q.x=p[i-1].x+(p[i].x-p[i-1].x)*t;
+              q.y=p[i-1].y+(p[i].y-p[i-1].y)*t; q.pressure=p[i-1].pressure+(p[i].pressure-p[i-1].pressure)*t;
+              CHECK(st.extend(q)); } CHECK(st.end(p.back())); }
+        int mismatch=0; long long diff=0;
+        for(int y=-25;y<20;++y) for(int x=-25;x<25;++x) {
+            const auto a=sparse.pixel({x,y}).value_or(0),z=dense.pixel({x,y}).value_or(0);
+            mismatch+=a!=z; diff+=std::abs(int(a>>24)-int(z>>24));
+        }
+        std::printf("pressure-size irregular corners sparse-vs-dense mismatch=%d alpha-diff=%lld\n",mismatch,diff);
+        CHECK(mismatch==0); CHECK((sparse.pixel({-5,3}).value_or(0)>>24)>0);
+    }
     // Varying radius, including a stationary pressure update and a sharp turn.
     BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
     std::vector<InputSample> p{{-15.,-5.,.2},{0.,-5.,1.},{0.,-5.,.3},{0.,12.,.8}};
