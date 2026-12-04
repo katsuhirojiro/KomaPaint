@@ -305,3 +305,8 @@ target_link_libraries(test_transform_session PRIVATE komapaint::app)
 komapaint_add_test(test_transform_viewport TestTransformViewport.cpp)
 target_link_libraries(test_transform_viewport PRIVATE komapaint::app Qt6::Widgets Qt6::Quick)
 
+
+add_executable(test_continuous_negative TestContinuousNegative.cpp)
+target_link_libraries(test_continuous_negative PRIVATE komapaint::drawing)
+set_target_properties(test_continuous_negative PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
+add_test(NAME test_continuous_negative COMMAND test_continuous_negative)
