@@ -761,6 +761,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
+          $env:KOMAPAINT_DIAG_SWEEP='1'
           $minimal = & build/tests/bin/test_continuous_negative.exe 2>&1 | Out-String
           $minimalStatus = $LASTEXITCODE
           Write-Host "::notice title=Negative stroke minimal test::$minimal status=$minimalStatus"

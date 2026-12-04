@@ -3,6 +3,8 @@
 #include "core/FastRounding.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -1213,6 +1215,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/16);
                 const auto result=m_store.setPixel({x,y},next);
                 if (result!=SparseTileStore::WriteResult::Changed && result!=SparseTileStore::WriteResult::Unchanged) {
+                    if (std::getenv("KOMAPAINT_DIAG_SWEEP")) std::fprintf(stderr,"sweep write failed x=%lld y=%lld before=%08x mask=%04x next=%08x reason=%d\n",(long long)x,(long long)y,before,unsigned(combined),next,int(result));
                     m_failure=result; break;
                 }
                 cell.before=before; cell.mask=combined;
