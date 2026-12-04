@@ -1225,6 +1225,12 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
             bool cacheValid=false;
             for (auto x=left;x<right;++x) {
                 if (x>=coveredLeft && x<coveredRight) { x=coveredRight-1; continue; }
+                if (m_algorithm==CoverageAlgorithm::Scanline) {
+                    if (!spanRow) spanRow.emplace(geometry,y,left,right);
+                    if (!geometry.valid()) { m_failure=SparseTileStore::WriteResult::InvalidPixel; break; }
+                    if (x>=runEnd) runUsable=spanRow->run(x,right,runMask,runEnd);
+                    if (runUsable && runMask==0) { x=runEnd-1; continue; }
+                }
                 const TilePoint key{chunkIndex(x),chunkIndex(y)};
                 if (!cacheValid || !(key==cachedKey)) {
                     cachedKey=key; cacheValid=true;
@@ -1245,8 +1251,6 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                 }
                 std::uint16_t mask=0;
                 if (m_algorithm==CoverageAlgorithm::Scanline) {
-                    if (!spanRow) spanRow.emplace(geometry,y,left,right);
-                    if (x>=runEnd) runUsable=spanRow->run(x,right,runMask,runEnd);
                     mask=runUsable ? runMask : spanRow->mask(x);
                     if (!geometry.valid()) m_failure=SparseTileStore::WriteResult::InvalidPixel;
                 } else {

@@ -213,3 +213,9 @@ The coverage-only harness now alternates renderer order per repeat. A later
 run on the same sandbox reported scalar/span 2.263/2.376, 4.479/3.777,
 62.095/21.703 and 483.540/99.518 ms (2, 8, 64, 200 px). These remain isolated
 whole-rectangle coverage numbers, not end-to-end savings.
+
+A later scanline variant (`results/span-empty-run-comparison.txt`) skips
+zero-coverage runs before chunk lookups. In its interleaved 200-event 200 px
+curve run, dab/scalar/span medians were 1.711/28.108/28.883 ms. The full
+matrix and output hashes are retained; despite this improvement to the
+candidate, large-stroke performance still fails the objective.

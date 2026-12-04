@@ -1,0 +1,144 @@
+shape=straight events=20 size=2 mode=dab median_ms=0.080 range_ms=0.077..0.105 peak_bytes=262144 artwork_bytes=262144 hash=d66a64ead81af0f6
+shape=straight events=20 size=2 mode=swept median_ms=0.041 range_ms=0.040..0.042 peak_bytes=311800 artwork_bytes=262144 hash=67491fde1e1af0f6
+shape=straight events=20 size=2 mode=span median_ms=0.049 range_ms=0.048..0.075 peak_bytes=311800 artwork_bytes=262144 hash=67491fde1e1af0f6
+shape=straight events=20 size=8 mode=dab median_ms=0.049 range_ms=0.047..0.050 peak_bytes=262144 artwork_bytes=262144 hash=4fe7f8d4721af0f6
+shape=straight events=20 size=8 mode=swept median_ms=0.097 range_ms=0.096..0.100 peak_bytes=311800 artwork_bytes=262144 hash=b9c1dfdda51af0f6
+shape=straight events=20 size=8 mode=span median_ms=0.131 range_ms=0.131..0.146 peak_bytes=311800 artwork_bytes=262144 hash=b9c1dfdda51af0f6
+shape=straight events=20 size=64 mode=dab median_ms=0.102 range_ms=0.100..0.138 peak_bytes=262144 artwork_bytes=262144 hash=f989431c2e1af0f6
+shape=straight events=20 size=64 mode=swept median_ms=0.854 range_ms=0.841..0.877 peak_bytes=369732 artwork_bytes=262144 hash=5f099946be1af0f6
+shape=straight events=20 size=64 mode=span median_ms=1.041 range_ms=1.033..1.105 peak_bytes=369732 artwork_bytes=262144 hash=5f099946be1af0f6
+shape=straight events=20 size=200 mode=dab median_ms=0.463 range_ms=0.456..0.490 peak_bytes=1048576 artwork_bytes=1048576 hash=4b4a359295519d53
+shape=straight events=20 size=200 mode=swept median_ms=4.317 range_ms=4.290..5.879 peak_bytes=1553412 artwork_bytes=1048576 hash=f6fa86b35c519d53
+shape=straight events=20 size=200 mode=span median_ms=4.246 range_ms=4.215..4.261 peak_bytes=1553412 artwork_bytes=1048576 hash=f6fa86b35c519d53
+shape=straight events=200 size=2 mode=dab median_ms=0.795 range_ms=0.773..0.830 peak_bytes=786432 artwork_bytes=786432 hash=0a1592e7e4592cb9
+shape=straight events=200 size=2 mode=swept median_ms=0.407 range_ms=0.401..0.441 peak_bytes=1117472 artwork_bytes=786432 hash=354bf2bf38592cb9
+shape=straight events=200 size=2 mode=span median_ms=0.497 range_ms=0.477..0.505 peak_bytes=1117472 artwork_bytes=786432 hash=354bf2bf38592cb9
+shape=straight events=200 size=8 mode=dab median_ms=0.466 range_ms=0.461..0.483 peak_bytes=786432 artwork_bytes=786432 hash=5d080ad2d0592cb9
+shape=straight events=200 size=8 mode=swept median_ms=0.955 range_ms=0.950..0.980 peak_bytes=1117472 artwork_bytes=786432 hash=7730da6ff5592cb9
+shape=straight events=200 size=8 mode=span median_ms=1.302 range_ms=1.283..1.346 peak_bytes=1117472 artwork_bytes=786432 hash=7730da6ff5592cb9
+shape=straight events=200 size=64 mode=dab median_ms=0.820 range_ms=0.795..0.863 peak_bytes=786432 artwork_bytes=786432 hash=186ffae3b7592cb9
+shape=straight events=200 size=64 mode=swept median_ms=6.948 range_ms=6.902..7.148 peak_bytes=1316096 artwork_bytes=786432 hash=dc863d6fda592cb9
+shape=straight events=200 size=64 mode=span median_ms=9.224 range_ms=9.144..9.479 peak_bytes=1316096 artwork_bytes=786432 hash=dc863d6fda592cb9
+shape=straight events=200 size=200 mode=dab median_ms=1.987 range_ms=1.684..2.128 peak_bytes=2097152 artwork_bytes=2097152 hash=adeb6d7541a346e7
+shape=straight events=200 size=200 mode=swept median_ms=26.581 range_ms=26.116..26.752 peak_bytes=3719248 artwork_bytes=2097152 hash=6a997bc0c8a346e7
+shape=straight events=200 size=200 mode=span median_ms=29.377 range_ms=29.341..29.547 peak_bytes=3719248 artwork_bytes=2097152 hash=6a997bc0c8a346e7
+shape=straight events=600 size=2 mode=dab median_ms=2.560 range_ms=2.545..2.601 peak_bytes=2097152 artwork_bytes=2097152 hash=88565db8c973c1e3
+shape=straight events=600 size=2 mode=swept median_ms=1.524 range_ms=1.492..1.581 peak_bytes=3057168 artwork_bytes=2097152 hash=640082db1d73c1e3
+shape=straight events=600 size=2 mode=span median_ms=1.757 range_ms=1.739..1.804 peak_bytes=3057168 artwork_bytes=2097152 hash=640082db1d73c1e3
+shape=straight events=600 size=8 mode=dab median_ms=1.609 range_ms=1.598..1.630 peak_bytes=2097152 artwork_bytes=2097152 hash=0858c6871973c1e3
+shape=straight events=600 size=8 mode=swept median_ms=3.134 range_ms=3.114..3.145 peak_bytes=3057168 artwork_bytes=2097152 hash=d5d5af0bbc73c1e3
+shape=straight events=600 size=8 mode=span median_ms=4.142 range_ms=4.133..4.170 peak_bytes=3057168 artwork_bytes=2097152 hash=d5d5af0bbc73c1e3
+shape=straight events=600 size=64 mode=dab median_ms=2.430 range_ms=2.391..2.607 peak_bytes=2097152 artwork_bytes=2097152 hash=6fe4a2fa4c73c1e3
+shape=straight events=600 size=64 mode=swept median_ms=20.530 range_ms=20.433..20.927 peak_bytes=3570280 artwork_bytes=2097152 hash=bd30d8c62773c1e3
+shape=straight events=600 size=64 mode=span median_ms=27.353 range_ms=27.054..27.437 peak_bytes=3570280 artwork_bytes=2097152 hash=bd30d8c62773c1e3
+shape=straight events=600 size=200 mode=dab median_ms=4.512 range_ms=4.448..4.827 peak_bytes=4194304 artwork_bytes=4194304 hash=860a1613f63412b3
+shape=straight events=600 size=200 mode=swept median_ms=73.574 range_ms=73.144..73.709 peak_bytes=8315752 artwork_bytes=4194304 hash=3dc90c3e0f3412b3
+shape=straight events=600 size=200 mode=span median_ms=82.351 range_ms=81.966..82.858 peak_bytes=8315752 artwork_bytes=4194304 hash=3dc90c3e0f3412b3
+shape=curve events=20 size=2 mode=dab median_ms=0.084 range_ms=0.082..0.086 peak_bytes=262144 artwork_bytes=262144 hash=e20c5297d01af0f6
+shape=curve events=20 size=2 mode=swept median_ms=0.049 range_ms=0.047..0.062 peak_bytes=303524 artwork_bytes=262144 hash=418687d5d71af0f6
+shape=curve events=20 size=2 mode=span median_ms=0.058 range_ms=0.056..0.093 peak_bytes=303524 artwork_bytes=262144 hash=418687d5d71af0f6
+shape=curve events=20 size=8 mode=dab median_ms=0.054 range_ms=0.052..0.058 peak_bytes=262144 artwork_bytes=262144 hash=91d4819de31af0f6
+shape=curve events=20 size=8 mode=swept median_ms=0.110 range_ms=0.107..0.138 peak_bytes=303524 artwork_bytes=262144 hash=b0a87a9d411af0f6
+shape=curve events=20 size=8 mode=span median_ms=0.143 range_ms=0.142..0.147 peak_bytes=303524 artwork_bytes=262144 hash=b0a87a9d411af0f6
+shape=curve events=20 size=64 mode=dab median_ms=0.115 range_ms=0.112..0.130 peak_bytes=524288 artwork_bytes=524288 hash=527813593e81469a
+shape=curve events=20 size=64 mode=swept median_ms=0.930 range_ms=0.891..0.949 peak_bytes=656704 artwork_bytes=524288 hash=207b587b3381469a
+shape=curve events=20 size=64 mode=span median_ms=1.052 range_ms=1.040..1.083 peak_bytes=656704 artwork_bytes=524288 hash=207b587b3381469a
+shape=curve events=20 size=200 mode=dab median_ms=0.398 range_ms=0.391..0.420 peak_bytes=1048576 artwork_bytes=1048576 hash=51d2a6592a519d53
+shape=curve events=20 size=200 mode=swept median_ms=4.200 range_ms=4.105..4.218 peak_bytes=1536860 artwork_bytes=1048576 hash=1e3739ca27519d53
+shape=curve events=20 size=200 mode=span median_ms=4.016 range_ms=3.953..4.175 peak_bytes=1536860 artwork_bytes=1048576 hash=1e3739ca27519d53
+shape=curve events=200 size=2 mode=dab median_ms=0.832 range_ms=0.804..0.862 peak_bytes=1310720 artwork_bytes=1310720 hash=dbcf6424a6760070
+shape=curve events=200 size=2 mode=swept median_ms=0.503 range_ms=0.472..0.514 peak_bytes=1542448 artwork_bytes=1310720 hash=4be62410b9760070
+shape=curve events=200 size=2 mode=span median_ms=0.570 range_ms=0.537..0.581 peak_bytes=1542448 artwork_bytes=1310720 hash=4be62410b9760070
+shape=curve events=200 size=8 mode=dab median_ms=0.514 range_ms=0.496..0.525 peak_bytes=1310720 artwork_bytes=1310720 hash=30d45b578c760070
+shape=curve events=200 size=8 mode=swept median_ms=1.122 range_ms=1.104..1.161 peak_bytes=1559000 artwork_bytes=1310720 hash=5ec40867b9760070
+shape=curve events=200 size=8 mode=span median_ms=1.441 range_ms=1.396..1.462 peak_bytes=1559000 artwork_bytes=1310720 hash=5ec40867b9760070
+shape=curve events=200 size=64 mode=dab median_ms=0.803 range_ms=0.766..0.834 peak_bytes=1310720 artwork_bytes=1310720 hash=1c261f9311760070
+shape=curve events=200 size=64 mode=swept median_ms=7.464 range_ms=7.450..7.494 peak_bytes=1914868 artwork_bytes=1310720 hash=b7566f88aa760070
+shape=curve events=200 size=64 mode=span median_ms=9.249 range_ms=9.240..9.462 peak_bytes=1914868 artwork_bytes=1310720 hash=b7566f88aa760070
+shape=curve events=200 size=200 mode=dab median_ms=1.711 range_ms=1.664..1.828 peak_bytes=2097152 artwork_bytes=2097152 hash=5e67172cd5a346e7
+shape=curve events=200 size=200 mode=swept median_ms=28.108 range_ms=28.073..28.190 peak_bytes=3653040 artwork_bytes=2097152 hash=c896289ca6a346e7
+shape=curve events=200 size=200 mode=span median_ms=28.883 range_ms=28.799..28.947 peak_bytes=3653040 artwork_bytes=2097152 hash=c896289ca6a346e7
+shape=curve events=600 size=2 mode=dab median_ms=2.542 range_ms=2.506..2.601 peak_bytes=3670016 artwork_bytes=3670016 hash=3d9312fe246b1eac
+shape=curve events=600 size=2 mode=swept median_ms=1.511 range_ms=1.453..1.549 peak_bytes=4323820 artwork_bytes=3670016 hash=561553318d6b1eac
+shape=curve events=600 size=2 mode=span median_ms=1.692 range_ms=1.653..1.737 peak_bytes=4323820 artwork_bytes=3670016 hash=561553318d6b1eac
+shape=curve events=600 size=8 mode=dab median_ms=1.583 range_ms=1.520..1.591 peak_bytes=3670016 artwork_bytes=3670016 hash=ce3b1de2216b1eac
+shape=curve events=600 size=8 mode=swept median_ms=3.339 range_ms=3.314..3.404 peak_bytes=4406580 artwork_bytes=3670016 hash=b5040b1ff36b1eac
+shape=curve events=600 size=8 mode=span median_ms=4.231 range_ms=4.197..4.326 peak_bytes=4406580 artwork_bytes=3670016 hash=b5040b1ff36b1eac
+shape=curve events=600 size=64 mode=dab median_ms=2.368 range_ms=2.342..2.406 peak_bytes=3670016 artwork_bytes=3670016 hash=c0365eaecc6b1eac
+shape=curve events=600 size=64 mode=swept median_ms=21.944 range_ms=21.873..22.068 peak_bytes=5325216 artwork_bytes=3670016 hash=87c50f1a0f6b1eac
+shape=curve events=600 size=64 mode=span median_ms=27.163 range_ms=26.999..27.275 peak_bytes=5325216 artwork_bytes=3670016 hash=87c50f1a0f6b1eac
+shape=curve events=600 size=200 mode=dab median_ms=4.699 range_ms=4.557..4.874 peak_bytes=4194304 artwork_bytes=4194304 hash=6aab4c269a3412b3
+shape=curve events=600 size=200 mode=swept median_ms=80.173 range_ms=79.798..80.339 peak_bytes=8150232 artwork_bytes=4194304 hash=e8316da8ab3412b3
+shape=curve events=600 size=200 mode=span median_ms=83.000 range_ms=82.893..83.132 peak_bytes=8150232 artwork_bytes=4194304 hash=e8316da8ab3412b3
+shape=corner-pressure events=20 size=2 mode=dab median_ms=0.117 range_ms=0.114..0.134 peak_bytes=524288 artwork_bytes=524288 hash=4b2e0f964a81469a
+shape=corner-pressure events=20 size=2 mode=swept median_ms=0.063 range_ms=0.061..0.075 peak_bytes=565668 artwork_bytes=524288 hash=664c223b4381469a
+shape=corner-pressure events=20 size=2 mode=span median_ms=0.075 range_ms=0.074..0.081 peak_bytes=565668 artwork_bytes=524288 hash=664c223b4381469a
+shape=corner-pressure events=20 size=8 mode=dab median_ms=0.075 range_ms=0.073..0.092 peak_bytes=524288 artwork_bytes=524288 hash=aca9fb035f81469a
+shape=corner-pressure events=20 size=8 mode=swept median_ms=0.130 range_ms=0.125..0.137 peak_bytes=573944 artwork_bytes=524288 hash=c5226ce77d81469a
+shape=corner-pressure events=20 size=8 mode=span median_ms=0.156 range_ms=0.152..0.171 peak_bytes=573944 artwork_bytes=524288 hash=c5226ce77d81469a
+shape=corner-pressure events=20 size=64 mode=dab median_ms=0.118 range_ms=0.116..0.133 peak_bytes=524288 artwork_bytes=524288 hash=dd5fe9c54581469a
+shape=corner-pressure events=20 size=64 mode=swept median_ms=0.876 range_ms=0.850..0.945 peak_bytes=631876 artwork_bytes=524288 hash=b5066be76981469a
+shape=corner-pressure events=20 size=64 mode=span median_ms=0.993 range_ms=0.983..1.001 peak_bytes=631876 artwork_bytes=524288 hash=b5066be76981469a
+shape=corner-pressure events=20 size=200 mode=dab median_ms=0.343 range_ms=0.334..0.357 peak_bytes=1048576 artwork_bytes=1048576 hash=7649a14a19519d53
+shape=corner-pressure events=20 size=200 mode=swept median_ms=3.946 range_ms=3.924..4.133 peak_bytes=1478928 artwork_bytes=1048576 hash=e22ef71221519d53
+shape=corner-pressure events=20 size=200 mode=span median_ms=3.865 range_ms=3.845..4.046 peak_bytes=1478928 artwork_bytes=1048576 hash=e22ef71221519d53
+shape=corner-pressure events=200 size=2 mode=dab median_ms=1.045 range_ms=1.037..1.076 peak_bytes=1572864 artwork_bytes=1572864 hash=2cf1d2e308c8d7be
+shape=corner-pressure events=200 size=2 mode=swept median_ms=0.601 range_ms=0.569..0.626 peak_bytes=1845972 artwork_bytes=1572864 hash=61b0e980dac8d7be
+shape=corner-pressure events=200 size=2 mode=span median_ms=0.650 range_ms=0.606..0.660 peak_bytes=1845972 artwork_bytes=1572864 hash=61b0e980dac8d7be
+shape=corner-pressure events=200 size=8 mode=dab median_ms=0.726 range_ms=0.695..0.757 peak_bytes=1572864 artwork_bytes=1572864 hash=7cf671040dc8d7be
+shape=corner-pressure events=200 size=8 mode=swept median_ms=1.121 range_ms=1.107..1.151 peak_bytes=1887352 artwork_bytes=1572864 hash=e334889efdc8d7be
+shape=corner-pressure events=200 size=8 mode=span median_ms=1.295 range_ms=1.261..1.345 peak_bytes=1887352 artwork_bytes=1572864 hash=e334889efdc8d7be
+shape=corner-pressure events=200 size=64 mode=dab median_ms=0.824 range_ms=0.800..0.832 peak_bytes=1572864 artwork_bytes=1572864 hash=da9a3b334cc8d7be
+shape=corner-pressure events=200 size=64 mode=swept median_ms=5.921 range_ms=5.882..5.937 peak_bytes=2127356 artwork_bytes=1572864 hash=fd0bb12d42c8d7be
+shape=corner-pressure events=200 size=64 mode=span median_ms=7.141 range_ms=7.087..7.171 peak_bytes=2127356 artwork_bytes=1572864 hash=fd0bb12d42c8d7be
+shape=corner-pressure events=200 size=200 mode=dab median_ms=1.600 range_ms=1.538..1.669 peak_bytes=2097152 artwork_bytes=2097152 hash=f7a20a7fb4a346e7
+shape=corner-pressure events=200 size=200 mode=swept median_ms=20.968 range_ms=20.889..22.246 peak_bytes=3470968 artwork_bytes=2097152 hash=8297112b51a346e7
+shape=corner-pressure events=200 size=200 mode=span median_ms=22.953 range_ms=22.841..23.736 peak_bytes=3470968 artwork_bytes=2097152 hash=8297112b51a346e7
+shape=corner-pressure events=600 size=2 mode=dab median_ms=3.173 range_ms=3.129..3.235 peak_bytes=4194304 artwork_bytes=4194304 hash=ceee7e4c003412b3
+shape=corner-pressure events=600 size=2 mode=swept median_ms=1.745 range_ms=1.701..1.821 peak_bytes=5013628 artwork_bytes=4194304 hash=1b565138ee3412b3
+shape=corner-pressure events=600 size=2 mode=span median_ms=1.904 range_ms=1.874..1.928 peak_bytes=5013628 artwork_bytes=4194304 hash=1b565138ee3412b3
+shape=corner-pressure events=600 size=8 mode=dab median_ms=2.183 range_ms=2.151..2.200 peak_bytes=4194304 artwork_bytes=4194304 hash=8726a4cec83412b3
+shape=corner-pressure events=600 size=8 mode=swept median_ms=3.294 range_ms=3.263..3.305 peak_bytes=5088112 artwork_bytes=4194304 hash=47d4e3a3c23412b3
+shape=corner-pressure events=600 size=8 mode=span median_ms=3.744 range_ms=3.713..3.816 peak_bytes=5088112 artwork_bytes=4194304 hash=47d4e3a3c23412b3
+shape=corner-pressure events=600 size=64 mode=dab median_ms=2.431 range_ms=2.370..2.455 peak_bytes=4194304 artwork_bytes=4194304 hash=298d226fcc3412b3
+shape=corner-pressure events=600 size=64 mode=swept median_ms=16.966 range_ms=16.874..17.367 peak_bytes=5675708 artwork_bytes=4194304 hash=324ae87f1e3412b3
+shape=corner-pressure events=600 size=64 mode=span median_ms=20.592 range_ms=20.559..21.036 peak_bytes=5675708 artwork_bytes=4194304 hash=324ae87f1e3412b3
+shape=corner-pressure events=600 size=200 mode=dab median_ms=4.235 range_ms=4.106..4.450 peak_bytes=4194304 artwork_bytes=4194304 hash=31315d436d3412b3
+shape=corner-pressure events=600 size=200 mode=swept median_ms=58.263 range_ms=57.358..59.990 peak_bytes=7562636 artwork_bytes=4194304 hash=1b114c6b023412b3
+shape=corner-pressure events=600 size=200 mode=span median_ms=65.159 range_ms=64.218..66.641 peak_bytes=7562636 artwork_bytes=4194304 hash=1b114c6b023412b3
+shape=corner-texture events=20 size=2 mode=dab median_ms=0.177 range_ms=0.175..0.218 peak_bytes=524288 artwork_bytes=524288 hash=fb3e81470b81469a
+shape=corner-texture events=20 size=2 mode=swept unsupported=1
+shape=corner-texture events=20 size=2 mode=span unsupported=1
+shape=corner-texture events=20 size=8 mode=dab median_ms=0.208 range_ms=0.203..0.278 peak_bytes=524288 artwork_bytes=524288 hash=6cc3a8270081469a
+shape=corner-texture events=20 size=8 mode=swept unsupported=1
+shape=corner-texture events=20 size=8 mode=span unsupported=1
+shape=corner-texture events=20 size=64 mode=dab median_ms=1.146 range_ms=1.100..1.200 peak_bytes=524288 artwork_bytes=524288 hash=ef10b760b881469a
+shape=corner-texture events=20 size=64 mode=swept unsupported=1
+shape=corner-texture events=20 size=64 mode=span unsupported=1
+shape=corner-texture events=20 size=200 mode=dab median_ms=4.216 range_ms=4.169..4.302 peak_bytes=1048576 artwork_bytes=1048576 hash=c43f84f29a519d53
+shape=corner-texture events=20 size=200 mode=swept unsupported=1
+shape=corner-texture events=20 size=200 mode=span unsupported=1
+shape=corner-texture events=200 size=2 mode=dab median_ms=1.628 range_ms=1.609..1.682 peak_bytes=1572864 artwork_bytes=1572864 hash=65626354d2c8d7be
+shape=corner-texture events=200 size=2 mode=swept unsupported=1
+shape=corner-texture events=200 size=2 mode=span unsupported=1
+shape=corner-texture events=200 size=8 mode=dab median_ms=1.833 range_ms=1.802..1.966 peak_bytes=1572864 artwork_bytes=1572864 hash=0c07594497c8d7be
+shape=corner-texture events=200 size=8 mode=swept unsupported=1
+shape=corner-texture events=200 size=8 mode=span unsupported=1
+shape=corner-texture events=200 size=64 mode=dab median_ms=7.935 range_ms=7.769..8.078 peak_bytes=1572864 artwork_bytes=1572864 hash=cc1ae4c170c8d7be
+shape=corner-texture events=200 size=64 mode=swept unsupported=1
+shape=corner-texture events=200 size=64 mode=span unsupported=1
+shape=corner-texture events=200 size=200 mode=dab median_ms=23.257 range_ms=22.847..23.454 peak_bytes=2097152 artwork_bytes=2097152 hash=68e7d35b60a346e7
+shape=corner-texture events=200 size=200 mode=swept unsupported=1
+shape=corner-texture events=200 size=200 mode=span unsupported=1
+shape=corner-texture events=600 size=2 mode=dab median_ms=4.951 range_ms=4.835..5.235 peak_bytes=4194304 artwork_bytes=4194304 hash=25756029d13412b3
+shape=corner-texture events=600 size=2 mode=swept unsupported=1
+shape=corner-texture events=600 size=2 mode=span unsupported=1
+shape=corner-texture events=600 size=8 mode=dab median_ms=5.604 range_ms=5.519..5.626 peak_bytes=4194304 artwork_bytes=4194304 hash=e921aa310e3412b3
+shape=corner-texture events=600 size=8 mode=swept unsupported=1
+shape=corner-texture events=600 size=8 mode=span unsupported=1
+shape=corner-texture events=600 size=64 mode=dab median_ms=23.079 range_ms=22.636..23.288 peak_bytes=4194304 artwork_bytes=4194304 hash=11478a46bd3412b3
+shape=corner-texture events=600 size=64 mode=swept unsupported=1
+shape=corner-texture events=600 size=64 mode=span unsupported=1
+shape=corner-texture events=600 size=200 mode=dab median_ms=66.301 range_ms=65.249..66.738 peak_bytes=4194304 artwork_bytes=4194304 hash=04f2b26b133412b3
+shape=corner-texture events=600 size=200 mode=swept unsupported=1
+shape=corner-texture events=600 size=200 mode=span unsupported=1
