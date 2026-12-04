@@ -1181,16 +1181,52 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
             const double xa=from.x+dx*t0, xb=from.x+dx*t1;
             const auto left=clampPixelEdge(std::floor(std::min(xa,xb)-r-1),bounds->left,bounds->right);
             const auto right=clampPixelEdge(std::ceil(std::max(xa,xb)+r+1),bounds->left,bounds->right);
+            CoverageChunk* cachedChunk=nullptr;
+            TilePoint cachedKey{};
+            bool cacheValid=false;
             for (auto x=left;x<right;++x) {
                 const TilePoint key{chunkIndex(x),chunkIndex(y)};
-                auto it=m_state->chunks.find(key);
+                if (!cacheValid || !(key==cachedKey)) {
+                    cachedKey=key; cacheValid=true;
+                    const auto it=m_state->chunks.find(key);
+                    cachedChunk=it==m_state->chunks.end() ? nullptr : it->second.get();
+                }
                 const auto lx=static_cast<std::size_t>(x-key.x*kCoverageChunk), ly=static_cast<std::size_t>(y-key.y*kCoverageChunk);
                 if (lx>=kCoverageChunk || ly>=kCoverageChunk) {
                     m_failure=SparseTileStore::WriteResult::InvalidPixel; break;
                 }
-                if (it!=m_state->chunks.end() && it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
+                if (cachedChunk) {
+                    if (cachedChunk->fullCount == kCoverageChunk*kCoverageChunk) {
+                        const auto skip = static_cast<std::int64_t>(kCoverageChunk - 1 - lx);
+                        if (x <= std::numeric_limits<std::int64_t>::max()-skip && x+skip < right) x += skip;
+                        continue;
+                    }
+                    if (cachedChunk->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
+                }
                 std::uint16_t mask=0;
-                for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
+                // A disc eroded by half a pixel diagonal contains every sample
+                // in a pixel. The expanded disc rejects wholly empty pixels.
+                // The exact 4x4 predicate remains authoritative at edges.
+                const double cx=double(x)+.5-from.x, cy=double(y)+.5-from.y;
+                auto containsCentre = [&](double pad) {
+                    const double radius=r0+pad;
+                    const double B=-2*(cx*dx+cy*dy+radius*dr);
+                    const double C=cx*cx+cy*cy-radius*radius;
+                    if (!std::isfinite(B) || !std::isfinite(C)) {
+                        m_failure=SparseTileStore::WriteResult::InvalidPixel; return false;
+                    }
+                    const double t=quadratic>0 ? std::clamp(-B/(2*quadratic),0.0,1.0)
+                                                : (B+quadratic<0 ? 1.0 : 0.0);
+                    return (quadratic*t+B)*t+C<=0;
+                };
+                constexpr double halfDiagonal=0.7071067811865476;
+                if (std::min(r0,r1)>=halfDiagonal && containsCentre(-halfDiagonal)) mask=0xffff;
+                else if (!containsCentre(halfDiagonal)) {
+                    if (m_failure!=SparseTileStore::WriteResult::Unchanged) break;
+                    continue;
+                }
+                if (m_failure!=SparseTileStore::WriteResult::Unchanged) break;
+                if (!mask) for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
                     const double px=double(x)+(sx+.5)/4-from.x, py=double(y)+(sy+.5)/4-from.y;
                     // Minimize distance-to-center squared minus interpolated radius squared.
                     const double A=quadratic, B=-2*(px*dx+py*dy+r0*dr), C=px*px+py*py-r0*r0;
@@ -1202,16 +1238,16 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 }
                 if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
                 if(!mask) continue;
-                if(it==m_state->chunks.end()) {
+                if(!cachedChunk) {
                     constexpr auto bytes=sizeof(CoverageChunk)+sizeof(TilePoint)+sizeof(void*)*8;
                     if (m_state->budget && !m_state->budget->reserve(DocumentMemoryBudget::Category::RestoreStaging,bytes)) {
                         m_failure=SparseTileStore::WriteResult::DocumentMemoryLimit; break;
                     }
-                    try { it=m_state->chunks.emplace(key,std::make_unique<CoverageChunk>()).first; }
+                    try { cachedChunk=m_state->chunks.emplace(key,std::make_unique<CoverageChunk>()).first->second.get(); }
                     catch (...) { if(m_state->budget) m_state->budget->release(DocumentMemoryBudget::Category::RestoreStaging,bytes); throw; }
                     if(m_state->budget) m_state->reserved+=bytes;
                 }
-                auto& cell=it->second->cells[ly*kCoverageChunk+lx];
+                auto& cell=cachedChunk->cells[ly*kCoverageChunk+lx];
                 const auto combined=std::uint16_t(cell.mask|mask);
                 if(combined==cell.mask) continue;
                 const auto before=cell.mask ? cell.before : m_store.pixel({x,y}).value_or(0);
@@ -1222,7 +1258,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                     m_failure=result; break;
                 }
                 cell.before=before; cell.mask=combined;
-                if (combined==0xffff) ++it->second->fullCount;
+                if (combined==0xffff) ++cachedChunk->fullCount;
             }
             if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
         }
