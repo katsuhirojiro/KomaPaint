@@ -202,3 +202,9 @@ Under the same interleaved workload and machine, its 200 px curve medians were
 1.817 ms dab, 28.999 ms scalar sweep and 32.864 ms span. The sweep hashes match.
 This is an improvement over the preceding span design, not a controlled claim
 about the dab/sweep ratio across runs. It remains far from the acceptance gate.
+
+With quarter-pixel intervals, the same coverage-only microbenchmark measured
+scalar/span medians of 2.394/2.523, 4.810/4.119, 71.046/26.196 and
+478.573/97.241 ms for 2, 8, 64 and 200 px. Its geometry and hashes are the
+same within each pair. It intentionally does not use the sweep's interior
+skips, so these values cannot be extrapolated to whole-stroke performance.
