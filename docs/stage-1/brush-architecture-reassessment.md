@@ -301,3 +301,14 @@ changes the generated behavior. This is concrete evidence of incorrect code
 generation in the original context, but it does not yet exclude preceding UB
 as a contributor. The checked index and safe replacement formula remain in
 place. The recorded failure and same-build fix were reproduced with `/O2`.
+
+Focused Ubuntu run 47326449918 passed the span/scalar differential and both
+canvas transaction cases. Windows Release run 47329473830 explicitly required
+and passed both transaction rows, as well as fidelity and signed-coordinate
+tests. The full Windows production-default run 47327001466 and Android emulator
+run 47327011256 passed; full macOS Intel and ARM suites with the experimental
+canvas compiled in passed in run 47327675246. These are automated/offscreen or
+emulator results, not physical-device verification. The span design remains
+noncompetitive and its numerical fallbacks and wider brush compatibility need
+further verification. Do not switch the default or distribute a test APK on
+this evidence.
