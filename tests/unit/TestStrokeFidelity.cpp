@@ -444,6 +444,26 @@ static void smallCoverageOracle() {
           CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
         CHECK((curved.pixel({-8,-12}).value_or(0)>>24)>(edge>>24));
     }
+    // A single moderate direction change can be an intentional corner.
+    // The inferred geometry must stay within one quarter pixel of its chord.
+    {
+        BrushDefinition b; b.size=2; b.pressureOpacity=0;
+        SparseTileStore result(-32,-32,96,96,16);
+        const InputSample a{-20.,0.}, corner{0.,0.}, z{25.980762,15.};
+        { ContinuousInkStroke st(result,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+          CHECK(st.begin(a)); CHECK(st.extend(corner)); CHECK(st.end(z)); }
+        // Every nonzero pixel must intersect the received polyline expanded
+        // by the radius, the 0.25px curve bound, and one pixel diagonal.
+        for(int y=-4;y<20;++y) for(int x=-24;x<31;++x) {
+            if(!result.pixel({x,y}).value_or(0)) continue;
+            auto dist=[&](InputSample p,InputSample q) {
+                const double px=x+.5-p.x,py=y+.5-p.y,dx=q.x-p.x,dy=q.y-p.y;
+                const double t=std::clamp((px*dx+py*dy)/(dx*dx+dy*dy),0.,1.);
+                return std::hypot(px-t*dx,py-t*dy);
+            };
+            CHECK(std::min(dist(a,corner),dist(corner,z))<=1.+.25+.707107);
+        }
+    }
     // A large, isolated change in sample spacing is not enough evidence to
     // replace a received straight segment with a speculative arc.
     {
@@ -531,7 +551,7 @@ static void reconstructedTrajectoryOracle() {
         const double ux=dx/len,uy=dy/len,dot=ux*vx+uy*vy,cross=vx*uy-vy*ux;
         const double turn=std::atan2(cross,dot),ratio=std::abs(priorTurn)>1e-6?std::abs(turn/priorTurn):0;
         const bool consistent=turn*priorTurn>0 && ratio>=.65 && ratio<=1.5;
-        const double bound=dot>=.766044443118978?1.5:.5;
+        const double bound=!consistent?.25:(dot>=.766044443118978?1.5:.5);
         const double previousLength=std::hypot(a.x-before.x,a.y-before.y);
         const double scale=std::min(1.5,2*len/(len+previousLength));
         const double blend=std::min((consistent?1.:.5)*scale,bound/(.148148148148148*len*std::abs(cross)));

@@ -1224,7 +1224,10 @@ bool ContinuousInkStroke::extend(InputSample p) {
         const bool unconfirmedExtreme=std::abs(m_previousTurn)<1e-6 && len/previousLen>4.0;
         const bool rounded=!unconfirmedExtreme && ((dot>=0.766044443118978 && (!recentCorner || consistentTurn)) || (consistentTurn && dot>=0.5));
         if(rounded && std::abs(cross)>=0.052335956242944) {
-            const double maxDeviation=(dot>=0.766044443118978 && len/previousLen>=0.4 && len/previousLen<=2.5) ? 1.5 : 0.5;
+            // An unconfirmed first turn can be intentional. Permit only a
+            // quarter-pixel deflection until another turn supports the arc.
+            const double maxDeviation=!consistentTurn ? 0.25 :
+                ((dot>=0.766044443118978 && len/previousLen>=0.4 && len/previousLen<=2.5) ? 1.5 : 0.5);
             // Unequal samples represent unequal portions of the turn: scale
             // the tangent estimate by relative segment length.
             const double blend=std::min((consistentTurn ? 1.0 : 0.5)*std::min(1.5,2.0*len/(len+previousLen)),maxDeviation/(0.148148148148148*len*std::abs(cross)));
