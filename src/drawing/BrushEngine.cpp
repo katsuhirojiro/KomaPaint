@@ -1219,7 +1219,10 @@ bool ContinuousInkStroke::extend(InputSample p) {
         // causal estimate, not a claim to recover unobserved input.
         // Do not extend a single abrupt turn into the next segment.
         const bool recentCorner=std::abs(m_previousTurn)>0.698131700797732;
-        const bool rounded=(dot>=0.766044443118978 && (!recentCorner || consistentTurn)) || (consistentTurn && dot>=0.5);
+        // A first isolated turn after a much larger sample gap has too little
+        // evidence to distinguish an arc from a deliberate direction change.
+        const bool unconfirmedExtreme=std::abs(m_previousTurn)<1e-6 && len/previousLen>4.0;
+        const bool rounded=!unconfirmedExtreme && ((dot>=0.766044443118978 && (!recentCorner || consistentTurn)) || (consistentTurn && dot>=0.5));
         if(rounded && std::abs(cross)>=0.052335956242944) {
             const double maxDeviation=(dot>=0.766044443118978 && len/previousLen>=0.4 && len/previousLen<=2.5) ? 1.5 : 0.5;
             // Unequal samples represent unequal portions of the turn: scale

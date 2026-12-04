@@ -444,6 +444,18 @@ static void smallCoverageOracle() {
           CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
         CHECK((curved.pixel({-8,-12}).value_or(0)>>24)>(edge>>24));
     }
+    // A large, isolated change in sample spacing is not enough evidence to
+    // replace a received straight segment with a speculative arc.
+    {
+        BrushDefinition b; b.size=2; b.pressureOpacity=0;
+        const std::vector<InputSample> p{{-20.,0.},{-10.,0.},{30.,10.}};
+        SparseTileStore curved(-64,-32,128,64,16), linear(-64,-32,128,64,16);
+        { ContinuousInkStroke st(curved,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.end(p[2])); }
+        { ContinuousInkStroke st(linear,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.end(p[2])); }
+        for(int y=-5;y<15;++y) for(int x=-25;x<35;++x) CHECK(curved.pixel({x,y})==linear.pixel({x,y}));
+    }
     // A moderate turn immediately after an isolated sharp corner is not
     // evidence that the corner was part of a smooth arc.
     {
