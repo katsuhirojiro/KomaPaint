@@ -2727,44 +2727,7 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
     QVERIFY(!app.workspace.document()->isModified());
 
     // Switch to the Paint Mixer tab in-place inside Colors panel.
-    QSignalSpy mixerClicks(mixerTabBtn,SIGNAL(clicked()));
-    // Trace actual injected press/release and any pre-existing mouse grab.
-    scrollIntoView(mixerTabBtn);
-    QTest::mouseMove(app.window, centre(mixerTabBtn));
-    const QPoint pressAt=centre(mixerTabBtn);
-    qInfo() << "MAC_TEST_DIAG before press" << pressAt << "grabber" << app.window->mouseGrabberItem()
-            << "add button hover" << addToMixerBtn->property("hovered")
-            << "focus" << addToMixerBtn->hasActiveFocus() << "reason" << addToMixerBtn->property("focusReason");
-    QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
-    qInfo() << "MAC_TEST_DIAG after press" << "grabber" << app.window->mouseGrabberItem()
-            << "button down" << mixerTabBtn->property("down") << "new centre" << centre(mixerTabBtn);
-    if (auto* grabber=app.window->mouseGrabberItem()) {
-        for (auto* child:grabber->childItems()) {
-            const auto p=child->mapFromScene(pressAt);
-            if (child->isVisible()) qInfo() << "MAC_TEST_DIAG overlay child" << child->objectName()
-                << child->metaObject()->className() << "bounds" << child->position() << child->size()
-                << "contains" << child->contains(p) << "parentObject" << child->parent()
-                << "modal" << child->property("modal")
-                << "popup text" << (child->parent() ? child->parent()->property("text") : QVariant());
-        }
-    }
-    QTest::mouseRelease(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
-    QCoreApplication::processEvents();
-    if (colorPanel->property("activeTab").toInt()!=1) {
-        qInfo() << "MAC_TEST_DIAG mixer tab" << "window" << app.window->size()
-                << "target" << centre(mixerTabBtn) << "size" << mixerTabBtn->size()
-                << "visible" << mixerTabBtn->isVisible() << "enabled" << mixerTabBtn->isEnabled()
-                << "clicks" << mixerClicks.size() << "active" << app.window->isActive();
-        QQuickItem* expected=mixerTabBtn;
-        for (auto* parent=mixerTabBtn->parentItem();parent;expected=parent,parent=parent->parentItem()) {
-            const auto local=parent->mapFromScene(centre(mixerTabBtn));
-            auto* hit=parent->childAt(local.x(),local.y());
-            if (hit!=expected) qInfo() << "MAC_TEST_DIAG occlusion parent" << parent->objectName()
-                << parent->metaObject()->className() << "hit" << (hit ? hit->objectName() : QStringLiteral("none"))
-                << (hit ? hit->metaObject()->className() : "none") << "z" << (hit ? hit->z() : -1)
-                << "expected" << expected->objectName() << expected->metaObject()->className() << "z" << expected->z();
-        }
-    }
+    QVERIFY(clickNamed(app, QStringLiteral("colorPanelTab_mixer")));
     QTRY_COMPARE(colorPanel->property("activeTab").toInt(), 1);
     auto* mixerSurface = item(app, QStringLiteral("mixerSurface"));
     QVERIFY(mixerSurface && mixerSurface->isVisible());

@@ -224,5 +224,7 @@ while retaining hover and press help. This corrects an actual UI policy that
 can obstruct another control; whether the offscreen delivery exactly matches
 physical macOS still requires verification. The existing tab assertion remains
 in place, and keyboard versus mouse focus is separately tested. The intermittent
-menu failure has not yet been independently classified. Check the latest CI
-runs for both macOS architectures before declaring resolution.
+menu failure has not yet been independently classified. Full macOS offscreen suites passed on Intel and ARM in run 47309458220 after
+the fix. The menu case also passed in that run, but its intermittent failure
+was not independently classified; a single green run does not establish that
+it is resolved. Real macOS interaction has not been tested.
