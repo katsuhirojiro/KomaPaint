@@ -2712,7 +2712,16 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
 
     // Switch to the Paint Mixer tab in-place inside Colors panel.
     QSignalSpy mixerClicks(mixerTabBtn,SIGNAL(clicked()));
-    QVERIFY(clickNamed(app, QStringLiteral("colorPanelTab_mixer")));
+    // Trace actual injected press/release and any pre-existing mouse grab.
+    scrollIntoView(mixerTabBtn);
+    QTest::mouseMove(app.window, centre(mixerTabBtn));
+    const QPoint pressAt=centre(mixerTabBtn);
+    qInfo() << "MAC_TEST_DIAG before press" << pressAt << "grabber" << app.window->mouseGrabberItem();
+    QTest::mousePress(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
+    qInfo() << "MAC_TEST_DIAG after press" << "grabber" << app.window->mouseGrabberItem()
+            << "button down" << mixerTabBtn->property("down") << "new centre" << centre(mixerTabBtn);
+    QTest::mouseRelease(app.window,Qt::LeftButton,Qt::NoModifier,pressAt);
+    QCoreApplication::processEvents();
     if (colorPanel->property("activeTab").toInt()!=1) {
         qInfo() << "MAC_TEST_DIAG mixer tab" << "window" << app.window->size()
                 << "target" << centre(mixerTabBtn) << "size" << mixerTabBtn->size()
