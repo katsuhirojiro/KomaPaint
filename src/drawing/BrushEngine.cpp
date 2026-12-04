@@ -3,8 +3,6 @@
 #include "core/FastRounding.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -1188,7 +1186,6 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 auto it=m_state->chunks.find(key);
                 const auto lx=static_cast<std::size_t>(x-key.x*kCoverageChunk), ly=static_cast<std::size_t>(y-key.y*kCoverageChunk);
                 if (lx>=kCoverageChunk || ly>=kCoverageChunk) {
-                    if(std::getenv("KOMAPAINT_DIAG_SWEEP")) std::fprintf(stderr,"sweep bad index x=%lld y=%lld key=%lld,%lld local=%llu,%llu\n",(long long)x,(long long)y,(long long)key.x,(long long)key.y,(unsigned long long)lx,(unsigned long long)ly);
                     m_failure=SparseTileStore::WriteResult::InvalidPixel; break;
                 }
                 if (it!=m_state->chunks.end() && it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
@@ -1222,7 +1219,6 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/16);
                 const auto result=m_store.setPixel({x,y},next);
                 if (result!=SparseTileStore::WriteResult::Changed && result!=SparseTileStore::WriteResult::Unchanged) {
-                    if (std::getenv("KOMAPAINT_DIAG_SWEEP")) std::fprintf(stderr,"sweep write failed x=%lld y=%lld before=%08x mask=%04x next=%08x reason=%d\n",(long long)x,(long long)y,before,unsigned(combined),next,int(result));
                     m_failure=result; break;
                 }
                 cell.before=before; cell.mask=combined;

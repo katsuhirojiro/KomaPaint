@@ -16,5 +16,12 @@ int main() {
         if(negative.pixel({x,y})!=translated.pixel({x+64,y+64})) {
             std::printf("mismatch %d,%d\n",x,y); return 3;
         }
-    std::puts("negative fractional stroke matches translated raster");
+    for (int x : {-64,-63,-33,-32,-31,-1,0,31,32,33,63}) {
+        for (int y : {-64,-33,-32,-1,0,31,32,63}) {
+            SparseTileStore probe(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget);
+            ContinuousInkStroke stroke(probe,b); InputSample p; p.x=x; p.y=y;
+            if (!stroke.begin(p) || !stroke.end(p)) { std::printf("boundary failure %d,%d reason %d\n",x,y,int(stroke.failureReason())); return 4; }
+        }
+    }
+    std::puts("negative fractional stroke and signed chunk boundaries passed");
 }
