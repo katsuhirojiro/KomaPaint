@@ -208,6 +208,17 @@ void TestCanvasViewport::nativeDprFrameReference()
                 << "old_bytes" << old.sizeInBytes() << "native_bytes" << frame.sizeInBytes();
         QCOMPARE(nativeErrors,0);
         QVERIFY(nativeErrors<=oldErrors); strictlyBetter |= nativeErrors<oldErrors;
+        // Verify the Quick window actually presents this physical-resolution
+        // frame, not just that the offscreen backing image is correct.
+        QTest::qWait(80);
+        const QImage displayed=window.grabWindow(); QVERIFY(!displayed.isNull());
+        QCOMPARE(displayed.size(),frame.size());
+        int displayErrors=0;
+        for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x)
+            displayErrors += displayed.pixel(x,y)!=reference.pixel(x,y);
+        qInfo() << "MEASURE native_dpr_visible" << "dpr" << dpr << "zoom" << zoom
+                << "pixel_mismatches" << displayErrors;
+        QCOMPARE(displayErrors,0);
         qunsetenv("KOMAPAINT_NATIVE_DPR_FRAME"); view->panBy(-.25,-.5);
     }
     QVERIFY(strictlyBetter);
