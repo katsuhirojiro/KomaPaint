@@ -1,6 +1,6 @@
 # CPU brush processing; independent of QML and Qt input.
 add_library(komapaint_drawing STATIC
-    BrushEngine.h BrushEngine.cpp
+    BrushEngine.h BrushEngine.cpp SampledSpanCoverage.h
     BrushDocumentAdapter.h BrushDocumentAdapter.cpp
     DigitalBrushCapabilities.h DigitalBrushCapabilities.cpp
     StrokeStabilizer.h StrokeStabilizer.cpp

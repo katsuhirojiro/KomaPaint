@@ -1,4 +1,5 @@
 #include "BrushEngine.h"
+#include "SampledSpanCoverage.h"
 #include "brush/BrushModel.h"
 #include "core/FastRounding.h"
 #include <algorithm>
@@ -1131,8 +1132,8 @@ struct ContinuousInkStroke::State {
     std::size_t reserved = 0;
     ~State() { if (budget) budget->release(DocumentMemoryBudget::Category::RestoreStaging,reserved); }
 };
-ContinuousInkStroke::ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush)
-    : m_state(std::make_unique<State>()), m_store(store), m_brush(std::move(brush)) {
+ContinuousInkStroke::ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush, CoverageAlgorithm algorithm)
+    : m_state(std::make_unique<State>()), m_store(store), m_brush(std::move(brush)), m_algorithm(algorithm) {
     m_state->budget=store.documentBudget();
 }
 ContinuousInkStroke::~ContinuousInkStroke() = default;
@@ -1186,6 +1187,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
     const auto bounds=m_store.geometry().rasterBounds(std::min(from.x,to.x)-r-1, std::min(from.y,to.y)-r-1,
                                                       std::max(from.x,to.x)+r+1, std::max(from.y,to.y)+r+1);
     if (!bounds) return true;
+    const drawing::SampledSpanCoverage geometry(from.x,from.y,r0,dx,dy,dr);
     m_store.beginBatch();
     try {
         for (auto y=bounds->top;y<bounds->bottom;++y) {
@@ -1214,6 +1216,10 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                 coveredRight=clampPixelEdge(std::floor(hi)+1,left,right);
                 if (coveredRight<coveredLeft) coveredRight=coveredLeft;
             }
+            std::optional<drawing::SampledSpanCoverage::Row> spanRow;
+            std::int64_t runEnd=left;
+            std::uint16_t runMask=0;
+            bool runUsable=false;
             CoverageChunk* cachedChunk=nullptr;
             TilePoint cachedKey{};
             bool cacheValid=false;
@@ -1238,6 +1244,12 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                     if (cachedChunk->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
                 }
                 std::uint16_t mask=0;
+                if (m_algorithm==CoverageAlgorithm::Scanline) {
+                    if (!spanRow) spanRow.emplace(geometry,y,left,right);
+                    if (x>=runEnd) runUsable=spanRow->run(x,right,runMask,runEnd);
+                    mask=runUsable ? runMask : spanRow->mask(x);
+                    if (!geometry.valid()) m_failure=SparseTileStore::WriteResult::InvalidPixel;
+                } else {
                 // A disc eroded by half a pixel diagonal contains every sample
                 // in a pixel. The expanded disc rejects wholly empty pixels.
                 // The exact 4x4 predicate remains authoritative at edges.
@@ -1269,6 +1281,7 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                     }
                     const double t=A>0 ? std::clamp(-B/(2*A),0.0,1.0) : (B+A<0 ? 1.0 : 0.0);
                     if ((A*t+B)*t+C<=0) mask |= std::uint16_t(1u<<(sy*4+sx));
+                }
                 }
                 if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
                 if(!mask) continue;

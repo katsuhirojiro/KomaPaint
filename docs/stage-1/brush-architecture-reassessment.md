@@ -228,3 +228,30 @@ menu failure has not yet been independently classified. Full macOS offscreen sui
 the fix. The menu case also passed in that run, but its intermittent failure
 was not independently classified; a single green run does not establish that
 it is resolved. Real macOS interaction has not been tested.
+
+### Span-oriented comparative architecture
+
+The candidate separates sampled geometry from stroke input, brush simulation,
+and tile compositing: `SampledSpanCoverage` emits sample-mask spans for the
+convex hull of linearly interpolated circular tips. `ContinuousInkStroke`
+can select this implementation explicitly for tests and benchmarks, while the
+canvas continues to use the existing scalar experimental path only behind its
+build and runtime gates. The production dab renderer remains unchanged. The
+geometry uses scalar fallback for uncertain cases and must not yet be treated
+as a proven mathematical replacement; sampled differential tests exercise
+random fractional, signed, varying-radius and incremental tile cases.
+
+Measured in the same interleaved full-stroke harness, the span candidate was
+slower than scalar sweep and much slower than dabs for large brushes. A
+coverage-only rectangle benchmark instead favors spans at large sizes; its
+failure to predict whole-stroke results shows that repeated per-row span setup,
+existing-coverage skips, tile traversal and compositing dominate in combination.
+Do not promote the candidate based on the microbenchmark. Future work should
+consider incremental boundary updates across samples and tile-local spans,
+measure cache/bandwidth and allocation separately, and retain exact fallback
+and transactional semantics. SIMD may accelerate a proven CPU kernel but does
+not address avoidable visits. GPU composition adds synchronization/readback,
+portability and recovery complexity; CPU remains authoritative until measured
+end-to-end evidence justifies otherwise. Textured, pixel, directional and
+material brushes retain their own simulations and are not mapped onto this
+solid union. Native presets, input, tile ownership and undo remain unchanged.

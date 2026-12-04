@@ -213,7 +213,9 @@ namespace komapaint {
 // dab/texture/material semantics. The caller owns the surrounding transaction.
 class ContinuousInkStroke {
 public:
-    ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush);
+    enum class CoverageAlgorithm { Scalar, Scanline };
+    ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush,
+                        CoverageAlgorithm algorithm = CoverageAlgorithm::Scalar);
     ~ContinuousInkStroke();
     ContinuousInkStroke(const ContinuousInkStroke&) = delete;
     ContinuousInkStroke& operator=(const ContinuousInkStroke&) = delete;
@@ -227,6 +229,7 @@ private:
     std::unique_ptr<State> m_state;
     SparseTileStore& m_store;
     BrushDefinition m_brush;
+    CoverageAlgorithm m_algorithm;
     InputSample m_previous{};
     bool m_started = false;
     SparseTileStore::WriteResult m_failure = SparseTileStore::WriteResult::Unchanged;

@@ -168,3 +168,30 @@ had ~51% sampled self time in the combined sweep segment, ~7% in tile address,
 samples are not a clean separation of swept geometry, coverage, allocation,
 compositing and traversal: inlining and benchmark overhead are included.
 Independent component timing and cache/bandwidth measurements remain needed.
+
+### Scanline architecture comparison
+
+`bench_continuous_ink` now rotates the order of the dab, scalar sweep and
+scanline sweep for each repeat on the same precomputed events. It includes a
+texture/pressure/corner workload; the two sweep modes explicitly report that
+texture as unsupported rather than pretending to compare it. Each mode must
+produce a repeatable output hash and the two sweep modes must match. The dab
+renderer has different coverage semantics, so equal inputs and settings do not
+mean equal visual output. The measured range is seven samples after warm-up.
+`results/span-comparison-b3596d0.txt` was taken on the local x86 Linux sandbox,
+`g++ 12.2.0 -O2 -DNDEBUG`; it is not hardware/device latency. For the 200-event
+200 px curve, dab/scalar/span were 1.868/27.674/46.287 ms. These are not
+comparable to earlier runs made on another sandbox or harness.
+
+`span_coverage_bench.cpp` is a coverage-only microbenchmark, deliberately
+excluding tile traversal, storage, allocation, compositing and input. On this
+machine its 200 px scalar/span medians were 483.928/179.544 ms. It evaluates a
+whole rectangle without the production sweep's already-covered/full-chunk and
+geometric rejection shortcuts, which explains why this apparent win does not
+translate into a full-pipeline win. It is not a production performance claim.
+Full attribution of allocation, reconstruction, cache and memory bandwidth
+remains open. A production candidate objective is p95 no worse than 1.25x the
+dab renderer on common supported workloads and no worse than 2x on any agreed
+representative case, subject to identical output/quality requirements and
+memory limits; current workloads have not met those gates. Results from
+synthetic and physical devices must be reported separately.

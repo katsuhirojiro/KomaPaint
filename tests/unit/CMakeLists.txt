@@ -310,3 +310,13 @@ add_executable(test_continuous_negative TestContinuousNegative.cpp)
 target_link_libraries(test_continuous_negative PRIVATE komapaint::drawing)
 set_target_properties(test_continuous_negative PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
 add_test(NAME test_continuous_negative COMMAND test_continuous_negative)
+
+add_executable(test_sampled_span_coverage TestSampledSpanCoverage.cpp)
+target_include_directories(test_sampled_span_coverage PRIVATE ${CMAKE_SOURCE_DIR}/src)
+set_target_properties(test_sampled_span_coverage PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
+add_test(NAME test_sampled_span_coverage COMMAND test_sampled_span_coverage)
+
+add_executable(test_span_stroke TestSpanStroke.cpp)
+target_link_libraries(test_span_stroke PRIVATE komapaint::drawing)
+set_target_properties(test_span_stroke PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KOMAPAINT_TEST_OUTPUT_DIR}")
+add_test(NAME test_span_stroke COMMAND test_span_stroke)
