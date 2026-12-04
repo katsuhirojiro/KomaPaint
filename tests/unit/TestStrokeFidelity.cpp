@@ -308,7 +308,9 @@ static void continuousCoverageComparison()
     auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(flat,"coverage","Coverage"));
     StrokeRuntime runtime; runtime.color=b.color;
     auto definition=drawing::digitalDefinition(*doc,runtime);
-    SparseTileStore adapted(128,96), fallback(128,96);
+    SparseTileStore adapted(128,96), adaptedSpans(128,96), fallback(128,96);
+    { drawing::DocumentStroke s(adaptedSpans,doc,definition,1,false,true,ContinuousInkStroke::CoverageAlgorithm::Scanline);
+      CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()==0); }
     { drawing::DocumentStroke s(adapted,doc,definition,1,false,true); CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()==0); }
     { drawing::DocumentStroke s(fallback,doc,definition,1,false,false); CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()>0); }
     for(int y=0;y<96;++y) for(int x=0;x<128;++x) {
@@ -316,6 +318,7 @@ static void continuousCoverageComparison()
             std::printf("fidelity mismatch at %d,%d adapter=%08x direct=%08x size=%.17g pressure-size=%.17g\n",x,y,
                         adapted.pixel({x,y}).value_or(0),one.pixel({x,y}).value_or(0),definition.size,definition.pressureSize);
         CHECK(adapted.pixel({x,y})==one.pixel({x,y}));
+        CHECK(adaptedSpans.pixel({x,y})==adapted.pixel({x,y}));
         CHECK(fallback.pixel({x,y})==legacy.pixel({x,y}));
     }
     auto pixelBrush=definition; pixelBrush.antialias=false;

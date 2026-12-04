@@ -277,3 +277,13 @@ the actual full reveal height and asserts the intended point is inside the
 clip before performing the unchanged menu-open assertion. Both macOS UI suites
 passed in run 47321768755. This classifies the recorded failure as a test timing
 race, not proof that all real-world menu interactions are correct.
+
+For internal transaction testing, the alternate span rasterizer can now flow
+through `DocumentStroke` and the actual canvas transaction path, but only if
+CMake `KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=ON`, runtime
+`KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=1` and the additional runtime variable
+`KOMAPAINT_EXPERIMENTAL_CONTINUOUS_SPANS=1` are all set. With either runtime
+opt-in missing, it is not selected; production builds exclude the entire route.
+The same viewport regression runs both strategies through live rendering,
+commit, undo, redo, cancel and forced memory failure. Unsupported brush types
+still use dabs. This is an internal engineering path, not a release candidate.

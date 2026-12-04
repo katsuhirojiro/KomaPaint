@@ -1175,9 +1175,11 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
         m_stroke = std::make_unique<drawing::DocumentStroke>(
             layer->tiles(), std::move(document), definition, ++m_strokeSerial, native,
 #if defined(KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK)
-            qEnvironmentVariableIntValue("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK") == 1
+            qEnvironmentVariableIntValue("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK") == 1,
+            qEnvironmentVariableIntValue("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_SPANS") == 1
+                ? ContinuousInkStroke::CoverageAlgorithm::Scanline : ContinuousInkStroke::CoverageAlgorithm::Scalar
 #else
-            false
+            false, ContinuousInkStroke::CoverageAlgorithm::Scalar
 #endif
             );
     }

@@ -82,7 +82,8 @@ public:
                    BrushDefinition base, std::uint32_t strokeSeed);
     DocumentStroke(SparseTileStore& store, std::shared_ptr<const brush::BrushDocument> document,
                    BrushDefinition base, std::uint32_t strokeSeed, bool native = true,
-                   bool experimentalContinuousInk = false);
+                   bool experimentalContinuousInk = false,
+                   ContinuousInkStroke::CoverageAlgorithm coverage = ContinuousInkStroke::CoverageAlgorithm::Scalar);
 
     bool begin(InputSample sample);
     bool extend(InputSample sample);

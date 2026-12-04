@@ -46,6 +46,7 @@ class TestCanvasViewport : public QObject {
 private slots:
     void navigationAndVisibleTiles();
     void previewSamplingClassification();
+    void experimentalInkTransaction_data();
     void experimentalInkTransaction();
     void previewDisplayScaleClassification();
     void dirtyAndLayers();
@@ -148,17 +149,26 @@ void TestCanvasViewport::previewDisplayScaleClassification()
     for(int x=18;x<110;++x) QCOMPARE(layer->tiles().pixel({x,35+(x-18)/2}).value(),0xff000000U);
 }
 
+void TestCanvasViewport::experimentalInkTransaction_data()
+{
+    QTest::addColumn<bool>("useSpans");
+    QTest::newRow("scalar") << false;
+    QTest::newRow("spans") << true;
+}
+
 void TestCanvasViewport::experimentalInkTransaction()
 {
 #ifndef KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK
     QSKIP("Continuous ink is excluded from production builds");
 #endif
-    // Environment opt-in is development-only and scoped even on test failure.
-    struct Env { QByteArray previous=qgetenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK");
-        bool present=qEnvironmentVariableIsSet("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK");
-        ~Env() { if(present) qputenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK",previous);
-                 else qunsetenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK"); } } env;
+    QFETCH(bool,useSpans);
+    // Environment opt-ins are development-only and scoped on test failure.
+    struct Env { const char* name; QByteArray previous; bool present;
+        explicit Env(const char* n):name(n),previous(qgetenv(n)),present(qEnvironmentVariableIsSet(n)) {}
+        ~Env() { if(present) qputenv(name,previous); else qunsetenv(name); } };
+    Env ink("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK"), spans("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_SPANS");
     qputenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK","1");
+    qputenv("KOMAPAINT_EXPERIMENTAL_CONTINUOUS_SPANS",useSpans?"1":"0");
     CanvasDocument doc; doc.setSize(QSize(160,128)); doc.setTransparentBackground(true);
     UndoStack history; CanvasViewport view; view.setWidth(320); view.setHeight(256);
     view.setHistory(&history); view.setDocument(&doc); view.refreshNow();

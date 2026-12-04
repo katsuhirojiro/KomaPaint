@@ -496,7 +496,8 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, brush::BrushDocument docu
                      base, strokeSeed, false) {}
 
 DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const brush::BrushDocument> document,
-                               BrushDefinition base, std::uint32_t strokeSeed, bool native, bool experimentalContinuousInk)
+                               BrushDefinition base, std::uint32_t strokeSeed, bool native, bool experimentalContinuousInk,
+                               ContinuousInkStroke::CoverageAlgorithm coverage)
     : m_document(std::move(document)), m_native(native), m_base(base), m_strokeSeed(strokeSeed) {
     if (!m_document) { m_failed = true; m_failureReason = SparseTileStore::WriteResult::InvalidPixel; return; }
     // Off-canvas input can still leave visible pixels after per-component
@@ -562,7 +563,7 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const bru
     // encode evaluator dynamics not represented by the flat definition.
     if (experimentalContinuousInk && !m_native && m_base.reconstructCurves &&
         m_document->textureLayers.empty() && ContinuousInkStroke::supports(m_base)) {
-        m_continuous = std::make_unique<ContinuousInkStroke>(store, m_base);
+        m_continuous = std::make_unique<ContinuousInkStroke>(store, m_base, coverage);
         return;
     }
     m_stroke = std::make_unique<BrushStroke>(store, m_base, &DocumentStroke::sink, this);
