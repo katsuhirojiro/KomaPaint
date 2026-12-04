@@ -1152,6 +1152,9 @@ bool ContinuousInkStroke::extend(InputSample p) {
     m_previous=p; return true;
 }
 bool ContinuousInkStroke::end(InputSample p) { return extend(p); }
+#if defined(_MSC_VER)
+__declspec(noinline)
+#endif
 bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
     const double r0=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,from.speed),from)*.5;
     const double r1=BrushRasterizer::effectiveDiameter(withSpeed(m_brush,to.speed),to)*.5;
