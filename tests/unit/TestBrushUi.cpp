@@ -484,6 +484,7 @@ private slots:
     void spectralMixerProducesPaintLikeColours();
     void mixerMaterialMixtureLoadsIntoBrushWithoutLosingFractions();
     void colorPanelTabsPreserveWheelAndMixerState();
+    void tooltipFocusDistinguishesKeyboardAndMouse();
     void newProjectDialogShowsTheProjectTypeIcons();
     void iconsFollowTheTheme();
     void preferencesDialogStoresThemeAndIconColours();
@@ -2685,6 +2686,20 @@ void TestBrushUi::mixerMaterialMixtureLoadsIntoBrushWithoutLosingFractions()
     brush.clearMaterialMixture();
     QVERIFY(brush.materialMixture().isEmpty());
     QCOMPARE(changed.count(), 2);
+}
+
+void TestBrushUi::tooltipFocusDistinguishesKeyboardAndMouse()
+{
+    Running app;
+    QVERIFY(start(app, QStringLiteral("BrushUiTooltipFocus")));
+    auto* button=item(app,QStringLiteral("addToPaintMixerButton"));
+    QVERIFY(button && button->isVisible());
+    button->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(button->hasActiveFocus());
+    QVERIFY(button->property("tooltipFocus").toBool());
+    button->forceActiveFocus(Qt::MouseFocusReason);
+    QTRY_COMPARE(button->property("focusReason").value<Qt::FocusReason>(),Qt::MouseFocusReason);
+    QVERIFY(!button->property("tooltipFocus").toBool());
 }
 
 void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()

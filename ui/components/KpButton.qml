@@ -52,8 +52,12 @@ AbstractButton {
 
     // Explanations must not depend on a mouse: focus and press expose the same
     // text for keyboard and touch users.
+    // Mouse focus persists after the pointer leaves; keeping a popup open for
+    // that focus can cover and consume the next click on another control.
+    // Keyboard/programmatic focus and touch/press still expose the help text.
+    readonly property bool tooltipFocus: activeFocus && focusReason !== Qt.MouseFocusReason
     ToolTip.text: tip
-    ToolTip.visible: (hovered || activeFocus || pressed) && tip.length > 0
+    ToolTip.visible: (hovered || tooltipFocus || pressed) && tip.length > 0
     ToolTip.delay: hovered ? 500 : 0
 
     TextMetrics {
