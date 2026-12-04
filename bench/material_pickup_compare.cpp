@@ -22,10 +22,12 @@ struct Hash {
     void f(float v){add(std::bit_cast<std::uint32_t>(v));}
     void batch(const PaintBatch& b){text(b.mediumId);add(b.pigments.size());for(const auto& p:b.pigments){text(p.pigmentId);add(p.residualArgb);real(p.mass);}real(b.water);real(b.binder);real(b.filler);real(b.wetness);real(b.consistency);real(b.drying);real(b.settling);}
 };
-int main(){
+int main(int argc, char** argv){
     PigmentLibrary pigments; MaterialEngine engine(pigments); auto presets=defaultBrushDefinitions();
     auto it=std::find_if(presets.begin(),presets.end(),[](const auto& b){return b.id=="watercolour-wash";});if(it==presets.end())return 2;
-    auto brush=*it;brush.size=36;brush.nominalSize=36;
+    auto brush=*it; brush.size=argc>1?std::strtod(argv[1],nullptr):36;
+    brush.nominalSize=brush.size; brush.aspect=argc>2?std::strtod(argv[2],nullptr):brush.aspect;
+    if(!brush.valid()) return 2;
     for(int round=0;round<7;++round){
         MaterialTileStore store(-128,-128,256,256,64);BrushReservoir reservoir(brush.effectiveReservoirCapacity());reservoir.reload(brush);
         auto t=Clock::now();

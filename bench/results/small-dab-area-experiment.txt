@@ -1,0 +1,33 @@
+Exploratory 4x4 per-dab coverage vs original dab, same straight stroke; 8x8 swept union reference; g++ 12.2 -O2; not physical device evidence.
+baseline
+size=2 spacing=0.15 reference8_dab_error=32219 reference8_swept4_error=0 y-1=254..254 y+1=160..162
+size=2 spacing=0.30 reference8_dab_error=18027 reference8_swept4_error=0 y-1=244..244 y+1=97..103
+size=2 spacing=0.50 reference8_dab_error=5258 reference8_swept4_error=0 y-1=215..215 y+1=66..66
+size=4 spacing=0.15 reference8_dab_error=24632 reference8_swept4_error=96 y-2=252..252 y+2=124..126
+size=4 spacing=0.30 reference8_dab_error=9165 reference8_swept4_error=96 y-2=225..230 y+2=64..80
+size=4 spacing=0.50 reference8_dab_error=4084 reference8_swept4_error=96 y-2=188..189 y+2=33..60
+size=8 spacing=0.15 reference8_dab_error=16794 reference8_swept4_error=112 y-4=244..245 y+4=92..95
+size=8 spacing=0.30 reference8_dab_error=5196 reference8_swept4_error=112 y-4=197..206 y+4=39..64
+size=8 spacing=0.50 reference8_dab_error=15217 reference8_swept4_error=112 y-4=112..189 y+3=233..255 y+4=0..62
+size=16 spacing=0.15 reference8_dab_error=9191 reference8_swept4_error=238 y-8=225..231 y+8=62..76
+size=16 spacing=0.30 reference8_dab_error=9619 reference8_swept4_error=238 y-8=159..191 y+7=250..255 y+8=0..64
+size=16 spacing=0.50 reference8_dab_error=34263 reference8_swept4_error=238 y-8=0..190 y-7=228..255 y+7=103..255 y+8=0..63
+size=64 spacing=0.15 reference8_dab_error=9911 reference8_swept4_error=887 y-32=160..191 y+31=251..255 y+32=0..64
+size=64 spacing=0.30 reference8_dab_error=47775 reference8_swept4_error=887 y-32=0..191 y-31=125..255 y+30=241..255 y+31=0..255 y+32=0..64
+size=64 spacing=0.50 reference8_dab_error=136485 reference8_swept4_error=887 y-32=0..191 y-31=0..255 y-30=0..255 y-29=0..255 y-28=186..255 y+28=40..255 y+29=0..255 y+30=0..255 y+31=0..255 y+32=0..64
+candidate
+size=2 spacing=0.15 reference8_dab_error=30426 reference8_swept4_error=0 y-1=253..254 y+1=142..158
+size=2 spacing=0.30 reference8_dab_error=15829 reference8_swept4_error=0 y-1=237..242 y+1=85..98
+size=2 spacing=0.50 reference8_dab_error=4002 reference8_swept4_error=0 y-1=208..208 y+1=61..61
+size=4 spacing=0.15 reference8_dab_error=24079 reference8_swept4_error=96 y-2=252..252 y+2=119..128
+size=4 spacing=0.30 reference8_dab_error=8671 reference8_swept4_error=96 y-2=220..229 y+2=61..76
+size=4 spacing=0.50 reference8_dab_error=3896 reference8_swept4_error=96 y-2=189..195 y+2=32..64
+size=8 spacing=0.15 reference8_dab_error=17337 reference8_swept4_error=112 y-4=243..246 y+4=87..100
+size=8 spacing=0.30 reference8_dab_error=5078 reference8_swept4_error=112 y-4=199..210 y+4=31..64
+size=8 spacing=0.50 reference8_dab_error=14162 reference8_swept4_error=112 y-4=116..191 y+3=241..255 y+4=0..64
+size=16 spacing=0.15 reference8_dab_error=9788 reference8_swept4_error=238 y-8=227..233 y+8=64..88
+size=16 spacing=0.30 reference8_dab_error=9240 reference8_swept4_error=238 y-8=148..191 y+7=251..255 y+8=0..64
+size=16 spacing=0.50 reference8_dab_error=33638 reference8_swept4_error=238 y-8=0..191 y-7=231..255 y+7=91..255 y+8=0..64
+size=64 spacing=0.15 reference8_dab_error=9911 reference8_swept4_error=887 y-32=160..191 y+31=251..255 y+32=0..64
+size=64 spacing=0.30 reference8_dab_error=47775 reference8_swept4_error=887 y-32=0..191 y-31=125..255 y+30=241..255 y+31=0..255 y+32=0..64
+size=64 spacing=0.50 reference8_dab_error=136485 reference8_swept4_error=887 y-32=0..191 y-31=0..255 y-30=0..255 y-29=0..255 y-28=186..255 y+28=40..255 y+29=0..255 y+30=0..255 y+31=0..255 y+32=0..64

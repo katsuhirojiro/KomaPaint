@@ -1,0 +1,33 @@
+Exploratory conservative contact bounds, overlapping watercolour 100px aspect 4, identical states checked by digest; g++12.2 -O2, virtual Xeon; alternated groups; no display latency.
+BASELINE
+round=0 stroke_ms=275.808 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=1 stroke_ms=241.167 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=2 stroke_ms=223.027 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=3 stroke_ms=226.308 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=4 stroke_ms=229.768 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=5 stroke_ms=239.543 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=6 stroke_ms=241.814 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+CANDIDATE
+round=0 stroke_ms=233.623 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=1 stroke_ms=218.967 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=2 stroke_ms=225.752 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=3 stroke_ms=219.550 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=4 stroke_ms=218.402 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=5 stroke_ms=231.278 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=6 stroke_ms=210.372 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+CANDIDATE
+round=0 stroke_ms=242.518 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=1 stroke_ms=211.342 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=2 stroke_ms=219.549 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=3 stroke_ms=214.967 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=4 stroke_ms=212.789 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=5 stroke_ms=214.449 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=6 stroke_ms=212.694 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+BASELINE
+round=0 stroke_ms=244.737 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=1 stroke_ms=229.591 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=2 stroke_ms=238.290 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=3 stroke_ms=229.066 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=4 stroke_ms=243.630 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=5 stroke_ms=269.169 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8
+round=6 stroke_ms=245.663 tiles=11 bytes=1646991 hash=5f0f20e9b212dfd8

@@ -1,0 +1,29 @@
+--- a/src/material/MaterialEngine.cpp
++++ b/src/material/MaterialEngine.cpp
+@@ -2188,7 +2188,25 @@
+     for (std::size_t ryIdx = 0; ryIdx < boxH; ++ryIdx) {
+         const auto y = top + static_cast<std::int64_t>(ryIdx);
+         ScratchPixel* row = m_dabScratch.get() + ryIdx * boxW;
+-        for (std::size_t rxIdx = 0; rxIdx < boxW; ++rxIdx) {
++        std::size_t lo=0, hi=boxW;
++        if (rx >= 8 && ry >= 8 && rx <= 2048 && ry <= 2048 &&
++            std::abs(centerX) <= 1e9 && std::abs(centerY) <= 1e9) {
++            const double dy=double(y)+0.5-centerY;
++            const double invX=1.0/(rx+2), invY=1.0/(ry+2);
++            const double a=ca*ca*invX*invX+sa*sa*invY*invY;
++            const double b=ca*sa*(invX*invX-invY*invY)*dy;
++            const double c=dy*dy*(sa*sa*invX*invX+ca*ca*invY*invY)-1;
++            const double disc=b*b-a*c;
++            if (disc<=0) hi=0;
++            else {
++                const double centre=-b/a, half=std::sqrt(disc)/a;
++                lo=std::size_t(clampPixelEdge(std::ceil(centerX+centre-half-0.5)-1, left, right)-left);
++                hi=std::size_t(clampPixelEdge(std::floor(centerX+centre+half-0.5)+2, left, right)-left);
++            }
++        }
++        for(std::size_t i=0;i<lo;++i) { row[i].contact=0; row[i].radial=1; row[i].weight=0; }
++        for(std::size_t i=hi;i<boxW;++i) { row[i].contact=0; row[i].radial=1; row[i].weight=0; }
++        for (std::size_t rxIdx = lo; rxIdx < hi; ++rxIdx) {
+             const auto x = left + static_cast<std::int64_t>(rxIdx);
+             const auto res = dabContactAt(brush, x, y, centerX, centerY, ca, sa, rx, ry,
+                                           contactFirmness, &m_surface, dryBrushFactor);

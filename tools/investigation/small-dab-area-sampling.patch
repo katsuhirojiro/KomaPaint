@@ -1,0 +1,20 @@
+--- a/src/drawing/BrushEngine.cpp
++++ b/src/drawing/BrushEngine.cpp
+@@ -479,6 +479,17 @@
+         : (radiusPlusHalf - 1.0 > 0.0 ? (radiusPlusHalf - 1.0) * (radiusPlusHalf - 1.0) : -1.0);
+ 
+     auto computeCoverage = [&](double dx, double dy, std::int64_t x, std::int64_t y) noexcept -> double {
++        // EXPERIMENT: four-by-four area sampling for small circular hard dabs.
++        if (b.antialias && b.tip == BrushTip::Round && softness == 0.0 &&
++            !bitmap && aspectX == 1.0 && aspectY == 1.0 && radius <= 8.0) {
++            unsigned inside=0;
++            for(int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
++                const double xx=dx + (sx+0.5)/4.0-0.5;
++                const double yy=dy + (sy+0.5)/4.0-0.5;
++                inside += xx*xx+yy*yy <= radius*radius;
++            }
++            return inside / 16.0;
++        }
+         double lx = dx;
+         double ly = dy;
+         if (hasRotation) {
