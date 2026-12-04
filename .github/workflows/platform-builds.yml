@@ -879,6 +879,7 @@ jobs:
           }
           emit "Android emulator stages" \
             sh -c 'cat android-stage.txt android-install.txt android-runas.txt android-launch.txt android-process.txt android-files.txt android-package-info.txt android-smoke-report.txt emulator-status.txt 2>/dev/null'
+          emit "Android small solid software timing" grep "Android emulator paired software event-to-frame" android-app-log.txt
           emit_tail "Android app log (end)" cat android-app-log.txt
           emit_tail "Android app log (after the wait)" cat android-app-log-after.txt
           emit_tail "Android crash context" sh -c 'cat android-logcat-crash.txt android-crash-context.txt 2>/dev/null'

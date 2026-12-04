@@ -17,6 +17,7 @@
 #include <QTabletEvent>
 #include <QTouchEvent>
 #include <QtCore/qcoreapplication_platform.h>
+#include <algorithm>
 #include <cmath>
 
 namespace komapaint {
@@ -78,6 +79,27 @@ static QString verifySmallSolidViewport()
     view.continueStroke(z.x(),z.y(),1); view.cancelStroke();
     if (layer->tiles().pixel({40,31}).value_or(0)!=pixel) return QStringLiteral("Small solid cancel mismatch");
     qInfo("Android emulator small solid software event-to-frame %lld us", static_cast<long long>(micros));
+    // Paired repeated timings: same input and refresh cadence, both renderers.
+    // This is still software event-to-frame time, not device input-to-photon.
+    for (int zoom : {100,200}) for (int mode : {0,1}) {
+        if(mode) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        CanvasDocument canvas; canvas.setSize(QSize(160,128)); canvas.setTransparentBackground(true);
+        UndoStack undo; CanvasViewport viewport; viewport.setWidth(320); viewport.setHeight(256);
+        viewport.setHistory(&undo); viewport.setDocument(&canvas); viewport.setZoom(zoom); viewport.refreshNow();
+        const auto point=[&](int i) { return viewport.documentToViewport(20.25+3*i,60.25+8*std::sin(.42*i)); };
+        auto p=point(0); if(!viewport.beginStroke(p.x(),p.y(),1,&brush,Qt::black)) return QStringLiteral("Latency stroke did not begin");
+        QList<qint64> times; int visible=0;
+        for(int i=1;i<=30;++i) {
+            p=point(i); QElapsedTimer t; t.start(); viewport.continueStroke(p.x(),p.y(),1); viewport.refreshNow();
+            times.append(t.nsecsElapsed());
+            const auto d=viewport.viewportToDocument(p.x(),p.y());
+            visible+=((canvas.layers()->layerAt(0)->tiles().pixel({qint64(std::floor(d.x())),qint64(std::floor(d.y()))}).value_or(0)>>24)!=0);
+        }
+        viewport.endStroke(p.x(),p.y(),1); if(visible!=30 || !undo.canUndo()) return QStringLiteral("Latency stroke lost a sample");
+        std::sort(times.begin(),times.end());
+        qInfo("Android emulator paired software event-to-frame zoom=%d candidate=%d p50_us=%lld p95_us=%lld visible=%d",
+              zoom,mode,static_cast<long long>(times[14]/1000),static_cast<long long>(times[28]/1000),visible);
+    }
     return {};
 }
 
