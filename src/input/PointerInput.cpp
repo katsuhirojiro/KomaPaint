@@ -391,6 +391,8 @@ PointerSample PointerStrokeArbiter::normalize(const RawPointerEvent& raw,
     out.deviceId = raw.deviceId;
     out.pointerId = raw.pointerId;
     out.timestampNs = raw.timestampNs;
+    out.sourceTimestampMs = raw.sourceTimestampMs;
+    out.sourceClock = raw.sourceClock;
     out.pointerType = raw.pointerType;
     out.phase = raw.phase;
     out.backend = raw.backend;

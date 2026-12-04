@@ -24,6 +24,7 @@ static StrokeJournal makeJournal(PointerType type,
         raw.backend=type==PointerType::Pen ? InputBackend::AndroidStylus : InputBackend::QtNative;
         raw.phase=i==0?PointerPhase::Down:i==40?PointerPhase::Up:PointerPhase::Move;
         raw.timestampNs=1000000000ULL+std::uint64_t(i)*3000000ULL;
+        raw.sourceTimestampMs=100+3*i; raw.sourceClock=SourceClock::QtMilliseconds;
         raw.viewX=-35.375+i*1.75; raw.viewY=-4.125+15*std::sin(i*.17);
         raw.pressure=.25+.5*i/40.0; raw.tiltX=-15+i*.4; raw.tiltY=13-i*.2;
         raw.rotationDegrees= i<20 ? 179.0 : -179.0; raw.tangentialPressure=.15;
@@ -50,6 +51,8 @@ static void testJournal(PointerType type) {
         CHECK(e.raw && e.canonical);
         CHECK(e.raw->timestampNs==1000000000ULL+index*3000000ULL);
         CHECK(e.canonical->source.timestampNs==e.raw->timestampNs);
+        CHECK(e.canonical->source.sourceTimestampMs==100+3*index);
+        CHECK(e.canonical->source.sourceClock==SourceClock::QtMilliseconds);
         CHECK(e.canonical->source.deviceId==17 && e.canonical->source.pointerId==9);
         CHECK(e.canonical->source.pointerType==type);
         CHECK(e.canonical->source.docX==e.raw->viewX && e.canonical->brush.x==e.raw->viewX);
@@ -87,6 +90,57 @@ static void testLifecycle() {
     StrokeJournal internal; raw.phase=PointerPhase::Down; s.source.phase=PointerPhase::Down;
     CHECK(internal.begin(raw,s)==StrokeJournal::Result::Ok); CHECK(internal.cancel()==StrokeJournal::Result::Ok);
     CHECK(!internal.events().back().raw && !internal.events().back().canonical);
+}
+
+static void testBudgetAndFailure() {
+    constexpr std::size_t unit=sizeof(RecordedStrokeEvent);
+    auto budget=std::make_shared<DocumentMemoryBudget>(unit*3,nullptr);
+    {
+        StrokeJournal journal(budget);
+        CHECK(journal.reserve(2)==StrokeJournal::Result::Ok);
+        CHECK(budget->stagingBytes()==journal.capacityBytes());
+        CHECK(budget->peakBytes()==journal.capacityBytes());
+        RawPointerEvent raw; raw.phase=PointerPhase::Down;
+        CanonicalStrokeSample sample; sample.source.phase=PointerPhase::Down;
+        CHECK(journal.begin(raw,sample)==StrokeJournal::Result::Ok);
+        raw.phase=PointerPhase::Move; sample.source.phase=PointerPhase::Move;
+        CHECK(journal.move(raw,sample)==StrokeJournal::Result::Ok);
+        // Growth must reserve the whole new buffer while the old one is live.
+        CHECK(journal.move(raw,sample)==StrokeJournal::Result::DocumentMemoryLimit);
+        CHECK(journal.state()==StrokeJournal::State::Failed && journal.events().size()==2);
+        CHECK(!journal.replay([](const auto&){return true;}));
+        CHECK(budget->stagingBytes()==journal.capacityBytes());
+        StrokeJournal transferred(std::move(journal));
+        CHECK(journal.state()==StrokeJournal::State::Empty);
+        CHECK(!journal.replay([](const auto&){return true;}));
+        CHECK(transferred.state()==StrokeJournal::State::Failed);
+        CHECK(budget->stagingBytes()==transferred.capacityBytes());
+    }
+    CHECK(budget->stagingBytes()==0);
+    auto secondBudget=std::make_shared<DocumentMemoryBudget>(unit*4,nullptr);
+    {
+        StrokeJournal a(budget), b(secondBudget);
+        CHECK(a.reserve(1)==StrokeJournal::Result::Ok);
+        CHECK(b.reserve(2)==StrokeJournal::Result::Ok);
+        const auto transferred=a.capacityBytes();
+        b=std::move(a);
+        CHECK(a.state()==StrokeJournal::State::Empty);
+        CHECK(secondBudget->stagingBytes()==0);
+        CHECK(budget->stagingBytes()==transferred && b.capacityBytes()==transferred);
+    }
+    CHECK(budget->stagingBytes()==0 && secondBudget->stagingBytes()==0);
+    auto tiny=std::make_shared<DocumentMemoryBudget>(unit-1,nullptr);
+    {
+        RecordedStrokeInput capture(tiny);
+        RawPointerEvent raw; raw.phase=PointerPhase::Down;
+        PointerSample source; source.phase=PointerPhase::Down;
+        CanonicalStrokeSample untouched; untouched.brush.x=123;
+        CHECK(capture.begin(raw,source,0,untouched)==StrokeJournal::Result::DocumentMemoryLimit);
+        CHECK(untouched.brush.x==123);
+        CHECK(capture.journal().state()==StrokeJournal::State::Failed);
+        CHECK(capture.journal().events().empty() && tiny->stagingBytes()==0);
+    }
+    CHECK(tiny->stagingBytes()==0);
 }
 
 // Same canonical event journal drives the existing independent production
@@ -159,5 +213,5 @@ static void testAdaptiveGeometry() {
     Quadratic huge{{1e308,0},{-1e308,0},{1e308,0}};
     CHECK(flattenQuadratic(huge,.1,[](const auto&){return true;})==FlattenResult::PrecisionLimit);
 }
-int main(){ testLifecycle(); for(auto type:{PointerType::Pen,PointerType::Mouse,PointerType::Touch}) testJournal(type);
+int main(){ testLifecycle(); testBudgetAndFailure(); for(auto type:{PointerType::Pen,PointerType::Mouse,PointerType::Touch}) testJournal(type);
     testEngines(); testAdaptiveGeometry(); std::cout << "Stroke foundation checks passed\n"; }

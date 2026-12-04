@@ -37,6 +37,17 @@ enum class InputBackend : std::uint8_t {
     Synthetic
 };
 
+// Original adapter-visible clock, separate from timestampNs which is the
+// monotonic value currently used by arbitration and speed. These clocks have
+// different epochs and must never be subtracted across domains. Zero means
+// the adapter did not supply a timestamp; no hardware timestamp is invented.
+enum class SourceClock : std::uint8_t {
+    Unavailable = 0,
+    QtMilliseconds,
+    AndroidUptimeMilliseconds,
+    WinTabMilliseconds
+};
+
 enum class WindowsTabletMode : std::uint8_t {
     Automatic = 0,
     WindowsInk,
@@ -97,6 +108,8 @@ struct RawPointerEvent {
     std::uint64_t deviceId = 0;
     std::uint64_t pointerId = 0;
     std::uint64_t timestampNs = 0;
+    std::uint64_t sourceTimestampMs = 0;
+    SourceClock sourceClock = SourceClock::Unavailable;
     PointerType pointerType = PointerType::Unknown;
     PointerPhase phase = PointerPhase::Move;
     InputBackend backend = InputBackend::Unknown;
@@ -118,6 +131,8 @@ struct PointerSample {
     std::uint64_t deviceId = 0;
     std::uint64_t pointerId = 0;
     std::uint64_t timestampNs = 0;
+    std::uint64_t sourceTimestampMs = 0;
+    SourceClock sourceClock = SourceClock::Unavailable;
     PointerType pointerType = PointerType::Unknown;
     PointerPhase phase = PointerPhase::Move;
     InputBackend backend = InputBackend::Unknown;

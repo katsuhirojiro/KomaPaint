@@ -1,0 +1,7 @@
+ed0035c plus budget allocator and timestamp provenance; budget accounting enabled, memory check disabled; g++ 12.2 -O2 -DNDEBUG; five interleaved rounds; not display latency
+size=2 mode=plain samples=5005 event_us_p50=2.77 p95=4.06 p99=9.21 journal_capacity_bytes=0 journal_peak_bytes=0 hash=b83868c77efd0383
+size=2 mode=record samples=5005 event_us_p50=2.86 p95=4.76 p99=6.97 journal_capacity_bytes=425984 journal_peak_bytes=638976 hash=b83868c77efd0383
+size=64 mode=plain samples=5005 event_us_p50=0.36 p95=18.95 p99=26.48 journal_capacity_bytes=0 journal_peak_bytes=0 hash=39f373a0e0fd0383
+size=64 mode=record samples=5005 event_us_p50=0.41 p95=19.72 p99=29.18 journal_capacity_bytes=425984 journal_peak_bytes=638976 hash=39f373a0e0fd0383
+size=200 mode=plain samples=5005 event_us_p50=0.36 p95=0.72 p99=140.34 journal_capacity_bytes=0 journal_peak_bytes=0 hash=710a66ce91fd0383
+size=200 mode=record samples=5005 event_us_p50=0.41 p95=2.54 p99=137.28 journal_capacity_bytes=425984 journal_peak_bytes=638976 hash=710a66ce91fd0383

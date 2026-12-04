@@ -1,6 +1,10 @@
 #pragma once
 
 #include "StrokeInputPipeline.h"
+#include "canvas/DocumentMemoryBudget.h"
+#include <memory>
+#include <limits>
+#include <type_traits>
 #include <new>
 #include <optional>
 #include <span>
@@ -23,6 +27,35 @@ struct RecordedStrokeEvent {
     std::optional<CanonicalStrokeSample> canonical;
 };
 
+// Vector allocations charge the entire new allocation before releasing the old
+// one, so reallocations account for their true transient peak. The allocator
+// owns the budget until all of its storage has been released.
+struct JournalMemoryLimit final : std::bad_alloc {};
+template<class T> class JournalAllocator {
+public:
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::true_type;
+    JournalAllocator() noexcept = default;
+    explicit JournalAllocator(std::shared_ptr<DocumentMemoryBudget> budget) noexcept : m_budget(std::move(budget)) {}
+    template<class U> JournalAllocator(const JournalAllocator<U>& other) noexcept : m_budget(other.budget()) {}
+    T* allocate(std::size_t count) {
+        if (count > std::numeric_limits<std::size_t>::max()/sizeof(T)) throw std::bad_array_new_length();
+        const auto bytes=count*sizeof(T);
+        if (m_budget && !m_budget->reserve(DocumentMemoryBudget::Category::RestoreStaging,bytes))
+            throw JournalMemoryLimit();
+        try { return std::allocator<T>{}.allocate(count); }
+        catch (...) { if (m_budget) m_budget->release(DocumentMemoryBudget::Category::RestoreStaging,bytes); throw; }
+    }
+    void deallocate(T* ptr, std::size_t count) noexcept {
+        std::allocator<T>{}.deallocate(ptr,count);
+        if (m_budget) m_budget->release(DocumentMemoryBudget::Category::RestoreStaging,count*sizeof(T));
+    }
+    const std::shared_ptr<DocumentMemoryBudget>& budget() const noexcept { return m_budget; }
+    template<class U> bool operator==(const JournalAllocator<U>& other) const noexcept { return m_budget==other.budget(); }
+private:
+    std::shared_ptr<DocumentMemoryBudget> m_budget;
+};
+
 // Optional per-stroke journal. It never changes the renderer or delays an
 // event to wait for a future sample. The caller owns the document transaction
 // and MUST roll it back if recording fails; this type cannot make a partially
@@ -32,7 +65,20 @@ struct RecordedStrokeEvent {
 class StrokeJournal {
 public:
     enum class State { Empty, Recording, Completed, Cancelled, Failed };
-    enum class Result { Ok, InvalidTransition, AllocationFailed };
+    enum class Result { Ok, InvalidTransition, DocumentMemoryLimit, AllocationFailed };
+    explicit StrokeJournal(std::shared_ptr<DocumentMemoryBudget> budget = {})
+        : m_events(JournalAllocator<RecordedStrokeEvent>(std::move(budget))) {}
+    StrokeJournal(const StrokeJournal&) = delete;
+    StrokeJournal& operator=(const StrokeJournal&) = delete;
+    StrokeJournal(StrokeJournal&& other) noexcept
+        : m_state(std::exchange(other.m_state, State::Empty)), m_events(std::move(other.m_events)) {}
+    StrokeJournal& operator=(StrokeJournal&& other) noexcept {
+        if (this != &other) {
+            m_events = std::move(other.m_events);
+            m_state = std::exchange(other.m_state, State::Empty);
+        }
+        return *this;
+    }
 
     // Optional admission before painting starts; callers may choose to reserve
     // based on a known workload. Failure poisons the journal rather than
@@ -40,6 +86,7 @@ public:
     Result reserve(std::size_t events) {
         if (m_state != State::Empty) return rejectInput();
         try { m_events.reserve(events); return Result::Ok; }
+        catch (const JournalMemoryLimit&) { m_state = State::Failed; return Result::DocumentMemoryLimit; }
         catch (const std::bad_alloc&) { m_state = State::Failed; }
         catch (const std::length_error&) { m_state = State::Failed; }
         return Result::AllocationFailed;
@@ -92,7 +139,8 @@ private:
     static bool matches(const input::RawPointerEvent& raw, const CanonicalStrokeSample& sample) noexcept {
         const auto& source=sample.source;
         return raw.deviceId==source.deviceId && raw.pointerId==source.pointerId &&
-            raw.timestampNs==source.timestampNs && raw.pointerType==source.pointerType &&
+            raw.timestampNs==source.timestampNs && raw.sourceTimestampMs==source.sourceTimestampMs &&
+            raw.sourceClock==source.sourceClock && raw.pointerType==source.pointerType &&
             raw.backend==source.backend && raw.phase==source.phase;
     }
     Result append(RecordedStrokeEvent event, State next) {
@@ -100,6 +148,9 @@ private:
             m_events.push_back(std::move(event));
             m_state = next;
             return Result::Ok;
+        } catch (const JournalMemoryLimit&) {
+            m_state = State::Failed;
+            return Result::DocumentMemoryLimit;
         } catch (const std::bad_alloc&) {
             m_state = State::Failed;
         } catch (const std::length_error&) {
@@ -108,6 +159,6 @@ private:
         return Result::AllocationFailed;
     }
     State m_state = State::Empty;
-    std::vector<RecordedStrokeEvent> m_events;
+    std::vector<RecordedStrokeEvent, JournalAllocator<RecordedStrokeEvent>> m_events;
 };
 } // namespace komapaint

@@ -9,10 +9,12 @@
 #include <vector>
 using namespace komapaint; using namespace komapaint::input;
 using Clock=std::chrono::steady_clock;
-struct Result{std::vector<double> us; std::uint64_t hash=0;std::size_t bytes=0;};
+struct Result{std::vector<double> us; std::uint64_t hash=0;std::size_t bytes=0, peak=0;};
 static Result run(bool record, double size) {
     SparseTileStore store(1024,512,64); BrushDefinition brush; brush.size=size;brush.pressureOpacity=0;
-    BrushStroke stroke(store,brush); PointerStrokeArbiter arbiter; StrokeInputPipeline plain; RecordedStrokeInput capture;
+    BrushStroke stroke(store,brush); PointerStrokeArbiter arbiter; StrokeInputPipeline plain;
+    auto budget=std::make_shared<DocumentMemoryBudget>(std::numeric_limits<std::size_t>::max(),nullptr);
+    RecordedStrokeInput capture(budget);
     Result result;
     for(int i=0;i<=1000;++i){
         RawPointerEvent raw; raw.pointerType=PointerType::Pen;raw.backend=InputBackend::AndroidStylus;
@@ -30,19 +32,19 @@ static Result run(bool record, double size) {
         if(!ok)std::abort();
         result.us.push_back(std::chrono::duration<double,std::micro>(Clock::now()-start).count());
     }
-    if(record){if(capture.journal().events().size()!=1001)std::abort();result.bytes=capture.journal().capacityBytes();}
+    if(record){if(capture.journal().events().size()!=1001)std::abort();result.bytes=capture.journal().capacityBytes();result.peak=budget->peakBytes();}
     result.hash=1469598103934665603ULL;
     for(int y=0;y<512;++y)for(int x=0;x<1024;++x){result.hash^=store.pixel({x,y}).value_or(0);result.hash*=1099511628211ULL;}
     return result;
 }
 static double p(std::vector<double> v,double q){std::sort(v.begin(),v.end());return v[static_cast<std::size_t>(q*(v.size()-1))];}
 int main(){for(double size:{2.,64.,200.}){
-    std::vector<double> samples[2]; std::uint64_t hashes[2]{};std::size_t bytes=0;
+    std::vector<double> samples[2]; std::uint64_t hashes[2]{};std::size_t bytes=0, peak=0;
     for(int repeat=-1;repeat<5;++repeat)for(int order=0;order<2;++order){int mode=(order+repeat+1)%2;auto r=run(mode,size);
         if(repeat>=0){ samples[mode].insert(samples[mode].end(),r.us.begin(),r.us.end());
-            if(repeat&&hashes[mode]!=r.hash)std::abort();hashes[mode]=r.hash;if(mode)bytes=r.bytes;}}
+            if(repeat&&hashes[mode]!=r.hash)std::abort();hashes[mode]=r.hash;if(mode){bytes=r.bytes;peak=r.peak;}}}
     if(hashes[0]!=hashes[1])std::abort();
-    for(int mode=0;mode<2;++mode)std::printf("size=%.0f mode=%s samples=%zu event_us_p50=%.2f p95=%.2f p99=%.2f journal_capacity_bytes=%zu hash=%016llx\n",
-        size,mode?"record":"plain",samples[mode].size(),p(samples[mode],.5),p(samples[mode],.95),p(samples[mode],.99),mode?bytes:0,
+    for(int mode=0;mode<2;++mode)std::printf("size=%.0f mode=%s samples=%zu event_us_p50=%.2f p95=%.2f p99=%.2f journal_capacity_bytes=%zu journal_peak_bytes=%zu hash=%016llx\n",
+        size,mode?"record":"plain",samples[mode].size(),p(samples[mode],.5),p(samples[mode],.95),p(samples[mode],.99),mode?bytes:0,mode?peak:0,
         static_cast<unsigned long long>(hashes[mode]));
 }}

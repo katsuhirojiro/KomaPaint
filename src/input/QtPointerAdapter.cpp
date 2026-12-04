@@ -74,6 +74,16 @@ std::uint64_t pointerTimestampNs(quint64 timestampMs) noexcept
 #endif
 }
 
+SourceClock pointerSourceClock(quint64 timestampMs) noexcept
+{
+    if (!timestampMs) return SourceClock::Unavailable;
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    return SourceClock::AndroidUptimeMilliseconds;
+#else
+    return SourceClock::QtMilliseconds;
+#endif
+}
+
 std::uint32_t translateButtons(Qt::MouseButtons qtButtons) noexcept
 {
     std::uint32_t mask = NoButton;
@@ -157,10 +167,9 @@ PointerCapabilities QtPointerAdapter::capabilitiesFromDevice(const QInputDevice*
     caps.hasHover = qtCaps.testFlag(QInputDevice::Capability::Hover);
 
     if (const auto* pd = qobject_cast<const QPointingDevice*>(device)) {
-        caps.hasEraser = (pd->pointerType() == QPointingDevice::PointerType::Eraser) ||
-                         (pd->type() == QInputDevice::DeviceType::Stylus);
-        caps.hasBarrelButtons = (pd->buttonCount() > 1) ||
-                                (pd->type() == QInputDevice::DeviceType::Stylus);
+        // A stylus type alone does not prove an eraser or barrel buttons.
+        caps.hasEraser = pd->pointerType() == QPointingDevice::PointerType::Eraser;
+        caps.hasBarrelButtons = pd->buttonCount() > 1;
     }
     caps.minPressure = 0.0;
     caps.maxPressure = 1.0;
@@ -209,6 +218,8 @@ RawPointerEvent QtPointerAdapter::fromTabletEvent(const QTabletEvent* event)
     raw.deviceId = deviceIdentifier(dev);
     raw.pointerId = raw.deviceId != 0 ? raw.deviceId : 1;
     raw.timestampNs = pointerTimestampNs(event->timestamp());
+    raw.sourceTimestampMs = event->timestamp();
+    raw.sourceClock = pointerSourceClock(event->timestamp());
     raw.pointerType = (event->pointerType() == QPointingDevice::PointerType::Eraser)
         ? PointerType::Eraser
         : PointerType::Pen;
@@ -229,8 +240,6 @@ RawPointerEvent QtPointerAdapter::fromTabletEvent(const QTabletEvent* event)
     if (dev && dev->capabilities().testFlag(QInputDevice::Capability::Pressure)) {
         raw.capabilities.hasPressure = true;
     }
-    raw.capabilities.hasHover = true;
-    raw.capabilities.hasBarrelButtons = true;
     if (event->pointerType() == QPointingDevice::PointerType::Eraser) {
         raw.capabilities.hasEraser = true;
     }
@@ -287,6 +296,8 @@ RawPointerEvent QtPointerAdapter::fromMouseEvent(const QMouseEvent* event, Point
     raw.deviceId = deviceIdentifier(dev);
     raw.pointerId = raw.deviceId != 0 ? raw.deviceId : 100;
     raw.timestampNs = eventTimestampNs(event->timestamp());
+    raw.sourceTimestampMs = event->timestamp();
+    raw.sourceClock = event->timestamp() ? SourceClock::QtMilliseconds : SourceClock::Unavailable;
     raw.pointerType = PointerType::Mouse;
     raw.phase = phase;
     raw.backend = InputBackend::QtNative;
@@ -314,6 +325,8 @@ RawPointerEvent QtPointerAdapter::fromHoverEvent(const QHoverEvent* event, Point
     raw.deviceId = deviceIdentifier(dev);
     raw.pointerId = raw.deviceId != 0 ? raw.deviceId : 100;
     raw.timestampNs = eventTimestampNs(event->timestamp());
+    raw.sourceTimestampMs = event->timestamp();
+    raw.sourceClock = event->timestamp() ? SourceClock::QtMilliseconds : SourceClock::Unavailable;
     const auto pt = dev ? dev->pointerType() : QPointingDevice::PointerType::Generic;
     const auto dt = dev ? dev->type() : QInputDevice::DeviceType::Mouse;
     raw.pointerType = translatePointerType(pt, dt);
@@ -345,6 +358,8 @@ void QtPointerAdapter::fromTouchEvent(const QTouchEvent* event, std::vector<RawP
         raw.deviceId = devId;
         raw.pointerId = static_cast<std::uint64_t>(pt.id()) + 10000ULL;
         raw.timestampNs = pt.timestamp() > 0 ? pointerTimestampNs(pt.timestamp()) : tsNs;
+        raw.sourceTimestampMs = pt.timestamp() > 0 ? pt.timestamp() : event->timestamp();
+        raw.sourceClock = pointerSourceClock(raw.sourceTimestampMs);
 
         const QPointingDevice* ptDev = pt.device() ? pt.device() : dev;
         const auto ptType = ptDev ? ptDev->pointerType() : QPointingDevice::PointerType::Finger;

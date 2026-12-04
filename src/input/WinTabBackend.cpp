@@ -284,7 +284,7 @@ WinTabDiagnostics WinTabBackend::probe()
     diag.capabilities.hasRotation = (supported & kPkRotation) != 0;
     diag.capabilities.hasHover = true;
     diag.capabilities.hasBarrelButtons = (supported & kPkButtons) != 0;
-    diag.capabilities.hasEraser = true;
+    // The packet mask does not prove an eraser cursor is present.
     api.unload();
 #endif
     return diag;
@@ -351,12 +351,14 @@ bool WinTabBackend::attachWindow(QWindow* window)
     m_impl->caps.hasPressure = (lc.lcPktData & kPkNormalPressure) != 0 &&
                                (m_impl->pressureAxis.axMax > m_impl->pressureAxis.axMin);
     m_impl->caps.hasTilt = m_impl->hasOrientAxes;
-    m_impl->caps.hasRotation = m_impl->hasRotation || m_impl->hasOrientAxes;
+    m_impl->caps.hasRotation = m_impl->hasRotation ||
+        (m_impl->hasOrientAxes && m_impl->orientAxes[2].axMax > 0 &&
+         m_impl->orientAxes[2].axMax > m_impl->orientAxes[2].axMin);
     m_impl->caps.hasTangentialPressure = (lc.lcPktData & kPkTangentPressure) != 0 &&
                                          (m_impl->tangentAxis.axMax > m_impl->tangentAxis.axMin);
     m_impl->caps.hasHover = true;
     m_impl->caps.hasBarrelButtons = (lc.lcPktData & kPkButtons) != 0;
-    m_impl->caps.hasEraser = true;
+    // Eraser support is confirmed per packet below, not inferred from a driver.
     m_impl->caps.supportsCoalescing = true;
 
     if (!m_impl->filterInstalled && QCoreApplication::instance()) {
@@ -487,6 +489,8 @@ bool WinTabBackend::nativeEventFilter(const QByteArray& eventType, void* message
             ev.deviceId = m_impl->activeDeviceId;
             ev.pointerId = ev.deviceId + cursor;
             ev.timestampNs = pktTime > 0 ? static_cast<std::uint64_t>(pktTime) * 1'000'000ULL : steadyNowNs();
+            ev.sourceTimestampMs = pktTime;
+            ev.sourceClock = pktTime ? SourceClock::WinTabMilliseconds : SourceClock::Unavailable;
             ev.backend = InputBackend::WinTab;
             ev.viewX = static_cast<double>(clientPt.x) / dpr;
             ev.viewY = static_cast<double>(clientPt.y) / dpr;
@@ -499,6 +503,7 @@ bool WinTabBackend::nativeEventFilter(const QByteArray& eventType, void* message
                 isEraser = ((csrType & 0x0F06U) == 0x0802U);
             }
             ev.pointerType = isEraser ? PointerType::Eraser : PointerType::Pen;
+            ev.capabilities.hasEraser = isEraser;
 
             if (m_impl->caps.hasPressure) {
                 const double span = static_cast<double>(m_impl->pressureAxis.axMax - m_impl->pressureAxis.axMin);

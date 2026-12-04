@@ -78,6 +78,22 @@ void testGestureClockAndMouseIsolation()
     CHECK(arbiter.process(touch, 22, 20).shouldEndStroke);
 }
 
+void testSourceTimestampProvenance()
+{
+    PointerStrokeArbiter arbiter;
+    for (auto clock : {SourceClock::QtMilliseconds, SourceClock::AndroidUptimeMilliseconds,
+                       SourceClock::WinTabMilliseconds, SourceClock::Unavailable}) {
+        auto raw=makePenEvent(PointerPhase::Down,10.25,20.75,.6,100*kMs);
+        raw.sourceTimestampMs=clock==SourceClock::Unavailable ? 0 : 12345;
+        raw.sourceClock=clock;
+        auto sample=arbiter.normalize(raw,20.125,30.875);
+        CHECK(sample.timestampNs==raw.timestampNs);
+        CHECK(sample.sourceTimestampMs==raw.sourceTimestampMs);
+        CHECK(sample.sourceClock==clock);
+        CHECK(sample.docX==20.125 && sample.docY==30.875);
+    }
+}
+
 void testCapabilityDetectionAndNoFabrication()
 {
     PointerStrokeArbiter arbiter;
@@ -420,6 +436,7 @@ int main()
 {
     testGestureClockAndMouseIsolation();
     testCapabilityDetectionAndNoFabrication();
+    testSourceTimestampProvenance();
     testPressureCalibrationAndCurves();
     testDuplicateProtocolAndSynthesizedMouseSuppression();
     testBarrelEraserAndMissingReleaseRecovery();

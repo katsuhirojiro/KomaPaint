@@ -13,6 +13,8 @@ namespace komapaint {
 class RecordedStrokeInput {
 public:
     using Result = StrokeJournal::Result;
+    explicit RecordedStrokeInput(std::shared_ptr<DocumentMemoryBudget> budget = {})
+        : m_journal(std::move(budget)) {}
     Result reserve(std::size_t events) { return m_journal.reserve(events); }
     Result begin(const input::RawPointerEvent& raw, const input::PointerSample& source,
                  int stabilization, CanonicalStrokeSample& output,
@@ -54,7 +56,8 @@ public:
 private:
     static bool matches(const input::RawPointerEvent& raw, const input::PointerSample& source) noexcept {
         return raw.deviceId==source.deviceId && raw.pointerId==source.pointerId &&
-            raw.timestampNs==source.timestampNs && raw.pointerType==source.pointerType &&
+            raw.timestampNs==source.timestampNs && raw.sourceTimestampMs==source.sourceTimestampMs &&
+            raw.sourceClock==source.sourceClock && raw.pointerType==source.pointerType &&
             raw.backend==source.backend && raw.phase==source.phase;
     }
     StrokeInputPipeline m_pipeline;

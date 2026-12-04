@@ -20,6 +20,7 @@
 #include "core/Settings.h"
 #include "history/UndoStack.h"
 #include "input/TabletInputSettings.h"
+#include "input/QtPointerAdapter.h"
 #include "layers/Layer.h"
 
 #include <cmath>
@@ -31,11 +32,46 @@ using namespace komapaint::input;
 class TestTabletViewport : public QObject {
     Q_OBJECT
 private slots:
+    void capabilityClaimsMatchReportedDevice();
     void tabletPenEraserTiltRotationAndUndo();
     void tabletMissingReleaseAndSynthesizedMouseSuppression();
     void touchPinchZoomRotateAndPalmRejection();
     void tabletSettingsPersistenceAndDialog();
 };
+
+void TestTabletViewport::capabilityClaimsMatchReportedDevice()
+{
+    const QPointingDevice simple(QStringLiteral("Position-only pen"), 515,
+        QInputDevice::DeviceType::Stylus, QPointingDevice::PointerType::Pen,
+        QInputDevice::Capability::Position, 1, 1);
+    auto caps=QtPointerAdapter::capabilitiesFromDevice(&simple);
+    QVERIFY(!caps.hasPressure && !caps.hasTilt && !caps.hasRotation);
+    QVERIFY(!caps.hasEraser && !caps.hasHover && !caps.hasBarrelButtons);
+    QTabletEvent sample(QEvent::TabletPress, &simple, QPointF(11.25,22.75), QPointF(11.25,22.75),
+                        .6, 21.0F, -15.0F, .3, 45.0, 0.0F,
+                        Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
+    sample.setTimestamp(400);
+    const auto raw=QtPointerAdapter::fromTabletEvent(&sample);
+    QCOMPARE(raw.viewX,11.25); QCOMPARE(raw.viewY,22.75);
+    QCOMPARE(raw.sourceTimestampMs,std::uint64_t(400));
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_HISTORY_INPUT)
+    QVERIFY(raw.sourceClock==SourceClock::AndroidUptimeMilliseconds);
+#else
+    QVERIFY(raw.sourceClock==SourceClock::QtMilliseconds);
+#endif
+    QVERIFY(!raw.capabilities.hasPressure && !raw.capabilities.hasTilt && !raw.capabilities.hasRotation);
+    QVERIFY(!raw.capabilities.hasEraser && !raw.capabilities.hasHover && !raw.capabilities.hasBarrelButtons);
+    QCOMPARE(raw.pressure,0.0); QCOMPARE(raw.tiltX,0.0); QCOMPARE(raw.tiltY,0.0); QCOMPARE(raw.rotationDegrees,0.0);
+    QVERIFY(raw.buttons & PrimaryButton);
+    const QPointingDevice eraser(QStringLiteral("Eraser"),516,
+        QInputDevice::DeviceType::Stylus,QPointingDevice::PointerType::Eraser,
+        QInputDevice::Capability::Position | QInputDevice::Capability::Pressure |
+        QInputDevice::Capability::XTilt | QInputDevice::Capability::YTilt |
+        QInputDevice::Capability::Rotation | QInputDevice::Capability::Hover, 1,3);
+    caps=QtPointerAdapter::capabilitiesFromDevice(&eraser);
+    QVERIFY(caps.hasPressure && caps.hasTilt && caps.hasRotation);
+    QVERIFY(caps.hasEraser && caps.hasHover && caps.hasBarrelButtons);
+}
 
 void TestTabletViewport::tabletPenEraserTiltRotationAndUndo()
 {
