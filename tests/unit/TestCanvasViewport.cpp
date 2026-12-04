@@ -14,6 +14,7 @@
 #include <QQmlComponent>
 #include <QQuickWindow>
 #include <QPainter>
+#include <QElapsedTimer>
 #include <QPointingDevice>
 #include <QTouchEvent>
 #include <QSGRendererInterface>
@@ -48,6 +49,8 @@ private slots:
     void previewSamplingClassification();
     void experimentalInkTransaction_data();
     void experimentalInkTransaction();
+    void smallSolidProductionTransaction();
+    void smallSolidInputToFrame();
     void previewDisplayScaleClassification();
     void dirtyAndLayers();
     void blendModeChangesInvalidateComposite();
@@ -206,6 +209,64 @@ void TestCanvasViewport::experimentalInkTransaction()
     QCOMPARE(layer->tiles().pixel({40,34}).value(),during);
     QVERIFY(history.canUndo()); history.undo();
     QCOMPARE(layer->tiles().pixel({40,34}).value(),0U);
+}
+
+void TestCanvasViewport::smallSolidProductionTransaction()
+{
+    struct Env { QByteArray old=qgetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); bool present=qEnvironmentVariableIsSet("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        ~Env() { if(present) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE",old); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); } } env;
+    qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1");
+    CanvasDocument doc; doc.setSize(QSize(160,128)); doc.setTransparentBackground(true);
+    UndoStack history; CanvasViewport view; view.setWidth(320); view.setHeight(256);
+    view.setHistory(&history); view.setDocument(&doc); view.refreshNow();
+    BrushSettings brush; brush.setSize(2); brush.setHardness(100); brush.setOpacity(100);
+    brush.setFlow(100); brush.setPressureOpacity(0); brush.setPressureSize(0); brush.setPressureFlow(0);
+    auto* layer=doc.layers()->layerAt(0);
+    const QPointF a=view.documentToViewport(20.25,30.25), z=view.documentToViewport(100.25,30.25);
+    QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::black));
+    view.continueStroke(z.x(),z.y(),1);
+    const auto during=layer->tiles().pixel({40,31}).value();
+    QCOMPARE(during >> 24, 64U);
+    view.refreshNow(); const QImage live=view.frameSnapshot();
+    view.endStroke(z.x(),z.y(),1); view.refreshNow(); QCOMPARE(view.frameSnapshot(),live);
+    QVERIFY(history.canUndo()); history.undo(); QCOMPARE(layer->tiles().pixel({40,31}).value(),0U);
+    QVERIFY(history.canRedo()); history.redo(); QCOMPARE(layer->tiles().pixel({40,31}).value(),during);
+    QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::red)); view.continueStroke(z.x(),z.y(),1);
+    view.cancelStroke(); QCOMPARE(layer->tiles().pixel({40,31}).value(),during);
+    qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
+    const QPointF b=view.documentToViewport(20.25,60.25), c=view.documentToViewport(100.25,60.25);
+    QVERIFY(view.beginStroke(b.x(),b.y(),1,&brush,Qt::black)); view.endStroke(c.x(),c.y(),1);
+    QVERIFY((layer->tiles().pixel({40,61}).value() >> 24) != 64U);
+}
+
+// Software event-to-composited-frame timing, not physical input-to-photon.
+void TestCanvasViewport::smallSolidInputToFrame()
+{
+    struct Env { QByteArray old=qgetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); bool present=qEnvironmentVariableIsSet("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        ~Env() { if(present) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE",old); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); } } env;
+    for (int zoom : {100, 175, 300}) for (int mode : {0,1}) {
+        if (mode) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        CanvasDocument doc; doc.setSize(QSize(160,128)); doc.setTransparentBackground(true);
+        UndoStack history; CanvasViewport view; view.setWidth(480); view.setHeight(384);
+        view.setHistory(&history); view.setDocument(&doc); view.setZoom(zoom); view.refreshNow();
+        BrushSettings brush; brush.setSize(2); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
+        brush.setPressureOpacity(0); brush.setPressureSize(0); brush.setPressureFlow(0);
+        const auto point=[&](int i) { return view.documentToViewport(20.25+i*2, 60.25+9*std::sin(i*.36)); };
+        QPointF a=point(0); QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::black));
+        QList<qint64> times; int live=0;
+        for(int i=1;i<=50;++i) {
+            QPointF p=point(i); QElapsedTimer t; t.start();
+            view.continueStroke(p.x(),p.y(),1); view.refreshNow();
+            times.append(t.nsecsElapsed());
+            QPointF docPoint=view.viewportToDocument(p.x(),p.y());
+            live+=((doc.layers()->layerAt(0)->tiles().pixel({qint64(std::floor(docPoint.x())),qint64(std::floor(docPoint.y()))}).value_or(0)>>24)!=0);
+        }
+        QPointF z=point(50); view.endStroke(z.x(),z.y(),1); QVERIFY(history.canUndo());
+        std::sort(times.begin(),times.end());
+        qInfo() << "MEASURE small_solid software_event_to_frame" << "zoom" << zoom << "candidate" << mode
+                << "p50_us" << times[24]/1000.0 << "p95_us" << times[47]/1000.0 << "visible_samples" << live;
+        QCOMPARE(live,50);
+    }
 }
 
 void TestCanvasViewport::navigationAndVisibleTiles()

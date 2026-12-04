@@ -383,11 +383,146 @@ static void continuousCoverageComparison()
     }
 }
 
+// Exact-geometry coverage oracle: every method receives the same polyline,
+// without curve inference. This isolates raster error from missing trajectory.
+static void smallCoverageOracle() {
+    const std::vector<std::vector<InputSample>> paths={
+        {{-20.25,-15.25},{20.25,15.25}},
+        {{-16.2,1.4},{-13.8,-7.3},{-7.1,-13.2},{1.3,-14.1},{9.9,-10.6},{14.1,-3.2},{13.3,5.7}},
+        {{-18.2,-10.1},{-10.1,12.3},{-3.3,-12.1},{4.8,14.7},{11.2,-10.5},{18.2,11.1}},
+        {{-19.3,-4.7},{-17.1,-3.8},{-6.2,1.0},{-5.4,1.5},{5.1,4.8},{8.2,10.2},{19.1,1.3}},
+        {{-18.25,12.25},{0.25,12.25},{0.25,-12.25},{18.25,-12.25}}
+    };
+    for(double size:{1.,2.}) for(std::size_t shape=0;shape<paths.size();++shape) {
+        BrushDefinition b; b.size=size; b.pressureOpacity=0; b.color=0xff000000;
+        const auto& p=paths[shape]; SparseTileStore old(-32,-32,64,64,16), hi(-32,-32,64,64,16), split(-32,-32,64,64,32);
+        { BrushStroke stroke(old,b); CHECK(stroke.begin(p.front())); for(std::size_t i=1;i<p.size();++i) CHECK(stroke.extend(p[i])); CHECK(stroke.end(p.back())); }
+        { ContinuousInkStroke stroke(hi,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(stroke.begin(p.front())); for(std::size_t i=1;i<p.size();++i) CHECK(stroke.extend(p[i])); CHECK(stroke.end(p.back())); }
+        { ContinuousInkStroke stroke(split,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(stroke.begin(p.front())); for(std::size_t i=1;i<p.size();++i) {
+              InputSample q=p[i]; q.x=p[i-1].x*.63+p[i].x*.37; q.y=p[i-1].y*.63+p[i].y*.37;
+              CHECK(stroke.extend(q)); CHECK(stroke.extend(p[i])); } CHECK(stroke.end(p.back())); }
+        long long err8=0, errOld=0; int edge=0,zeroGaps=0;
+        auto hits=[&](int x,int y,int n) {
+            int count=0; for(int sy=0;sy<n;++sy) for(int sx=0;sx<n;++sx) {
+                const double px=x+(sx+.5)/n,py=y+(sy+.5)/n; bool hit=false;
+                for(std::size_t k=1;k<p.size();++k) {
+                    const double dx=p[k].x-p[k-1].x,dy=p[k].y-p[k-1].y;
+                    const double t=std::clamp(((px-p[k-1].x)*dx+(py-p[k-1].y)*dy)/(dx*dx+dy*dy),0.,1.);
+                    const double ex=px-p[k-1].x-t*dx,ey=py-p[k-1].y-t*dy;
+                    if(ex*ex+ey*ey<=size*size*.25) {hit=true;break;}
+                } count+=hit;
+            } return count;
+        };
+        for(int y=-25;y<25;++y) for(int x=-25;x<25;++x) {
+            const int h8=hits(x,y,8),h16=hits(x,y,16); const int reference=(h16*255+128)/256;
+            const int alpha=int(hi.pixel({x,y}).value_or(0)>>24);
+            CHECK(alpha==(h8*255+32)/64);
+            CHECK(hi.pixel({x,y})==split.pixel({x,y}));
+            err8+=std::abs(alpha-reference); errOld+=std::abs(int(old.pixel({x,y}).value_or(0)>>24)-reference);
+            edge+=alpha>0&&alpha<255; zeroGaps+=h16>128&&alpha==0;
+        }
+        std::printf("same-polyline shape=%zu size=%.0f 16x-error old=%lld high=%lld edge-pixels=%d gaps=%d\n",shape,size,errOld,err8,edge,zeroGaps);
+        CHECK(err8<errOld); CHECK(zeroGaps==0); CHECK(edge>0);
+    }
+    // Right-angle corners remain exactly the received polyline even with
+    // reconstruction enabled; repeated points and the release do not darken
+    // the same stroke. A separate stroke deliberately composites again.
+    {
+        BrushDefinition b; b.size=2; b.pressureOpacity=0;
+        const std::vector<InputSample> p{{-15.25,-10.25},{.25,-10.25},{.25,10.25},{15.25,10.25}};
+        SparseTileStore curved(-32,-32,64,64,16), linear(-32,-32,64,64,16);
+        { ContinuousInkStroke st(curved,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
+        { ContinuousInkStroke st(linear,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
+        for(int y=-20;y<20;++y) for(int x=-20;x<20;++x) CHECK(curved.pixel({x,y})==linear.pixel({x,y}));
+        const auto edge=curved.pixel({-8,-12}).value_or(0);
+        CHECK((edge>>24)>0 && (edge>>24)<255);
+        { ContinuousInkStroke st(curved,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
+        CHECK((curved.pixel({-8,-12}).value_or(0)>>24)>(edge>>24));
+    }
+    // Varying radius, including a stationary pressure update and a sharp turn.
+    BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
+    std::vector<InputSample> p{{-15.,-5.,.2},{0.,-5.,1.},{0.,-5.,.3},{0.,12.,.8}};
+    SparseTileStore image(-32,-32,64,64,16);
+    { ContinuousInkStroke stroke(image,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+      CHECK(stroke.begin(p[0])); CHECK(stroke.extend(p[1])); CHECK(stroke.extend(p[2])); CHECK(stroke.end(p[3])); }
+    for(int y=-16;y<16;++y) for(int x=-20;x<20;++x) {
+        int hits=0; for(int sy=0;sy<8;++sy) for(int sx=0;sx<8;++sx) {
+            bool hit=false; for(std::size_t i=1;i<p.size();++i) {
+                const auto& a=p[i-1]; const auto& z=p[i];
+                const double r=BrushRasterizer::effectiveDiameter(b,a)*.5, dr=BrushRasterizer::effectiveDiameter(b,z)*.5-r;
+                const double dx=z.x-a.x,dy=z.y-a.y,px=x+(sx+.5)/8-a.x,py=y+(sy+.5)/8-a.y;
+                const double A=dx*dx+dy*dy-dr*dr,B=-2*(px*dx+py*dy+r*dr),C=px*px+py*py-r*r;
+                const double t=A>0?std::clamp(-B/(2*A),0.,1.):(A+B<0?1.:0.);
+                hit|=(A*t+B)*t+C<=0;
+            } hits+=hit;
+        } CHECK(int(image.pixel({x,y}).value_or(0)>>24)==(hits*255+32)/64);
+    }
+}
+
+// Actual DocumentStroke production selection, compared with the same input
+// through the preserved dab path and an independent 8x8 swept-disc reference.
+static void productionSmallSolidCoverage() {
+    brush::LegacyBrush legacy; legacy.size=2; legacy.hardness=100; legacy.spacing=15;
+    legacy.pressureSize=0; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+    auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"solid","Solid"));
+    StrokeRuntime rt; auto b=drawing::digitalDefinition(*doc,rt);
+    SparseTileStore before(-64,-64,128,128,32), after(-64,-64,128,128,32);
+    drawing::DocumentStroke old(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,false);
+    drawing::DocumentStroke improved(after,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!old.usesContinuousInk()); CHECK(improved.usesContinuousInk());
+    InputSample a; a.x=-40.25; a.y=-30.25; InputSample z=a;z.x=40.25;z.y=30.25;
+    CHECK(old.begin(a) && improved.begin(a)); CHECK(old.end(z) && improved.end(z));
+    long long errOld=0,errNew=0; int changed=0;
+    for(int y=-40;y<=40;++y) for(int x=-50;x<=50;++x) {
+        int hits=0;for(int sy=0;sy<8;++sy)for(int sx=0;sx<8;++sx) {
+            const double px=x+(sx+.5)/8-a.x,py=y+(sy+.5)/8-a.y,dx=z.x-a.x,dy=z.y-a.y;
+            const double t=std::clamp((px*dx+py*dy)/(dx*dx+dy*dy),0.,1.);
+            hits+=(px-dx*t)*(px-dx*t)+(py-dy*t)*(py-dy*t)<=1.;
+        }
+        const int expected=(hits*255+32)/64;
+        auto p=before.pixel({x,y}).value_or(0),q=after.pixel({x,y}).value_or(0);
+        errOld+=std::abs(int(p>>24)-expected);errNew+=std::abs(int(q>>24)-expected);changed+=p!=q;
+    }
+    std::printf("production small solid diagonal 8x error old=%lld new=%lld changed=%d\n",errOld,errNew,changed);
+    CHECK(changed>0 && errNew*2<errOld);
+    for(int i=1;i<80;++i) {
+        double t=i/80.; int x=int(std::floor(a.x+(z.x-a.x)*t)),y=int(std::floor(a.y+(z.y-a.y)*t));
+        CHECK((after.pixel({x,y}).value_or(0)>>24)>0);
+    }
+    // No silent substitution for brushes with opacity, pressure or native
+    // evaluator behavior. The old route remains selectable even when eligible.
+    b.pressureOpacity=1; drawing::DocumentStroke pressure(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!pressure.usesContinuousInk()); b.pressureOpacity=0; b.opacity=.5;
+    drawing::DocumentStroke translucent(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!translucent.usesContinuousInk()); b.opacity=1; b.size=4;
+    drawing::DocumentStroke medium(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!medium.usesContinuousInk());
+    b.size=2; b.spacing=.5;
+    drawing::DocumentStroke spaced(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!spaced.usesContinuousInk());
+    b.spacing=.15;
+    auto scatter=std::make_shared<brush::BrushDocument>(*doc); CHECK(scatter->setParameter("scatter-x",30));
+    drawing::DocumentStroke scattered(before,scatter,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!scattered.usesContinuousInk());
+    auto transformed=std::make_shared<brush::BrushDocument>(*doc); transformed->components.front().transform.offsetX=10;
+    drawing::DocumentStroke offset(before,transformed,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!offset.usesContinuousInk());
+    drawing::DocumentStroke native(before,doc,b,7,true,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!native.usesContinuousInk());
+}
+
 int main()
 {
     std::setvbuf(stdout,nullptr,_IONBF,0);
     std::puts("fidelity: start continuous comparison");
     continuousCoverageComparison();
+    productionSmallSolidCoverage();
+    smallCoverageOracle();
     std::puts("fidelity: continuous comparison complete");
     exactBoundaryDoesNotDuplicateDab();
     productionDocumentArcComparison();

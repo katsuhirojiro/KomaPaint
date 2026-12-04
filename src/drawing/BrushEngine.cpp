@@ -1124,6 +1124,9 @@ struct CoverageCell { std::uint32_t before = 0; std::uint16_t mask = 0; };
 struct CoverageChunk {
     CoverageCell cells[kCoverageChunk * kCoverageChunk]{};
     unsigned fullCount = 0;
+    // Allocated only for 8x8 ink; the existing 4x4 renderer keeps its
+    // original per-cell footprint and accounting.
+    std::unique_ptr<std::uint64_t[]> highMasks;
 };
 struct CoverageHash {
     std::size_t operator()(const TilePoint& p) const noexcept {
@@ -1155,8 +1158,11 @@ struct ContinuousInkStroke::State {
     std::size_t reserved = 0;
     ~State() { if (budget) budget->release(DocumentMemoryBudget::Category::RestoreStaging,reserved); }
 };
-ContinuousInkStroke::ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush, CoverageAlgorithm algorithm)
-    : m_state(std::make_unique<State>()), m_store(store), m_brush(std::move(brush)), m_algorithm(algorithm) {
+ContinuousInkStroke::ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush, CoverageAlgorithm algorithm,
+                                         bool reconstructCurves, bool highPrecisionCoverage)
+    : m_state(std::make_unique<State>()), m_store(store), m_brush(std::move(brush)), m_algorithm(algorithm),
+      m_reconstructCurves(reconstructCurves),
+      m_highPrecisionCoverage(highPrecisionCoverage && algorithm == CoverageAlgorithm::Scalar) {
     m_state->budget=store.documentBudget();
 }
 ContinuousInkStroke::~ContinuousInkStroke() = default;
@@ -1194,7 +1200,55 @@ bool ContinuousInkStroke::extend(InputSample p) {
         BrushRasterizer::effectiveDiameter(withSpeed(m_brush,m_previous.speed),m_previous)) {
         m_previous=p; return true;
     }
-    if (!segment(m_previous,p,true)) return false;
+    const InputSample from=m_previous;
+    const double dx=p.x-from.x, dy=p.y-from.y;
+    const double len=std::hypot(dx,dy), previousLen=std::hypot(m_inputDx,m_inputDy);
+    bool curved=false;
+    double nextTurn=0;
+    if (m_reconstructCurves && m_hasInputDirection && std::isfinite(len) &&
+        len>=2.0 && len<=1024.0 && previousLen>=2.0 &&
+        len/previousLen>=0.4 && len/previousLen<=2.5) {
+        const double ux=dx/len, uy=dy/len, vx=m_inputDx/previousLen, vy=m_inputDy/previousLen;
+        const double dot=ux*vx+uy*vy, cross=vx*uy-vy*ux;
+        nextTurn=std::atan2(cross,dot);
+        const double ratio=std::abs(m_previousTurn)>1e-6 ? std::abs(nextTurn/m_previousTurn) : 0;
+        const bool consistentTurn=nextTurn*m_previousTurn>0 && ratio>=0.65 && ratio<=1.5;
+        // Preserve isolated corners. Only consecutive similar turns permit a
+        // somewhat larger angle, and even then the curve may move at most
+        // half a document pixel off the received chord. This is a bounded
+        // causal estimate, not a claim to recover unobserved input.
+        const bool rounded=dot>=0.766044443118978 || (consistentTurn && dot>=0.5);
+        if(rounded && std::abs(cross)>=0.052335956242944) {
+            const double maxDeviation=dot>=0.766044443118978 ? 1.5 : 0.5;
+            const double blend=std::min(consistentTurn ? 1.0 : 0.5,maxDeviation/(0.148148148148148*len*std::abs(cross)));
+            const double tx=ux+(vx-ux)*blend, ty=uy+(vy-uy)*blend;
+            InputSample previous=from;
+            constexpr double turn=6.28318530717958647692;
+            for(int i=1;i<=4;++i) {
+                const double t=i/4.0,h=t*(1.0-t)*(1.0-t);
+                InputSample q=p;
+                q.x=from.x+dx*t+len*(tx-ux)*h; q.y=from.y+dy*t+len*(ty-uy)*h;
+                q.pressure=from.pressure+(p.pressure-from.pressure)*t;
+                q.tiltX=from.tiltX+(p.tiltX-from.tiltX)*t;
+                q.tiltY=from.tiltY+(p.tiltY-from.tiltY)*t;
+                q.tangentialPressure=from.tangentialPressure+(p.tangentialPressure-from.tangentialPressure)*t;
+                q.speed=from.speed+(p.speed-from.speed)*t;
+                q.hasPressure=from.hasPressure && p.hasPressure;
+                q.hasTilt=from.hasTilt || p.hasTilt; q.hasRotation=from.hasRotation || p.hasRotation;
+                if(from.hasRotation && p.hasRotation && std::isfinite(from.rotationRadians) && std::isfinite(p.rotationRadians)) {
+                    const double a=std::remainder(from.rotationRadians,turn), b=std::remainder(p.rotationRadians,turn);
+                    q.rotationRadians=a+std::remainder(b-a,turn)*t;
+                } else q.rotationRadians=p.hasRotation?p.rotationRadians:from.rotationRadians;
+                if(i==4) q=p;
+                if(!segment(previous,q,true)) return false;
+                previous=q;
+            }
+            curved=true;
+        }
+    }
+    if(!curved && !segment(from,p,true)) return false;
+    if(std::isfinite(len) && len>0) { m_inputDx=dx; m_inputDy=dy; m_hasInputDirection=true; }
+    m_previousTurn=nextTurn;
     m_previous=p; return true;
 }
 bool ContinuousInkStroke::end(InputSample p) { return extend(p); }
@@ -1210,6 +1264,8 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
     const auto bounds=m_store.geometry().rasterBounds(std::min(from.x,to.x)-r-1, std::min(from.y,to.y)-r-1,
                                                       std::max(from.x,to.x)+r+1, std::max(from.y,to.y)+r+1);
     if (!bounds) return true;
+    const int sampleSide=m_highPrecisionCoverage ? 8 : 4;
+    const std::uint64_t fullMask=m_highPrecisionCoverage ? UINT64_MAX : 0xffffu;
     const drawing::SampledSpanCoverage geometry(from.x,from.y,r0,dx,dy,dr);
     m_store.beginBatch();
     try {
@@ -1270,16 +1326,18 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                         if (x <= std::numeric_limits<std::int64_t>::max()-skip && x+skip < right) x += skip;
                         continue;
                     }
-                    if (cachedChunk->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
+                    const auto index=ly*kCoverageChunk+lx;
+                    const auto existing=m_highPrecisionCoverage ? cachedChunk->highMasks[index] : cachedChunk->cells[index].mask;
+                    if (existing==fullMask) continue;
                 }
-                std::uint16_t mask=0;
+                std::uint64_t mask=0;
                 if (m_algorithm==CoverageAlgorithm::Scanline) {
                     mask=runUsable ? runMask : spanRow->mask(x);
                     if (!geometry.valid()) m_failure=SparseTileStore::WriteResult::InvalidPixel;
                 } else {
                 // A disc eroded by half a pixel diagonal contains every sample
                 // in a pixel. The expanded disc rejects wholly empty pixels.
-                // The exact 4x4 predicate remains authoritative at edges.
+                // The exact sample predicate remains authoritative at edges.
                 const double cx=double(x)+.5-from.x, cy=double(y)+.5-from.y;
                 auto containsCentre = [&](double pad) {
                     const double radius=r0+pad;
@@ -1293,41 +1351,48 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                     return (quadratic*t+B)*t+C<=0;
                 };
                 constexpr double halfDiagonal=0.7071067811865476;
-                if (std::min(r0,r1)>=halfDiagonal && containsCentre(-halfDiagonal)) mask=0xffff;
+                if (std::min(r0,r1)>=halfDiagonal && containsCentre(-halfDiagonal)) mask=fullMask;
                 else if (!containsCentre(halfDiagonal)) {
                     if (m_failure!=SparseTileStore::WriteResult::Unchanged) break;
                     continue;
                 }
                 if (m_failure!=SparseTileStore::WriteResult::Unchanged) break;
-                if (!mask) for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
-                    const double px=double(x)+(sx+.5)/4-from.x, py=double(y)+(sy+.5)/4-from.y;
+                if (!mask) for (int sy=0;sy<sampleSide;++sy) for(int sx=0;sx<sampleSide;++sx) {
+                    const double px=double(x)+(sx+.5)/sampleSide-from.x, py=double(y)+(sy+.5)/sampleSide-from.y;
                     // Minimize distance-to-center squared minus interpolated radius squared.
                     const double A=quadratic, B=-2*(px*dx+py*dy+r0*dr), C=px*px+py*py-r0*r0;
                     if (!std::isfinite(B) || !std::isfinite(C)) {
                         m_failure=SparseTileStore::WriteResult::InvalidPixel; break;
                     }
                     const double t=A>0 ? std::clamp(-B/(2*A),0.0,1.0) : (B+A<0 ? 1.0 : 0.0);
-                    if ((A*t+B)*t+C<=0) mask |= std::uint16_t(1u<<(sy*4+sx));
+                    if ((A*t+B)*t+C<=0) mask |= std::uint64_t(1)<<(sy*sampleSide+sx);
                 }
                 }
                 if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
                 if(!mask) continue;
                 if(!cachedChunk) {
-                    constexpr auto bytes=sizeof(CoverageChunk)+sizeof(TilePoint)+sizeof(void*)*8;
+                    const auto bytes=sizeof(CoverageChunk)+sizeof(TilePoint)+sizeof(void*)*8 +
+                        (m_highPrecisionCoverage ? sizeof(std::uint64_t)*kCoverageChunk*kCoverageChunk : 0);
                     if (m_state->budget && !m_state->budget->reserve(DocumentMemoryBudget::Category::RestoreStaging,bytes)) {
                         m_failure=SparseTileStore::WriteResult::DocumentMemoryLimit; break;
                     }
-                    try { cachedChunk=m_state->chunks.emplace(key,std::make_unique<CoverageChunk>()).first->second.get(); }
+                    try {
+                        auto chunk=std::make_unique<CoverageChunk>();
+                        if (m_highPrecisionCoverage) chunk->highMasks=std::make_unique<std::uint64_t[]>(kCoverageChunk*kCoverageChunk);
+                        cachedChunk=m_state->chunks.emplace(key,std::move(chunk)).first->second.get();
+                    }
                     catch (...) { if(m_state->budget) m_state->budget->release(DocumentMemoryBudget::Category::RestoreStaging,bytes); throw; }
                     if(m_state->budget) m_state->reserved+=bytes;
                 }
-                auto& cell=cachedChunk->cells[ly*kCoverageChunk+lx];
-                const auto combined=std::uint16_t(cell.mask|mask);
-                if(combined==cell.mask) continue;
-                const auto before=cell.mask ? cell.before : m_store.pixel({x,y}).value_or(0);
-                unsigned count=0; for(auto v=combined;v;v=std::uint16_t(v&(v-1))) ++count;
-                const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/16);
-                const auto old=cell.mask ? m_store.pixel({x,y}).value_or(0) : before;
+                const auto index=ly*kCoverageChunk+lx;
+                auto& cell=cachedChunk->cells[index];
+                const std::uint64_t previous=m_highPrecisionCoverage ? cachedChunk->highMasks[index] : cell.mask;
+                const auto combined=previous|mask;
+                if(combined==previous) continue;
+                const auto before=previous ? cell.before : m_store.pixel({x,y}).value_or(0);
+                unsigned count=0; for(auto v=combined;v;v&=v-1) ++count;
+                const auto next=BrushRasterizer::deposit(before,m_brush.color,double(count)/(sampleSide*sampleSide));
+                const auto old=previous ? m_store.pixel({x,y}).value_or(0) : before;
                 if (old!=next) {
                     const auto address=m_store.geometry().address({x,y});
                     if (!address) { m_failure=SparseTileStore::WriteResult::OutOfBounds; break; }
@@ -1347,8 +1412,10 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to, bool previou
                     if (dst && !next) --*edit.nonzero;
                     dst=next; edit.changed=true;
                 }
-                cell.before=before; cell.mask=combined;
-                if (combined==0xffff) ++cachedChunk->fullCount;
+                cell.before=before;
+                if (m_highPrecisionCoverage) cachedChunk->highMasks[index]=combined;
+                else cell.mask=static_cast<std::uint16_t>(combined);
+                if (combined==fullMask) ++cachedChunk->fullCount;
             }
             if(m_failure!=SparseTileStore::WriteResult::Unchanged) break;
         }

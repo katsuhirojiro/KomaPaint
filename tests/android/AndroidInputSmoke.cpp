@@ -1,5 +1,6 @@
 #include "AndroidInputSmoke.h"
 #include "app/CanvasViewport.h"
+#include "app/BrushSettings.h"
 #include "canvas/CanvasDocument.h"
 #include "input/TabletInputSettings.h"
 #include "history/UndoStack.h"
@@ -7,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QJniObject>
 #include <QPointingDevice>
@@ -48,9 +50,41 @@ public:
 };
 }
 
+// Emulator-only synthetic viewport test. This measures the CPU path to the
+// composited frame, not real pen delivery or display scanout.
+static QString verifySmallSolidViewport()
+{
+    struct Restore { QByteArray old=qgetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        bool present=qEnvironmentVariableIsSet("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        ~Restore() { if(present) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE",old); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); } } restore;
+    qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1");
+    CanvasDocument doc; doc.setSize(QSize(160,128)); doc.setTransparentBackground(true);
+    UndoStack history; CanvasViewport view; view.setWidth(320); view.setHeight(256);
+    view.setHistory(&history); view.setDocument(&doc); view.refreshNow();
+    BrushSettings brush; brush.setSize(2); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
+    brush.setPressureOpacity(0); brush.setPressureSize(0); brush.setPressureFlow(0);
+    const QPointF a=view.documentToViewport(20.25,30.25), z=view.documentToViewport(100.25,30.25);
+    auto* layer=doc.layers()->layerAt(0);
+    if (!view.beginStroke(a.x(),a.y(),1,&brush,Qt::black)) return QStringLiteral("Small solid stroke did not begin");
+    QElapsedTimer timer; timer.start(); view.continueStroke(z.x(),z.y(),1); view.refreshNow();
+    const auto micros=timer.nsecsElapsed()/1000;
+    const auto pixel=layer->tiles().pixel({40,31}).value_or(0);
+    if ((pixel>>24)!=64) return QStringLiteral("Small solid coverage mismatch: %1").arg(pixel>>24);
+    const QImage live=view.frameSnapshot(); view.endStroke(z.x(),z.y(),1); view.refreshNow();
+    if (view.frameSnapshot()!=live || !history.canUndo()) return QStringLiteral("Small solid live/commit mismatch");
+    history.undo(); if (layer->tiles().pixel({40,31}).value_or(0)!=0) return QStringLiteral("Small solid undo mismatch");
+    history.redo(); if (layer->tiles().pixel({40,31}).value_or(0)!=pixel) return QStringLiteral("Small solid redo mismatch");
+    if (!view.beginStroke(a.x(),a.y(),1,&brush,Qt::red)) return QStringLiteral("Small solid cancel stroke did not begin");
+    view.continueStroke(z.x(),z.y(),1); view.cancelStroke();
+    if (layer->tiles().pixel({40,31}).value_or(0)!=pixel) return QStringLiteral("Small solid cancel mismatch");
+    qInfo("Android emulator small solid software event-to-frame %lld us", static_cast<long long>(micros));
+    return {};
+}
+
 QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
 {
     if (!window || !canvas || !canvas->document()) return QStringLiteral("Missing Android test canvas");
+    if (const QString failure=verifySmallSolidViewport(); !failure.isEmpty()) return failure;
     auto* settings = qobject_cast<input::TabletInputSettings*>(canvas->inputSettings());
     if (!settings) return QStringLiteral("Missing tablet settings");
     const QString oldMode = settings->touchMode();

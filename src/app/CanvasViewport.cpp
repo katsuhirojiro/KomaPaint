@@ -1181,7 +1181,7 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
 #else
             false, ContinuousInkStroke::CoverageAlgorithm::Scalar
 #endif
-            );
+            , qEnvironmentVariableIntValue("KOMAPAINT_SMALL_SOLID_COVERAGE") == 1);
     }
     catch (const std::bad_alloc&) {
         m_history->cancelStroke();

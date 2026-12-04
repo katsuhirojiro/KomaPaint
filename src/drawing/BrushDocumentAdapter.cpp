@@ -497,7 +497,7 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, brush::BrushDocument docu
 
 DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const brush::BrushDocument> document,
                                BrushDefinition base, std::uint32_t strokeSeed, bool native, bool experimentalContinuousInk,
-                               ContinuousInkStroke::CoverageAlgorithm coverage)
+                               ContinuousInkStroke::CoverageAlgorithm coverage, bool smallSolidCoverage)
     : m_document(std::move(document)), m_native(native), m_base(base), m_strokeSeed(strokeSeed) {
     if (!m_document) { m_failed = true; m_failureReason = SparseTileStore::WriteResult::InvalidPixel; return; }
     // Off-canvas input can still leave visible pixels after per-component
@@ -559,11 +559,34 @@ DocumentStroke::DocumentStroke(SparseTileStore& store, std::shared_ptr<const bru
             !(c.transform == brush::ComponentTransform{}))
             m_base.reconstructCurves = false;
     }
-    // Opt-in only and legacy simple round brushes only. Native documents can
-    // encode evaluator dynamics not represented by the flat definition.
-    if (experimentalContinuousInk && !m_native && m_base.reconstructCurves &&
+    // Only a provably plain, opaque, fixed-diameter legacy tip uses the new
+    // small-ink coverage path. Every other authored brush stays on the dab
+    // engine, including pressure opacity/size, native components and textures.
+    const bool plainDynamics = std::all_of(m_document->dynamics.begin(), m_document->dynamics.end(),
+        [](const auto& binding) { return binding.parameter == "opacity" && binding.signal == brush::Signal::Pressure; });
+    const bool plainComponent = m_document->components.size() == 1 && [&] {
+        const auto& c = m_document->components.front();
+        return c.kind == brush::ComponentKind::ProceduralShape && c.visible && c.opacity == 1.0 &&
+            c.transform == brush::ComponentTransform{} && c.blend == brush::ComponentBlend::Normal &&
+            !c.erases && c.groupId.empty() && c.maskComponentId.empty() && c.resourceId.empty() &&
+            c.parameters.value("tip-shape", 0.0) == 0.0;
+    }();
+    const bool plainGenerator = m_document->generators.size() == 1 &&
+        m_document->generators.front().kind == brush::GeneratorKind::Continuous &&
+        m_document->generators.front().enabled && m_document->generators.front().groupId.empty() &&
+        m_document->groups.empty() && m_document->randomization.empty();
+    const bool productionSolid = smallSolidCoverage && !m_native && m_base.size <= 2.0 &&
+        m_base.spacing <= 0.15 && stored(*m_document,"scatter-x") == 0.0 &&
+        stored(*m_document,"scatter-y") == 0.0 && stored(*m_document,"scatter-count") == 1.0 &&
+        m_base.pressureSize == 0.0 && m_base.tiltSize == 0.0 && m_base.speed.master == 0.0 &&
+        plainComponent && plainGenerator &&
+        plainDynamics && stored(*m_document,"component-scale") == 100.0 &&
+        stored(*m_document,"component-opacity") == 100.0 &&
+        stored(*m_document,"hue-variation") == 0.0 && stored(*m_document,"saturation-variation") == 0.0 &&
+        stored(*m_document,"brightness-variation") == 0.0;
+    if ((experimentalContinuousInk || productionSolid) && !m_native && m_base.reconstructCurves &&
         m_document->textureLayers.empty() && ContinuousInkStroke::supports(m_base)) {
-        m_continuous = std::make_unique<ContinuousInkStroke>(store, m_base, coverage);
+        m_continuous = std::make_unique<ContinuousInkStroke>(store, m_base, coverage, productionSolid, productionSolid);
         return;
     }
     m_stroke = std::make_unique<BrushStroke>(store, m_base, &DocumentStroke::sink, this);

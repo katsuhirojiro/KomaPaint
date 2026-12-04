@@ -83,7 +83,8 @@ public:
     DocumentStroke(SparseTileStore& store, std::shared_ptr<const brush::BrushDocument> document,
                    BrushDefinition base, std::uint32_t strokeSeed, bool native = true,
                    bool experimentalContinuousInk = false,
-                   ContinuousInkStroke::CoverageAlgorithm coverage = ContinuousInkStroke::CoverageAlgorithm::Scalar);
+                   ContinuousInkStroke::CoverageAlgorithm coverage = ContinuousInkStroke::CoverageAlgorithm::Scalar,
+                   bool smallSolidCoverage = false);
 
     bool begin(InputSample sample);
     bool extend(InputSample sample);
@@ -97,6 +98,7 @@ public:
     }
 
     // Stamps placed so far and components painted, for tests and diagnostics.
+    bool usesContinuousInk() const noexcept { return bool(m_continuous); }
     std::uint64_t stampCount() const { return m_stampCount; }
     std::uint64_t dabCount() const { return m_dabCount; }
 

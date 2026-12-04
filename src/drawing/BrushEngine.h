@@ -216,7 +216,8 @@ class ContinuousInkStroke {
 public:
     enum class CoverageAlgorithm { Scalar, Scanline };
     ContinuousInkStroke(SparseTileStore& store, BrushDefinition brush,
-                        CoverageAlgorithm algorithm = CoverageAlgorithm::Scalar);
+                        CoverageAlgorithm algorithm = CoverageAlgorithm::Scalar,
+                        bool reconstructCurves = false, bool highPrecisionCoverage = false);
     ~ContinuousInkStroke();
     ContinuousInkStroke(const ContinuousInkStroke&) = delete;
     ContinuousInkStroke& operator=(const ContinuousInkStroke&) = delete;
@@ -232,7 +233,9 @@ private:
     BrushDefinition m_brush;
     CoverageAlgorithm m_algorithm;
     InputSample m_previous{};
-    bool m_started = false;
+    double m_inputDx = 0, m_inputDy = 0, m_previousTurn = 0;
+    bool m_started = false, m_reconstructCurves = false, m_hasInputDirection = false;
+    bool m_highPrecisionCoverage = false;
     SparseTileStore::WriteResult m_failure = SparseTileStore::WriteResult::Unchanged;
     bool segment(InputSample from, InputSample to, bool previousDiscPainted);
 };
