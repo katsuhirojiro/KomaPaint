@@ -1207,7 +1207,7 @@ bool ContinuousInkStroke::extend(InputSample p) {
     double nextTurn=0;
     if (m_reconstructCurves && m_hasInputDirection && std::isfinite(len) &&
         len>=2.0 && len<=1024.0 && previousLen>=2.0 &&
-        len/previousLen>=0.4 && len/previousLen<=2.5) {
+        len/previousLen>=0.15 && len/previousLen<=6.5) {
         const double ux=dx/len, uy=dy/len, vx=m_inputDx/previousLen, vy=m_inputDy/previousLen;
         const double dot=ux*vx+uy*vy, cross=vx*uy-vy*ux;
         nextTurn=std::atan2(cross,dot);
@@ -1217,10 +1217,14 @@ bool ContinuousInkStroke::extend(InputSample p) {
         // somewhat larger angle, and even then the curve may move at most
         // half a document pixel off the received chord. This is a bounded
         // causal estimate, not a claim to recover unobserved input.
-        const bool rounded=dot>=0.766044443118978 || (consistentTurn && dot>=0.5);
+        // Do not extend a single abrupt turn into the next segment.
+        const bool recentCorner=std::abs(m_previousTurn)>0.698131700797732;
+        const bool rounded=(dot>=0.766044443118978 && (!recentCorner || consistentTurn)) || (consistentTurn && dot>=0.5);
         if(rounded && std::abs(cross)>=0.052335956242944) {
-            const double maxDeviation=dot>=0.766044443118978 ? 1.5 : 0.5;
-            const double blend=std::min(consistentTurn ? 1.0 : 0.5,maxDeviation/(0.148148148148148*len*std::abs(cross)));
+            const double maxDeviation=(dot>=0.766044443118978 && len/previousLen>=0.4 && len/previousLen<=2.5) ? 1.5 : 0.5;
+            // Unequal samples represent unequal portions of the turn: scale
+            // the tangent estimate by relative segment length.
+            const double blend=std::min((consistentTurn ? 1.0 : 0.5)*std::min(1.5,2.0*len/(len+previousLen)),maxDeviation/(0.148148148148148*len*std::abs(cross)));
             const double tx=ux+(vx-ux)*blend, ty=uy+(vy-uy)*blend;
             InputSample previous=from;
             constexpr double turn=6.28318530717958647692;

@@ -444,6 +444,18 @@ static void smallCoverageOracle() {
           CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
         CHECK((curved.pixel({-8,-12}).value_or(0)>>24)>(edge>>24));
     }
+    // A moderate turn immediately after an isolated sharp corner is not
+    // evidence that the corner was part of a smooth arc.
+    {
+        BrushDefinition b; b.size=2; b.pressureOpacity=0;
+        const std::vector<InputSample> p{{-10.,0.},{0.,0.},{1.045,-9.945},{-1.204,-19.689}};
+        SparseTileStore curved(-32,-32,64,64,16), linear(-32,-32,64,64,16);
+        { ContinuousInkStroke st(curved,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,true,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
+        { ContinuousInkStroke st(linear,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
+          CHECK(st.begin(p[0])); CHECK(st.extend(p[1])); CHECK(st.extend(p[2])); CHECK(st.end(p[3])); }
+        for(int y=-25;y<5;++y) for(int x=-15;x<8;++x) CHECK(curved.pixel({x,y})==linear.pixel({x,y}));
+    }
     // Varying radius, including a stationary pressure update and a sharp turn.
     BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
     std::vector<InputSample> p{{-15.,-5.,.2},{0.,-5.,1.},{0.,-5.,.3},{0.,12.,.8}};
@@ -480,7 +492,9 @@ static void reconstructedTrajectoryOracle() {
         const double turn=std::atan2(cross,dot),ratio=std::abs(priorTurn)>1e-6?std::abs(turn/priorTurn):0;
         const bool consistent=turn*priorTurn>0 && ratio>=.65 && ratio<=1.5;
         const double bound=dot>=.766044443118978?1.5:.5;
-        const double blend=std::min(consistent?1.:.5,bound/(.148148148148148*len*std::abs(cross)));
+        const double previousLength=std::hypot(a.x-before.x,a.y-before.y);
+        const double scale=std::min(1.5,2*len/(len+previousLength));
+        const double blend=std::min((consistent?1.:.5)*scale,bound/(.148148148148148*len*std::abs(cross)));
         for(int j=1;j<=64;++j) {
             const double t=j/64.,h=t*(1-t)*(1-t); InputSample q=z;
             q.x=a.x+dx*t+len*(vx-ux)*blend*h; q.y=a.y+dy*t+len*(vy-uy)*blend*h;

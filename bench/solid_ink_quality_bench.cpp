@@ -36,14 +36,15 @@ static std::vector<InputSample> path(int shape,int stride,bool pressure,int tota
   if(shape==2){s.x=20*std::cos(6.28318530718*t)-.25;s.y=16*std::sin(6.28318530718*t)+.25;}
   if(shape==3)s.y=std::abs(2*t-1)*40-20.25;
   if(shape==4)s.y=18*std::sin(25.1327412287*t)+.25;
-  if(shape==5)s.y=11*std::sin(12.5663706144*t)+.25;
+  if(shape==5 || shape==6)s.y=11*std::sin(12.5663706144*t)+.25;
   s.pressure=pressure ? .2+.8*(.5+.5*std::sin(6.28318530718*t)) : 1.; s.hasPressure=true;p.push_back(s);
   if(i==total) break;
-  const int step=(shape==5 && total==48 && i%3!=0) ? stride*2 : stride;
+  const int step=(shape==5 && total==48 && i%3!=0) ? stride*2 :
+      (shape==6 && total==48 && i%(stride*6)!=0) ? stride*5 : stride;
   i=std::min(total,i+step);
  }return p;
 }
-int main(){for(int shape=0;shape<6;++shape) for(int stride:{1,4,8}) for(int size:{1,2,4,8}) for(int pressure=0;pressure<2;++pressure){
+int main(){for(int shape=0;shape<7;++shape) for(int stride:{1,4,8}) for(int size:{1,2,4,8}) for(int pressure=0;pressure<2;++pressure){
  const auto points=path(shape,stride,pressure); const auto reference=path(shape,1,pressure,192); BrushDefinition b;b.size=size;b.hardness=1;b.pressureOpacity=0;b.pressureSize=pressure;b.reconstructCurves=true;
  SparseTileStore a(-64,-64,128,128,32),z(-64,-64,128,128,32), bridge(-64,-64,128,128,32), linear(-64,-64,128,128,32); std::vector<double> times[4];
  for(int mode=0;mode<4;++mode){auto start=Clock::now(); if(mode==0){BrushStroke s(a,b);if(!s.begin(points[0]))return 2;for(std::size_t i=1;i<points.size();++i){auto t=Clock::now();if(!s.extend(points[i]))return 3;times[mode].push_back(std::chrono::duration<double,std::micro>(Clock::now()-t).count());}if(!s.end(points.back()))return 4;}
