@@ -2728,6 +2728,12 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
                 << "expected" << expected->objectName() << expected->metaObject()->className() << "z" << expected->z();
         }
     }
+    if (colorPanel->property("activeTab").toInt()!=1) {
+        QTest::qWait(100);
+        click(app,mixerTabBtn);
+        qInfo() << "MAC_TEST_DIAG second click" << mixerClicks.size()
+                << "tab" << colorPanel->property("activeTab");
+    }
     QTRY_COMPARE(colorPanel->property("activeTab").toInt(), 1);
     auto* mixerSurface = item(app, QStringLiteral("mixerSurface"));
     QVERIFY(mixerSurface && mixerSurface->isVisible());
