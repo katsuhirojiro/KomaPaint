@@ -241,8 +241,9 @@ geometry uses scalar fallback for uncertain cases and must not yet be treated
 as a proven mathematical replacement; sampled differential tests exercise
 random fractional, signed, varying-radius and incremental tile cases.
 
-Measured in the same interleaved full-stroke harness, the span candidate was
-slower than scalar sweep and much slower than dabs for large brushes. A
+An initial four-column-per-row span design and a revised quarter-pixel interval
+design were measured in the interleaved full-stroke harness. The revised design
+reduces span setup but remains slower than scalar sweep and much slower than dabs for large brushes. A
 coverage-only rectangle benchmark instead favors spans at large sizes; its
 failure to predict whole-stroke results shows that repeated per-row span setup,
 existing-coverage skips, tile traversal and compositing dominate in combination.

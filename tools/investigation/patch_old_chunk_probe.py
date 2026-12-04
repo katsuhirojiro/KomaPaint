@@ -19,7 +19,10 @@ elif mode == 'trace':
                     const auto quotient=x/kCoverageChunk, remainder=x%kCoverageChunk;
                     const auto reconstructed=quotient-(remainder<0 ? 1 : 0);
                     const auto alternate=x>=0 ? x/kCoverageChunk : -1-(-(x+1)/kCoverageChunk);
-                    std::fprintf(stderr,"probe x=%lld quotient=%lld remainder=%lld recomputed=%lld alternate=%lld key=%lld\\n",(long long)x,(long long)quotient,(long long)remainder,(long long)reconstructed,(long long)alternate,(long long)key.x);
+                    const auto yquotient=y/kCoverageChunk, yremainder=y%kCoverageChunk;
+                    const auto yreconstructed=yquotient-(yremainder<0 ? 1 : 0);
+                    const auto yalternate=y>=0 ? y/kCoverageChunk : -1-(-(y+1)/kCoverageChunk);
+                    std::fprintf(stderr,"probe x=%lld q=%lld rem=%lld recomputed=%lld alt=%lld key=%lld y=%lld q=%lld rem=%lld recomputed=%lld alt=%lld key=%lld\\n",(long long)x,(long long)quotient,(long long)remainder,(long long)reconstructed,(long long)alternate,(long long)key.x,(long long)y,(long long)yquotient,(long long)yremainder,(long long)yreconstructed,(long long)yalternate,(long long)key.y);
 ''')
 elif mode != 'baseline':
     raise ValueError(mode)

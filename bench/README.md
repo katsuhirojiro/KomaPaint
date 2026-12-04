@@ -195,3 +195,10 @@ dab renderer on common supported workloads and no worse than 2x on any agreed
 representative case, subject to identical output/quality requirements and
 memory limits; current workloads have not met those gates. Results from
 synthetic and physical devices must be reported separately.
+
+The follow-up `results/span-quarter-comparison-b3596d0.txt` represents each
+sample row as one quarter-pixel interval instead of four per-column intervals.
+Under the same interleaved workload and machine, its 200 px curve medians were
+1.817 ms dab, 28.999 ms scalar sweep and 32.864 ms span. The sweep hashes match.
+This is an improvement over the preceding span design, not a controlled claim
+about the dab/sweep ratio across runs. It remains far from the acceptance gate.
