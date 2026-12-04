@@ -10,10 +10,8 @@ namespace {
 // -1 at local index tileSize-1, not tile 0 at local index -1.
 std::int64_t floorDiv(std::int64_t value, std::int64_t divisor) noexcept
 {
-    std::int64_t quotient = value / divisor;
-    const std::int64_t remainder = value % divisor;
-    if (remainder < 0) --quotient;
-    return quotient;
+    // divisor is positive. This form is valid even at INT64_MIN.
+    return value >= 0 ? value / divisor : -1 - (-(value + 1) / divisor);
 }
 
 std::int64_t saturatingAdd(std::int64_t a, std::int64_t b) noexcept
@@ -50,10 +48,16 @@ TileGeometry::TileGeometry(std::int64_t left, std::int64_t top, std::int64_t wid
     // top-left pixel; otherwise every left/top-clipped tile would need a
     // per-consumer offset. The requested pixels and right/bottom edges are
     // preserved exactly; the extra margin on the left/top is empty storage.
-    m_left = floorDiv(left, tileSize) * tileSize;
-    m_top = floorDiv(top, tileSize) * tileSize;
-    const std::int64_t padX = left - m_left;
-    const std::int64_t padY = top - m_top;
+    const std::int64_t padX = floorMod(left, tileSize);
+    const std::int64_t padY = floorMod(top, tileSize);
+    // A snapped origin below INT64_MIN cannot represent a complete tile.
+    if (left < std::numeric_limits<std::int64_t>::min() + padX ||
+        top < std::numeric_limits<std::int64_t>::min() + padY) {
+        m_left = left; m_top = top; m_width = width; m_height = height;
+        return;
+    }
+    m_left = left - padX;
+    m_top = top - padY;
     if (width > std::numeric_limits<std::int64_t>::max() - padX
         || height > std::numeric_limits<std::int64_t>::max() - padY) {
         m_width = width; m_height = height;
@@ -110,8 +114,14 @@ std::optional<TileRange> TileGeometry::tilesForRect(TileRect rect) const
 std::optional<TileRect> TileGeometry::tileBounds(TilePoint tile) const
 {
     if (!m_valid) return std::nullopt;
-    const std::int64_t x = tile.x * static_cast<std::int64_t>(m_tileSize);
-    const std::int64_t y = tile.y * static_cast<std::int64_t>(m_tileSize);
+    const auto size = static_cast<std::int64_t>(m_tileSize);
+    // tile is caller-supplied, not necessarily one obtained from address().
+    if (tile.x > std::numeric_limits<std::int64_t>::max() / size ||
+        tile.x < std::numeric_limits<std::int64_t>::min() / size ||
+        tile.y > std::numeric_limits<std::int64_t>::max() / size ||
+        tile.y < std::numeric_limits<std::int64_t>::min() / size) return std::nullopt;
+    const std::int64_t x = tile.x * size;
+    const std::int64_t y = tile.y * size;
     const TileRect tileRect{x, y, saturatingAdd(x, m_tileSize), saturatingAdd(y, m_tileSize)};
     return clip(tileRect);
 }

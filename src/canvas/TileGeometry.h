@@ -63,12 +63,18 @@ public:
     std::int64_t left() const { return m_left; }
     std::int64_t top() const { return m_top; }
     std::int64_t right() const {
-        return m_width > 0 && m_left > std::numeric_limits<std::int64_t>::max() - m_width
-            ? std::numeric_limits<std::int64_t>::max() : m_left + m_width;
+        if (m_width > 0 && m_left > std::numeric_limits<std::int64_t>::max() - m_width)
+            return std::numeric_limits<std::int64_t>::max();
+        if (m_width < 0 && m_left < std::numeric_limits<std::int64_t>::min() - m_width)
+            return std::numeric_limits<std::int64_t>::min();
+        return m_left + m_width;
     }
     std::int64_t bottom() const {
-        return m_height > 0 && m_top > std::numeric_limits<std::int64_t>::max() - m_height
-            ? std::numeric_limits<std::int64_t>::max() : m_top + m_height;
+        if (m_height > 0 && m_top > std::numeric_limits<std::int64_t>::max() - m_height)
+            return std::numeric_limits<std::int64_t>::max();
+        if (m_height < 0 && m_top < std::numeric_limits<std::int64_t>::min() - m_height)
+            return std::numeric_limits<std::int64_t>::min();
+        return m_top + m_height;
     }
     std::int64_t width() const { return m_width; }
     std::int64_t height() const { return m_height; }

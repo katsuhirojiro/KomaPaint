@@ -42,6 +42,24 @@ int main()
     auto bounds = large.tileBounds(last->tile);
     CHECK(bounds && bounds->right == max && bounds->bottom == max);
     CHECK(!large.tileBounds({max, max}));
+    CHECK(!large.tileBounds({min, 0}));
+    CHECK(!large.localIntersection({max, 0}, {0, 0, 1, 1}));
+    CHECK(!TileGeometry(min, 0, 10, 10, 3).isValid());
+    TileGeometry extreme(min, min, 128, 128, 32);
+    CHECK(extreme.isValid());
+    CHECK((extreme.address({min, min}) == TileAddress{{min/32, min/32}, {0, 0}}));
+    CHECK((extreme.address({min+31, min+32}) == TileAddress{{min/32, min/32+1}, {31, 0}}));
+    CHECK(extreme.tileBounds({min/32, min/32}).has_value());
+    for (int size : {3, 16, 32, 256}) {
+        TileGeometry family(-1024, -1024, 2048, 2048, size);
+        for (int x = -1024; x < 1024; ++x) {
+            auto a = family.address({x,x});
+            CHECK(a && a->local.x >= 0 && a->local.x < size);
+            CHECK(a->tile.x * size + a->local.x == x);
+            auto tb=family.tileBounds(a->tile);
+            CHECK(tb && x>=tb->left && x<tb->right);
+        }
+    }
     // Signed-origin storage: negative document pixels belong to negative tiles
     // with floor semantics, and growing in any direction keeps tile numbers.
     TileGeometry signedGrid(-300, -200, 800, 600);

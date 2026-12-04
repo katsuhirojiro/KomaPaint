@@ -123,3 +123,31 @@ g++ -std=c++20 -O2 -Isrc bench/continuous_ink_bench.cpp \
   src/canvas/{TileGeometry,SparseTileStore,DirtyTileTracker,MemoryAvailability}.cpp \
   -o continuous_ink_bench
 ```
+
+### Reproducible swept baseline (2026-12-04)
+
+Repository started on branch `arena/5a5c9850-komapaint`, HEAD
+`b93188d0aaa1282da0832ebb454d8af5b2e262b4`; `git status --porcelain -uall`
+was empty. The baseline result `results/swept-baseline-b93188d.txt` was
+collected after adding this benchmark matrix and the coordinate-safety change,
+before further changes to swept rendering. Machine: Intel Xeon virtual CPU
+2.60 GHz, Linux, Debian g++ 12.2.0. Build/run:
+
+```
+g++ -std=c++20 -O2 -DNDEBUG -Isrc bench/continuous_ink_bench.cpp src/drawing/BrushEngine.cpp src/brush/{BrushTypes,BrushModel,BrushParameters}.cpp src/canvas/{TileGeometry,SparseTileStore,DirtyTileTracker,MemoryAvailability}.cpp -o /tmp/koma-bench
+/tmp/koma-bench
+```
+
+Each scenario feeds both renderers the same precomputed fractional, negative
+coordinate sequence and brush, including pressure changes in the corner case.
+The store crosses multiple tile boundaries. A fresh store and budget per run,
+one untimed warm-up and seven measured runs are used; elapsed time includes
+stroke construction, rasterization, and destruction, but excludes store/input
+construction and output hashing. Output hashes ensure per-renderer deterministic
+repeats, not equality between distinct rendering models. Dabs and sweeps use
+different coverage models, so their timings do **not** compare identical pixels
+or quality; correctness must be evaluated against the separate sampled oracle.
+Peak bytes are budget-accounted, not process RSS. This is not device latency.
+Prior gprof sampling identifies segment geometry, hash lookups, and tile/dirty
+writes; it does not isolate allocation, cache misses, or compositing, and the
+benchmarks do not yet independently time all requested cost categories.
