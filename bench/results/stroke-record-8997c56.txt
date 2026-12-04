@@ -1,0 +1,7 @@
+x86_64 virtual Xeon g++ 12.2 -O2 -DNDEBUG; five interleaved rounds; not display latency
+size=2 mode=plain samples=5005 event_us_p50=3.42 p95=9.11 p99=21.19 journal_capacity_bytes=0 hash=b83868c77efd0383
+size=2 mode=record samples=5005 event_us_p50=3.51 p95=7.54 p99=20.79 journal_capacity_bytes=409600 hash=b83868c77efd0383
+size=64 mode=plain samples=5005 event_us_p50=0.50 p95=28.01 p99=40.29 journal_capacity_bytes=0 hash=39f373a0e0fd0383
+size=64 mode=record samples=5005 event_us_p50=0.60 p95=28.55 p99=43.13 journal_capacity_bytes=409600 hash=39f373a0e0fd0383
+size=200 mode=plain samples=5005 event_us_p50=0.35 p95=0.74 p99=141.85 journal_capacity_bytes=0 hash=710a66ce91fd0383
+size=200 mode=record samples=5005 event_us_p50=0.39 p95=3.00 p99=141.22 journal_capacity_bytes=409600 hash=710a66ce91fd0383

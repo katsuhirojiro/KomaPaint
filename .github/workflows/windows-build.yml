@@ -753,7 +753,7 @@ jobs:
             if ($message.Length -gt 3500) { $message=$message.Substring($message.Length-3500) }
             Write-Host "::error title=Fidelity configure::$message"; exit $status
           }
-          $build = & cmake --build build --target test_stroke_fidelity test_continuous_negative test_sampled_span_coverage test_span_stroke test_canvas_viewport --parallel 3 2>&1 | Out-String
+          $build = & cmake --build build --target test_stroke_fidelity test_stroke_foundation test_continuous_negative test_sampled_span_coverage test_span_stroke test_canvas_viewport --parallel 3 2>&1 | Out-String
           $status = $LASTEXITCODE; Write-Host $build
           if ($status -ne 0) {
             $message = $build.Replace('%','%25').Replace("`r",' ').Replace("`n",' || ')
@@ -778,7 +778,7 @@ jobs:
             Write-Host "::error title=Windows experimental canvas transaction::Both coverage modes must run and pass; $viewport"; exit 1
           }
           Write-Host "::notice title=Windows experimental canvas transaction::Both scalar and span undo/cancel/memory cases passed"
-          foreach ($test in @('test_sampled_span_coverage','test_span_stroke')) {
+          foreach ($test in @('test_sampled_span_coverage','test_span_stroke','test_stroke_foundation')) {
             & "build/tests/bin/$test.exe"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

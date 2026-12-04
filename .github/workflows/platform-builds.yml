@@ -108,7 +108,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64" -DKOMAPAINT_BUILD_TESTS=ON -DKOMAPAINT_EXPERIMENTAL_CONTINUOUS_INK=ON
-          cmake --build build --parallel 3 --target test_brush_ui test_native_brush_controls test_stroke_fidelity test_brush_engine test_canvas_viewport test_sampled_span_coverage test_span_stroke
+          cmake --build build --parallel 3 --target test_brush_ui test_native_brush_controls test_stroke_fidelity test_stroke_foundation test_brush_engine test_canvas_viewport test_sampled_span_coverage test_span_stroke
       - name: Run targeted tests without packaging
         run: |
           export LD_LIBRARY_PATH="$RUNNER_TEMP/qt/$QT_VERSION/gcc_64/lib:${LD_LIBRARY_PATH:-}"
@@ -124,7 +124,7 @@ jobs:
             echo "::error title=Brush UI test failure::$(grep -E 'FAIL!|Loc:|QWARN|Totals:|SLIDER_DIAGNOSTIC' slider-test.log | tail -20 | tr '\n' ' ' | cut -c1-3500)"
             exit "$test_status"
           fi
-          for test in test_native_brush_controls test_stroke_fidelity test_brush_engine test_canvas_viewport test_sampled_span_coverage test_span_stroke; do
+          for test in test_native_brush_controls test_stroke_fidelity test_stroke_foundation test_brush_engine test_canvas_viewport test_sampled_span_coverage test_span_stroke; do
             args=()
             if [ "$test" = test_canvas_viewport ]; then args=(previewSamplingClassification experimentalInkTransaction); fi
             set +e
