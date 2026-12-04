@@ -221,6 +221,32 @@ QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
         }
     }
     if (error.isEmpty()) {
+        const QPointF point = start + QPointF(65, 85);
+        const QPointF where = canvas->mapToScene(point);
+        const QPointF doc = canvas->viewportToDocument(point.x(), point.y());
+        const TilePoint at{qint64(std::floor(doc.x())), qint64(std::floor(doc.y()))};
+        auto& tiles=document->layers()->layerAt(0)->tiles();
+        const auto before=tiles.pixel(at); const auto bytes=history->memoryBytes();
+        const int rollbackCount=rollbacks, firstPen=capture.penFrames.size(), firstTouch=capture.frames.size();
+        auto future=QNativeInterface::QAndroidApplication::runOnAndroidMainThread([=]() -> QVariant {
+            return bool(QJniObject::callStaticMethod<jboolean>(
+                "org/qtproject/qt/android/KomaAndroidMotionTest", "canceledPenWithFinger",
+                "(Landroid/view/View;FFF)Z", target.object(), jfloat(where.x()*scale),
+                jfloat(where.y()*scale), jfloat(scale)));
+        });
+        QFutureWatcher<QVariant> done; QEventLoop loop; QTimer limit; limit.setSingleShot(true);
+        QObject::connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+        QObject::connect(&done, &QFutureWatcher<QVariant>::finished, &loop, &QEventLoop::quit);
+        done.setFuture(future); limit.start(8000); loop.exec();
+        QEventLoop flush; QTimer::singleShot(150, &flush, &QEventLoop::quit); flush.exec();
+        if (!done.isFinished() || !done.result().toBool() || rollbacks!=rollbackCount+1 ||
+            history->strokeActive() || canvas->pointerArbiter().strokeActive() ||
+            history->memoryBytes()!=bytes || tiles.pixel(at)!=before ||
+            capture.penFrames.size()-firstPen!=3 || capture.frames.size()-firstTouch<2)
+            error=QStringLiteral("Canceled pen pointer-up with remaining finger failed: rollbacks=%1 pen=%2 touch=%3")
+                .arg(rollbacks-rollbackCount).arg(capture.penFrames.size()-firstPen).arg(capture.frames.size()-firstTouch);
+    }
+    if (error.isEmpty()) {
         const int firstPen = capture.penFrames.size();
         const int firstTouch = capture.frames.size();
         const int firstAccepted = acceptedTabletTimes.size();

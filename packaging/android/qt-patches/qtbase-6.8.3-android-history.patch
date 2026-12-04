@@ -168,7 +168,7 @@
 +            final int changed = event.getActionIndex();
 +            if (changed < event.getPointerCount() && isPen(event, changed)) {
 +                int penAction = (action == MotionEvent.ACTION_POINTER_DOWN) ? MotionEvent.ACTION_DOWN
-+                              : (action == MotionEvent.ACTION_POINTER_UP) ? MotionEvent.ACTION_UP : action;
++                              : (action == MotionEvent.ACTION_POINTER_UP) ? ((event.getFlags() & 32) != 0 ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP) : action;
 +                sendPenFrame(event, id, changed, -1, penAction);
 +            } else {
 +                sendTouchFrame(event, id, -1);

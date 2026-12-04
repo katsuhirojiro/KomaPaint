@@ -97,6 +97,31 @@ public final class KomaAndroidMotionTest {
         } finally { down.recycle(); move.recycle(); end.recycle(); }
     }
 
+    // API 33's FLAG_CANCELED on a non-final stylus pointer-up must cancel
+    // the pen, not turn it into a normal release. The finger remains down.
+    public static boolean canceledPenWithFinger(View window, float x, float y, float scale) {
+        long t = SystemClock.uptimeMillis() - 100;
+        MotionEvent.PointerProperties pen = new MotionEvent.PointerProperties();
+        pen.id=0; pen.toolType=MotionEvent.TOOL_TYPE_STYLUS;
+        MotionEvent.PointerProperties finger = new MotionEvent.PointerProperties();
+        finger.id=1; finger.toolType=MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerProperties[] both={pen,finger};
+        MotionEvent.PointerCoords a=penCoords(x,y,.7f), b=coords(x+50*scale,y,.5f);
+        MotionEvent down=event(t,t,MotionEvent.ACTION_DOWN,x,y,.7f,MotionEvent.TOOL_TYPE_STYLUS);
+        MotionEvent fingerDown=MotionEvent.obtain(t,t+4,MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2,both,new MotionEvent.PointerCoords[]{a,b},0,0,1,1,1,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        MotionEvent move=MotionEvent.obtain(t,t+8,MotionEvent.ACTION_MOVE,2,both,
+                new MotionEvent.PointerCoords[]{penCoords(x+15*scale,y+5*scale,.8f),b},0,0,1,1,1,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        // FLAG_CANCELED is 32; use its numeric value so the fixture still
+        // compiles against Android SDKs predating API 33.
+        MotionEvent cancel=MotionEvent.obtain(t,t+16,MotionEvent.ACTION_POINTER_UP,2,both,
+                new MotionEvent.PointerCoords[]{penCoords(x+15*scale,y+5*scale,.8f),b},0,0,1,1,1,0,InputDevice.SOURCE_TOUCHSCREEN,32);
+        MotionEvent fingerUp=MotionEvent.obtain(t,t+20,MotionEvent.ACTION_UP,1,new MotionEvent.PointerProperties[]{finger},
+                new MotionEvent.PointerCoords[]{b},0,0,1,1,1,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        try { for(MotionEvent e:new MotionEvent[]{down,fingerDown,move,cancel,fingerUp}) window.onTouchEvent(e); return true; }
+        finally { down.recycle();fingerDown.recycle();move.recycle();cancel.recycle();fingerUp.recycle(); }
+    }
+
     public static boolean mixed(View window, float x, float y, float scale) {
         long t = SystemClock.uptimeMillis() - 100;
         int id = window.getId();
