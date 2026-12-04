@@ -146,13 +146,13 @@ cause is not established, so the canvas route is compiled out of normal builds
 as a safety precaution. Do not ship an experimental-enabled build.
 
 An x86 synthetic 200-event path (seven-run medians, `-O2`, not a device
-measurement) showed dab/swept times of 2.212/1.494 ms at 2 px, 1.256/3.604 ms
-at 8 px, 2.224/18.742 ms at 64 px and 3.435/70.218 ms at 200 px. The 200 px
-swept runs ranged from 69.546 to 75.802 ms; peak accounted memory was 3,552 KiB
-versus 2,048 KiB for dabs (including the same 2,048 KiB artwork). These are
-noisy local runs, not a controlled device benchmark. The tile-row optimization
-was removed during investigation of the Windows crash; it was not established
-as its cause. The severe large-tip
+measurement) showed dab/swept times of 1.357/1.023 ms at 2 px, 0.778/2.804 ms
+at 8 px, 1.412/31.631 ms at 64 px and 3.201/205.459 ms at 200 px. The 200 px
+swept range was 202.784–217.852 ms; peak accounted memory was 3,552 KiB versus
+2,048 KiB for dabs (including the same 2,048 KiB artwork). Geometry and tile
+optimizations were removed while investigating the Windows crash; removing them
+did not resolve the failure. These are noisy local runs, not a device benchmark.
+The severe large-tip
 cost rules out shipping this mode as a general replacement; no size threshold
 is silently introduced. Further optimization and real hardware measurements are
 required. The nearest-vs-filtered viewport test isolates a presentation
@@ -175,3 +175,11 @@ was 18,027/0 (2 px), 9,165/96 (4 px), 5,196/112 (8 px), 9,619/238 (16 px),
 and 47,775/887 (64 px). This independently sampled geometric reference favors
 that specific solid-union model; it is not a test of authored dab appearance or
 proof that the physical Redmi symptom improves.
+
+Windows isolation: the optimized release fidelity test still crashes when the
+negative-coordinate case is included. Disabling MSVC inlining across the drawing
+library avoided the crash in one diagnostic build; disabling it only in the test
+or marking the swept segment non-inline did not. Removing coverage shortcuts
+and tile-row writes did not fix it. MSVC AddressSanitizer builds passed, so the
+root cause remains unknown; compiler flags are not treated as a fix. The test
+remains enabled and the developer-only route stays disabled in normal builds.

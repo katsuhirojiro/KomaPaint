@@ -6,7 +6,6 @@
 #include "brush/BrushModel.h"
 #include "canvas/SparseTileStore.h"
 #include <chrono>
-#include <exception>
 #include <cstdlib>
 #include <cmath>
 #include <cstdio>
@@ -171,12 +170,9 @@ void print(const char* name, const Result& r) {
 // dab model. No statement about physical presentation or other brush types.
 static void continuousCoverageComparison()
 {
-    struct Trace { const char* name; ~Trace() { std::printf("fidelity destructor: %s\n",name); } };
-    Trace beginTrace{"base"};
     BrushDefinition b; b.size=8; b.spacing=.3; b.pressureOpacity=0; b.color=0xff183060;
     CHECK(ContinuousInkStroke::supports(b));
     SparseTileStore one(128,96,16), split(128,96,32), reverse(128,96,64), legacy(128,96);
-    Trace lineTrace{"line stores"};
     const InputSample a{10.25,30.25}, mid{55.25,30.25}, z{100.25,30.25};
     { ContinuousInkStroke s(one,b); CHECK(s.begin(a)); CHECK(s.end(z)); }
     { ContinuousInkStroke s(split,b); CHECK(s.begin(a)); CHECK(s.extend(mid)); CHECK(s.end(z)); }
@@ -207,9 +203,7 @@ static void continuousCoverageComparison()
                                   {45.1,70.8,.4,0,15,0,0,true},
                                   {10.3,15.4,1,0,0,0,0,true}};
     SparseTileStore corners(128,96,16);
-    Trace cornersTrace{"corners store"};
     SparseTileStore replay(128,96,32);
-    Trace replayTrace{"replay store"};
     auto draw=[&](SparseTileStore& target) {
         ContinuousInkStroke stroke(target,dynamic); CHECK(stroke.begin(path.front()));
         for(std::size_t i=1;i<path.size();++i) CHECK(stroke.extend(path[i]));
@@ -270,7 +264,6 @@ static void continuousCoverageComparison()
     std::puts("fidelity: background and speed comparison");
     // Existing layer paint is the immutable baseline, even when a path revisits it.
     SparseTileStore background(128,96), once(128,96);
-    Trace backgroundTrace{"background stores"};
     CHECK(background.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
     CHECK(once.setPixel({50,34},0xffaa3300)==SparseTileStore::WriteResult::Changed);
     { ContinuousInkStroke s(background,b); CHECK(s.begin(a)); CHECK(s.extend(z)); CHECK(s.end(a)); }
@@ -288,7 +281,6 @@ static void continuousCoverageComparison()
     CHECK((speedStore.pixel({90,45}).value_or(0)>>24) > (speedStore.pixel({25,45}).value_or(0)>>24));
     auto reverseSpeed=speedBrush; reverseSpeed.speed.master=-1;
     SparseTileStore reverseSpeedStore(128,96);
-    Trace speedTrace{"speed stores"};
     { ContinuousInkStroke s(reverseSpeedStore,reverseSpeed); CHECK(s.begin(slow)); CHECK(s.end(fast)); }
     CHECK((reverseSpeedStore.pixel({25,45}).value_or(0)>>24) > (reverseSpeedStore.pixel({90,45}).value_or(0)>>24));
     std::puts("fidelity: negative tile coordinates");
@@ -296,9 +288,7 @@ static void continuousCoverageComparison()
     // equivalent across coverage chunks and differently sized artwork tiles.
     {
     SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget);
-    Trace negTrace{"negative store"};
     SparseTileStore translated(128,128,32);
-    Trace translatedTrace{"translated store"};
     const InputSample na{-73.25,-40.75}, nz{50.25,42.75};
     const InputSample ta{na.x+64,na.y+64}, tz{nz.x+64,nz.y+64};
     { ContinuousInkStroke s(negative,b); CHECK(s.begin(na)); CHECK(s.end(nz)); }
@@ -319,7 +309,6 @@ static void continuousCoverageComparison()
     StrokeRuntime runtime; runtime.color=b.color;
     auto definition=drawing::digitalDefinition(*doc,runtime);
     SparseTileStore adapted(128,96), fallback(128,96);
-    Trace adapterTrace{"adapter stores"};
     { drawing::DocumentStroke s(adapted,doc,definition,1,false,true); CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()==0); }
     { drawing::DocumentStroke s(fallback,doc,definition,1,false,false); CHECK(s.begin(a)); CHECK(s.end(z)); CHECK(s.stampCount()>0); }
     for(int y=0;y<96;++y) for(int x=0;x<128;++x) {
@@ -336,7 +325,6 @@ static void continuousCoverageComparison()
     // Enabling the experiment must be byte-identical to legacy for brush
     // behaviours it cannot yet represent. Native documents always fall back.
     std::vector<BrushDefinition> compatibility;
-    Trace compatibilityTrace{"compatibility vector"};
     auto variant=definition; variant.antialias=false; compatibility.push_back(variant);
     variant=definition; variant.tip=BrushTip::Textured; compatibility.push_back(variant);
     variant=definition; variant.followDirection=true; compatibility.push_back(variant);
@@ -356,31 +344,16 @@ static void continuousCoverageComparison()
     // Staging admission failures return without unaccounted temporary allocation.
     {
     auto budget=std::make_shared<DocumentMemoryBudget>(0,nullptr);
-    std::puts("fidelity: zero budget created");
     SparseTileStore limited(128,96); CHECK(limited.setDocumentBudget(budget));
-    std::puts("fidelity: zero budget attached");
-    { ContinuousInkStroke s(limited,b); std::puts("fidelity: limited stroke constructed");
-      CHECK(!s.begin(a)); std::puts("fidelity: limited stroke rejected");
+    { ContinuousInkStroke s(limited,b); CHECK(!s.begin(a));
       CHECK(s.failureReason()==SparseTileStore::WriteResult::DocumentMemoryLimit); }
-    std::puts("fidelity: limited stroke destroyed");
     CHECK(budget->usedBytes()==0); CHECK(limited.allocatedTiles()==0);
-    std::puts("fidelity: allocation checks complete");
     }
-    std::puts("fidelity: limited store destroyed");
 }
 
 int main()
 {
     std::setvbuf(stdout,nullptr,_IONBF,0);
-    std::set_terminate([] {
-        std::puts("fidelity: terminate called");
-        if (auto exception=std::current_exception()) {
-            try { std::rethrow_exception(exception); }
-            catch (const std::exception& e) { std::printf("fidelity exception: %s\n",e.what()); }
-            catch (...) { std::puts("fidelity: unknown exception"); }
-        }
-        std::abort();
-    });
     std::puts("fidelity: start continuous comparison");
     continuousCoverageComparison();
     std::puts("fidelity: continuous comparison complete");
