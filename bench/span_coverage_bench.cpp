@@ -9,9 +9,9 @@ using komapaint::drawing::SampledSpanCoverage;
 int main() {
     for(int diameter : {2,8,64,200}) {
         std::uint64_t hashes[2]{};
-        for(int mode=0;mode<2;++mode) {
-            std::vector<double> elapsed;
-            for(int rep=-1;rep<7;++rep) {
+        std::vector<double> elapsed[2];
+        for(int rep=-1;rep<7;++rep) for(int order=0;order<2;++order) {
+                const int mode=(order+rep+1)%2;
                 std::uint64_t h=0;
                 const auto start=std::chrono::steady_clock::now();
                 for(int seg=0;seg<200;++seg) {
@@ -32,11 +32,12 @@ int main() {
                     }
                 }
                 const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                if(rep>=0) { if(rep && hashes[mode]!=h) return 1; hashes[mode]=h; elapsed.push_back(ms); }
-            }
-            std::sort(elapsed.begin(),elapsed.end());
-            std::printf("diameter=%d coverage=%s median_ms=%.3f range_ms=%.3f..%.3f hash=%016llx\n",diameter,mode?"span":"scalar",elapsed[3],elapsed.front(),elapsed.back(),(unsigned long long)hashes[mode]);
+                if(rep>=0) { if(rep && hashes[mode]!=h) return 1; hashes[mode]=h; elapsed[mode].push_back(ms); }
         }
         if(hashes[0]!=hashes[1]) return 2;
+        for(int mode=0;mode<2;++mode) {
+            auto& samples=elapsed[mode]; std::sort(samples.begin(),samples.end());
+            std::printf("diameter=%d coverage=%s median_ms=%.3f range_ms=%.3f..%.3f hash=%016llx\n",diameter,mode?"span":"scalar",samples[3],samples.front(),samples.back(),(unsigned long long)hashes[mode]);
+        }
     }
 }

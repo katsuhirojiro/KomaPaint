@@ -208,3 +208,8 @@ scalar/span medians of 2.394/2.523, 4.810/4.119, 71.046/26.196 and
 478.573/97.241 ms for 2, 8, 64 and 200 px. Its geometry and hashes are the
 same within each pair. It intentionally does not use the sweep's interior
 skips, so these values cannot be extrapolated to whole-stroke performance.
+
+The coverage-only harness now alternates renderer order per repeat. A later
+run on the same sandbox reported scalar/span 2.263/2.376, 4.479/3.777,
+62.095/21.703 and 483.540/99.518 ms (2, 8, 64, 200 px). These remain isolated
+whole-rectangle coverage numbers, not end-to-end savings.
