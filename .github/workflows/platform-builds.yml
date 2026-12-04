@@ -126,7 +126,7 @@ jobs:
           fi
           for test in test_native_brush_controls test_stroke_fidelity test_stroke_foundation test_pointer_input test_brush_engine test_tablet_viewport test_canvas_viewport test_sampled_span_coverage test_span_stroke; do
             args=()
-            if [ "$test" = test_canvas_viewport ]; then args=(previewSamplingClassification experimentalInkTransaction smallSolidProductionTransaction smallSolidInputToFrame); fi
+            if [ "$test" = test_canvas_viewport ]; then args=(previewSamplingClassification experimentalInkTransaction smallSolidProductionTransaction smallSolidInputToFrame smallSolidZoomReference); fi
             set +e
             "build/tests/bin/$test" "${args[@]}" 2>&1 | tee targeted-test.log
             test_status=${PIPESTATUS[0]}

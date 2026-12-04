@@ -51,6 +51,7 @@ private slots:
     void experimentalInkTransaction();
     void smallSolidProductionTransaction();
     void smallSolidInputToFrame();
+    void smallSolidZoomReference();
     void previewDisplayScaleClassification();
     void dirtyAndLayers();
     void blendModeChangesInvalidateComposite();
@@ -284,6 +285,49 @@ void TestCanvasViewport::smallSolidInputToFrame()
         qInfo() << "MEASURE small_solid software_event_to_frame" << "zoom" << zoom << "candidate" << mode
                 << "p50_us" << times[24]/1000.0 << "p95_us" << times[47]/1000.0 << "visible_samples" << live;
         QCOMPARE(live,50);
+    }
+}
+
+// Compare the actual composited viewport against a continuous screen-space
+// disc oracle. Zoom resampling remains part of the measurement, not a claim
+// that screen pixels or a synthetic frame are a physical display.
+void TestCanvasViewport::smallSolidZoomReference()
+{
+    struct Env { QByteArray old=qgetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); bool present=qEnvironmentVariableIsSet("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        ~Env() { if(present) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE",old); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); } } env;
+    for(int zoom : {100,175,300}) {
+        QImage frames[2]; QPointF origins[2];
+        for(int mode : {0,1}) {
+            if(mode) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
+            CanvasDocument doc; doc.setSize(QSize(128,128)); doc.setTransparentBackground(false); doc.setBackgroundColor(Qt::white);
+            UndoStack history; CanvasViewport view; view.setWidth(384); view.setHeight(384);
+            view.setHistory(&history); view.setDocument(&doc); view.setZoom(zoom); view.refreshNow();
+            BrushSettings brush; brush.setSize(2); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
+            brush.setPressureOpacity(0); brush.setPressureSize(0); brush.setPressureFlow(0);
+            const auto a=view.documentToViewport(20.25,25.25),z=view.documentToViewport(105.25,80.25);
+            QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::black)); view.endStroke(z.x(),z.y(),1); view.refreshNow();
+            origins[mode]=view.documentToViewport(0,0); frames[mode]=view.frameSnapshot();
+            QVERIFY(!frames[mode].isNull());
+        }
+        QCOMPARE(origins[0],origins[1]);
+        const double scale=zoom/100.,dx=85.,dy=55.,den=dx*dx+dy*dy;
+        long long error[2]={}; int pixels=0;
+        const QRect area=QRectF(origins[0]+QPointF(17,22)*scale,QSizeF(91*scale,62*scale))
+            .toAlignedRect().intersected(frames[0].rect());
+        for(int y=area.top();y<=area.bottom();++y) for(int x=area.left();x<=area.right();++x) {
+            int hits=0; for(int sy=0;sy<8;++sy) for(int sx=0;sx<8;++sx) {
+                const double px=(x+(sx+.5)/8-origins[0].x())/scale-20.25;
+                const double py=(y+(sy+.5)/8-origins[0].y())/scale-25.25;
+                const double t=std::clamp((px*dx+py*dy)/den,0.,1.);
+                hits+=(px-t*dx)*(px-t*dx)+(py-t*dy)*(py-t*dy)<=1.;
+            }
+            const int reference=255-(hits*255+32)/64;
+            for(int mode : {0,1}) error[mode]+=std::abs(qRed(frames[mode].pixel(x,y))-reference);
+            ++pixels;
+        }
+        QVERIFY(pixels>0);
+        qInfo() << "MEASURE small_solid zoom_reference" << "zoom" << zoom << "old_error" << error[0]
+                << "candidate_error" << error[1] << "pixels" << pixels;
     }
 }
 
