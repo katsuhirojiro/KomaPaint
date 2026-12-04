@@ -1182,38 +1182,9 @@ bool ContinuousInkStroke::segment(InputSample from, InputSample to) {
                 const TilePoint key{chunkIndex(x),chunkIndex(y)};
                 auto it=m_state->chunks.find(key);
                 const auto lx=static_cast<std::size_t>(x-key.x*kCoverageChunk), ly=static_cast<std::size_t>(y-key.y*kCoverageChunk);
-                if (it!=m_state->chunks.end()) {
-                    if (it->second->fullCount==kCoverageChunk*kCoverageChunk) {
-                        const auto skip=std::int64_t(kCoverageChunk-1-lx);
-                        if (x<=std::numeric_limits<std::int64_t>::max()-skip && x+skip<right) x+=skip;
-                        continue;
-                    }
-                    if (it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
-                }
+                if (it!=m_state->chunks.end() && it->second->cells[ly*kCoverageChunk+lx].mask==0xffff) continue;
                 std::uint16_t mask=0;
-                // Conservative whole-pixel tests avoid evaluating 16 samples
-                // for the common fully-covered interior and empty exterior.
-                // Half the pixel diagonal bounds every fixed sample position.
-                const double cx=double(x)+.5-from.x, cy=double(y)+.5-from.y;
-                auto insideExpanded = [&](double pad) {
-                    const double radius=r0+pad;
-                    const double A=quadratic;
-                    const double B=-2*(cx*dx+cy*dy+radius*dr);
-                    const double C=cx*cx+cy*cy-radius*radius;
-                    if (!std::isfinite(B) || !std::isfinite(C)) {
-                        m_failure=SparseTileStore::WriteResult::InvalidPixel; return false;
-                    }
-                    const double t=A>0 ? std::clamp(-B/(2*A),0.0,1.0) : (B+A<0 ? 1.0 : 0.0);
-                    return (A*t+B)*t+C<=0;
-                };
-                constexpr double halfDiagonal=0.7071067811865476;
-                if (std::min(r0,r1)>=halfDiagonal && insideExpanded(-halfDiagonal)) mask=0xffff;
-                else if (!insideExpanded(halfDiagonal)) {
-                    if (m_failure!=SparseTileStore::WriteResult::Unchanged) break;
-                    continue;
-                }
-                if (m_failure!=SparseTileStore::WriteResult::Unchanged) break;
-                if (!mask) for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
+                for (int sy=0;sy<4;++sy) for(int sx=0;sx<4;++sx) {
                     const double px=double(x)+(sx+.5)/4-from.x, py=double(y)+(sy+.5)/4-from.y;
                     // Minimize distance-to-center squared minus interpolated radius squared.
                     const double A=quadratic, B=-2*(px*dx+py*dy+r0*dr), C=px*px+py*py-r0*r0;
