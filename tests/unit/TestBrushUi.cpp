@@ -2711,11 +2711,16 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
     QVERIFY(!app.workspace.document()->isModified());
 
     // Switch to the Paint Mixer tab in-place inside Colors panel.
+    QSignalSpy mixerClicks(mixerTabBtn,SIGNAL(clicked()));
     QVERIFY(clickNamed(app, QStringLiteral("colorPanelTab_mixer")));
-    if (colorPanel->property("activeTab").toInt()!=1)
+    if (colorPanel->property("activeTab").toInt()!=1) {
         qInfo() << "MAC_TEST_DIAG mixer tab" << "window" << app.window->size()
                 << "target" << centre(mixerTabBtn) << "size" << mixerTabBtn->size()
-                << "visible" << mixerTabBtn->isVisible() << "enabled" << mixerTabBtn->isEnabled();
+                << "visible" << mixerTabBtn->isVisible() << "enabled" << mixerTabBtn->isEnabled()
+                << "clicks" << mixerClicks.size() << "active" << app.window->isActive();
+        for (auto* parent=mixerTabBtn->parentItem();parent;parent=parent->parentItem())
+            if (parent->clip()) qInfo() << "MAC_TEST_DIAG clip" << parent->objectName() << parent->mapToScene(QPointF()) << parent->size();
+    }
     QTRY_COMPARE(colorPanel->property("activeTab").toInt(), 1);
     auto* mixerSurface = item(app, QStringLiteral("mixerSurface"));
     QVERIFY(mixerSurface && mixerSurface->isVisible());
