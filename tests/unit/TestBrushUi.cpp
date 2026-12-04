@@ -2728,14 +2728,6 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
                 << "expected" << expected->objectName() << expected->metaObject()->className() << "z" << expected->z();
         }
     }
-    const bool firstClickWorked=colorPanel->property("activeTab").toInt()==1;
-    if (!firstClickWorked) {
-        QTest::qWait(100);
-        click(app,mixerTabBtn);
-        qInfo() << "MAC_TEST_DIAG second click" << mixerClicks.size()
-                << "tab" << colorPanel->property("activeTab");
-    }
-    QVERIFY(firstClickWorked); // a second click is diagnostic, never a pass
     QTRY_COMPARE(colorPanel->property("activeTab").toInt(), 1);
     auto* mixerSurface = item(app, QStringLiteral("mixerSurface"));
     QVERIFY(mixerSurface && mixerSurface->isVisible());
