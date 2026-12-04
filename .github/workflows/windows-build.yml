@@ -770,6 +770,11 @@ jobs:
           $viewport = & build/tests/bin/test_canvas_viewport.exe experimentalInkTransaction 2>&1 | Out-String
           $viewportStatus=$LASTEXITCODE; Write-Host $viewport
           if ($viewportStatus -ne 0) { Write-Host "::error title=Windows experimental canvas transaction::$viewport"; exit $viewportStatus }
+          if ($viewport -notmatch 'PASS\s*:\s*TestCanvasViewport::experimentalInkTransaction\(scalar\)' -or
+              $viewport -notmatch 'PASS\s*:\s*TestCanvasViewport::experimentalInkTransaction\(spans\)') {
+            Write-Host "::error title=Windows experimental canvas transaction::Both coverage modes must run and pass; $viewport"; exit 1
+          }
+          Write-Host "::notice title=Windows experimental canvas transaction::Both scalar and span undo/cancel/memory cases passed"
           foreach ($test in @('test_sampled_span_coverage','test_span_stroke')) {
             & "build/tests/bin/$test.exe"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
