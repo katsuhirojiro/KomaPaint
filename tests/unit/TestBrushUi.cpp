@@ -2718,8 +2718,14 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
                 << "target" << centre(mixerTabBtn) << "size" << mixerTabBtn->size()
                 << "visible" << mixerTabBtn->isVisible() << "enabled" << mixerTabBtn->isEnabled()
                 << "clicks" << mixerClicks.size() << "active" << app.window->isActive();
-        for (auto* parent=mixerTabBtn->parentItem();parent;parent=parent->parentItem())
-            if (parent->clip()) qInfo() << "MAC_TEST_DIAG clip" << parent->objectName() << parent->mapToScene(QPointF()) << parent->size();
+        for (auto* parent=mixerTabBtn->parentItem();parent;parent=parent->parentItem()) {
+            const auto local=parent->mapFromScene(centre(mixerTabBtn));
+            auto* hit=parent->childAt(local.x(),local.y());
+            qInfo() << "MAC_TEST_DIAG ancestry" << parent->objectName() << parent->metaObject()->className()
+                    << "clip" << parent->clip() << "local" << local << "size" << parent->size()
+                    << "hit" << (hit ? hit->objectName() : QStringLiteral("none"))
+                    << (hit ? hit->metaObject()->className() : "none");
+        }
     }
     QTRY_COMPARE(colorPanel->property("activeTab").toInt(), 1);
     auto* mixerSurface = item(app, QStringLiteral("mixerSurface"));
