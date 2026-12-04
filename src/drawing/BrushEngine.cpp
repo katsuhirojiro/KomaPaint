@@ -1110,7 +1110,10 @@ struct CoverageHash {
     }
 };
 std::int64_t chunkIndex(std::int64_t p) noexcept {
-    auto q=p/kCoverageChunk; if (p%kCoverageChunk < 0) --q; return q;
+    // Avoid negative remainder handling: MSVC /O2 produced an incorrect
+    // quotient at negative exact chunk boundaries (e.g. -64 -> -3).
+    // Adding one before negation also handles INT64_MIN without overflow.
+    return p >= 0 ? p / kCoverageChunk : -1 - (-(p + 1) / kCoverageChunk);
 }
 }
 struct ContinuousInkStroke::State {
