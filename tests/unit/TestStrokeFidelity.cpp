@@ -393,7 +393,7 @@ static void smallCoverageOracle() {
         {{-19.3,-4.7},{-17.1,-3.8},{-6.2,1.0},{-5.4,1.5},{5.1,4.8},{8.2,10.2},{19.1,1.3}},
         {{-18.25,12.25},{0.25,12.25},{0.25,-12.25},{18.25,-12.25}}
     };
-    for(double size:{1.,2.}) for(std::size_t shape=0;shape<paths.size();++shape) {
+    for(double size:{1.,2.,4.}) for(std::size_t shape=0;shape<paths.size();++shape) {
         BrushDefinition b; b.size=size; b.pressureOpacity=0; b.color=0xff000000; b.reconstructCurves=false;
         const auto& p=paths[shape]; SparseTileStore old(-32,-32,64,64,16), hi(-32,-32,64,64,16), split(-32,-32,64,64,32);
         { BrushStroke stroke(old,b); CHECK(stroke.begin(p.front())); for(std::size_t i=1;i<p.size();++i) CHECK(stroke.extend(p[i])); CHECK(stroke.end(p.back())); }
@@ -588,8 +588,8 @@ static void smallCoverageOracle() {
     // Irregular curved polyline and pressure reversals across the diameter
     // floor: subdivision of each identical received segment must not change
     // the coverage or drop its sharp corner.
-    {
-        BrushDefinition b; b.size=2; b.pressureSize=1; b.pressureOpacity=0;
+    for(double size : {1.,2.,4.}) {
+        BrushDefinition b; b.size=size; b.pressureSize=1; b.pressureOpacity=0;
         const std::vector<InputSample> p{{-19.3,-14.7,0.},{-5.1,3.2,1.},{7.8,-8.6,.03},{19.2,9.4,.87},{19.2,9.4,1.}};
         SparseTileStore sparse(-32,-32,64,64,16), dense(-32,-32,64,64,16);
         { ContinuousInkStroke st(sparse,b,ContinuousInkStroke::CoverageAlgorithm::Scalar,false,true);
@@ -604,7 +604,7 @@ static void smallCoverageOracle() {
             const auto a=sparse.pixel({x,y}).value_or(0),z=dense.pixel({x,y}).value_or(0);
             mismatch+=a!=z; diff+=std::abs(int(a>>24)-int(z>>24));
         }
-        std::printf("pressure-size irregular corners sparse-vs-dense mismatch=%d alpha-diff=%lld\n",mismatch,diff);
+        std::printf("pressure-size irregular corners size=%.0f sparse-vs-dense mismatch=%d alpha-diff=%lld\n",size,mismatch,diff);
         CHECK(mismatch==0); CHECK((sparse.pixel({-5,3}).value_or(0)>>24)>0);
     }
     // Varying radius, including a stationary pressure update and a sharp turn.
@@ -731,7 +731,10 @@ static void productionSmallSolidCoverage() {
     drawing::DocumentStroke nonlinearSize(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!nonlinearSize.usesContinuousInk()); b.pressureGamma=1; b.pressureSize=0; b.size=4;
     drawing::DocumentStroke medium(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
-    CHECK(!medium.usesContinuousInk());
+    CHECK(medium.usesContinuousInk());
+    b.size=8;
+    drawing::DocumentStroke larger(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
+    CHECK(!larger.usesContinuousInk());
     b.size=2; b.spacing=.5;
     drawing::DocumentStroke spaced(before,doc,b,7,false,false,ContinuousInkStroke::CoverageAlgorithm::Scalar,true);
     CHECK(!spaced.usesContinuousInk());

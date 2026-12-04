@@ -234,6 +234,12 @@ void TestCanvasViewport::smallSolidProductionTransaction()
     QVERIFY(history.canRedo()); history.redo(); QCOMPARE(layer->tiles().pixel({40,31}).value(),during);
     QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::red)); view.continueStroke(z.x(),z.y(),1);
     view.cancelStroke(); QCOMPARE(layer->tiles().pixel({40,31}).value(),during);
+    brush.setSize(4);
+    const QPointF m=view.documentToViewport(20.25,90.25), n=view.documentToViewport(100.25,90.25);
+    QVERIFY(view.beginStroke(m.x(),m.y(),1,&brush,Qt::black)); view.endStroke(n.x(),n.y(),1);
+    QCOMPARE(layer->tiles().pixel({40,92}).value() >> 24,64U);
+    QVERIFY(history.canUndo()); history.undo(); QCOMPARE(layer->tiles().pixel({40,92}).value(),0U);
+    brush.setSize(2);
     qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
     const QPointF b=view.documentToViewport(20.25,60.25), c=view.documentToViewport(100.25,60.25);
     QVERIFY(view.beginStroke(b.x(),b.y(),1,&brush,Qt::black)); view.endStroke(c.x(),c.y(),1);
@@ -279,12 +285,12 @@ void TestCanvasViewport::smallSolidInputToFrame()
 {
     struct Env { QByteArray old=qgetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); bool present=qEnvironmentVariableIsSet("KOMAPAINT_SMALL_SOLID_COVERAGE");
         ~Env() { if(present) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE",old); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE"); } } env;
-    for (int zoom : {100, 175, 300}) for (int mode : {0,1}) {
+    for (int zoom : {100, 175, 300}) for (int diameter : {2,4}) for (int mode : {0,1}) {
         if (mode) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
         CanvasDocument doc; doc.setSize(QSize(160,128)); doc.setTransparentBackground(true);
         UndoStack history; CanvasViewport view; view.setWidth(480); view.setHeight(384);
         view.setHistory(&history); view.setDocument(&doc); view.setZoom(zoom); view.refreshNow();
-        BrushSettings brush; brush.setSize(2); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
+        BrushSettings brush; brush.setSize(diameter); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
         brush.setPressureOpacity(0); brush.setPressureSize(0); brush.setPressureFlow(0);
         const auto point=[&](int i) { return view.documentToViewport(20.25+i*2, 60.25+9*std::sin(i*.36)); };
         QPointF a=point(0); QVERIFY(view.beginStroke(a.x(),a.y(),1,&brush,Qt::black));
@@ -299,7 +305,7 @@ void TestCanvasViewport::smallSolidInputToFrame()
         QPointF z=point(50); view.endStroke(z.x(),z.y(),1); QVERIFY(history.canUndo());
         std::sort(times.begin(),times.end());
         qInfo() << "MEASURE small_solid software_event_to_frame" << "zoom" << zoom << "candidate" << mode
-                << "p50_us" << times[24]/1000.0 << "p95_us" << times[47]/1000.0 << "visible_samples" << live;
+                << "size" << diameter << "p50_us" << times[24]/1000.0 << "p95_us" << times[47]/1000.0 << "visible_samples" << live;
         QCOMPARE(live,50);
     }
 }

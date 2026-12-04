@@ -78,6 +78,13 @@ static QString verifySmallSolidViewport()
     if (!view.beginStroke(a.x(),a.y(),1,&brush,Qt::red)) return QStringLiteral("Small solid cancel stroke did not begin");
     view.continueStroke(z.x(),z.y(),1); view.cancelStroke();
     if (layer->tiles().pixel({40,31}).value_or(0)!=pixel) return QStringLiteral("Small solid cancel mismatch");
+    brush.setSize(4);
+    const QPointF ma=view.documentToViewport(20.25,100.25), mz=view.documentToViewport(100.25,100.25);
+    if (!view.beginStroke(ma.x(),ma.y(),1,&brush,Qt::black)) return QStringLiteral("Four-pixel stroke did not begin");
+    view.endStroke(mz.x(),mz.y(),1);
+    if ((layer->tiles().pixel({40,102}).value_or(0)>>24)!=64) return QStringLiteral("Four-pixel coverage mismatch");
+    history.undo(); if (layer->tiles().pixel({40,102}).value_or(0)!=0) return QStringLiteral("Four-pixel undo mismatch");
+    brush.setSize(2);
     brush.setPressureSize(100);
     const QPointF low=view.documentToViewport(20.25,60.25), high=view.documentToViewport(100.25,60.25);
     if (!view.beginStroke(low.x(),low.y(),0,&brush,Qt::black)) return QStringLiteral("Pressure-size stroke did not begin");
@@ -89,8 +96,9 @@ static QString verifySmallSolidViewport()
     qInfo("Android emulator small solid software event-to-frame %lld us", static_cast<long long>(micros));
     // Paired repeated timings: same input and refresh cadence, both renderers.
     // This is still software event-to-frame time, not device input-to-photon.
-    for (int zoom : {100,200}) for (int mode : {0,1}) {
+    for (int zoom : {100,200}) for (int diameter : {2,4}) for (int mode : {0,1}) {
         if(mode) qputenv("KOMAPAINT_SMALL_SOLID_COVERAGE","1"); else qunsetenv("KOMAPAINT_SMALL_SOLID_COVERAGE");
+        brush.setSize(diameter);
         CanvasDocument canvas; canvas.setSize(QSize(160,128)); canvas.setTransparentBackground(true);
         UndoStack undo; CanvasViewport viewport; viewport.setWidth(320); viewport.setHeight(256);
         viewport.setHistory(&undo); viewport.setDocument(&canvas); viewport.setZoom(zoom); viewport.refreshNow();
@@ -105,8 +113,8 @@ static QString verifySmallSolidViewport()
         }
         viewport.endStroke(p.x(),p.y(),1); if(visible!=30 || !undo.canUndo()) return QStringLiteral("Latency stroke lost a sample");
         std::sort(times.begin(),times.end());
-        qInfo("Android emulator paired software event-to-frame zoom=%d candidate=%d p50_us=%lld p95_us=%lld visible=%d",
-              zoom,mode,static_cast<long long>(times[14]/1000),static_cast<long long>(times[28]/1000),visible);
+        qInfo("Android emulator paired software event-to-frame zoom=%d candidate=%d size=%d p50_us=%lld p95_us=%lld visible=%d",
+              zoom,mode,diameter,static_cast<long long>(times[14]/1000),static_cast<long long>(times[28]/1000),visible);
     }
     return {};
 }
