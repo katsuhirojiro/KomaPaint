@@ -2718,13 +2718,14 @@ void TestBrushUi::colorPanelTabsPreserveWheelAndMixerState()
                 << "target" << centre(mixerTabBtn) << "size" << mixerTabBtn->size()
                 << "visible" << mixerTabBtn->isVisible() << "enabled" << mixerTabBtn->isEnabled()
                 << "clicks" << mixerClicks.size() << "active" << app.window->isActive();
-        for (auto* parent=mixerTabBtn->parentItem();parent;parent=parent->parentItem()) {
+        QQuickItem* expected=mixerTabBtn;
+        for (auto* parent=mixerTabBtn->parentItem();parent;expected=parent,parent=parent->parentItem()) {
             const auto local=parent->mapFromScene(centre(mixerTabBtn));
             auto* hit=parent->childAt(local.x(),local.y());
-            qInfo() << "MAC_TEST_DIAG ancestry" << parent->objectName() << parent->metaObject()->className()
-                    << "clip" << parent->clip() << "local" << local << "size" << parent->size()
-                    << "hit" << (hit ? hit->objectName() : QStringLiteral("none"))
-                    << (hit ? hit->metaObject()->className() : "none");
+            if (hit!=expected) qInfo() << "MAC_TEST_DIAG occlusion parent" << parent->objectName()
+                << parent->metaObject()->className() << "hit" << (hit ? hit->objectName() : QStringLiteral("none"))
+                << (hit ? hit->metaObject()->className() : "none") << "z" << (hit ? hit->z() : -1)
+                << "expected" << expected->objectName() << expected->metaObject()->className() << "z" << expected->z();
         }
     }
     QTRY_COMPARE(colorPanel->property("activeTab").toInt(), 1);
