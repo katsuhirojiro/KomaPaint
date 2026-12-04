@@ -20,8 +20,22 @@ struct TileRect {
     std::int64_t bottom = 0;
     bool operator==(const TileRect&) const = default;
     bool empty() const noexcept { return left >= right || top >= bottom; }
-    std::int64_t width() const noexcept { return right - left; }
-    std::int64_t height() const noexcept { return bottom - top; }
+    // A half-open span can be wider than int64_t even when both edges are
+    // valid. Accessors saturate; storage admission must reject such spans.
+    static std::int64_t span(std::int64_t end, std::int64_t start) noexcept {
+        constexpr auto max=std::numeric_limits<std::int64_t>::max();
+        constexpr auto min=std::numeric_limits<std::int64_t>::min();
+        if (start < 0 && end > max + start) return max;
+        if (start > 0 && end < min + start) return min;
+        return end - start;
+    }
+    std::int64_t width() const noexcept { return span(right,left); }
+    std::int64_t height() const noexcept { return span(bottom,top); }
+    bool representableDimensions() const noexcept {
+        constexpr auto max=std::numeric_limits<std::int64_t>::max();
+        return !empty() && !(left < 0 && right > max + left)
+                        && !(top < 0 && bottom > max + top);
+    }
 };
 struct TileAddress {
     TilePoint tile;

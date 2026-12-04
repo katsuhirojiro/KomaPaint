@@ -378,6 +378,7 @@ bool SparseTileStore::resizeEmpty(std::int64_t width, std::int64_t height)
 
 bool SparseTileStore::resizeEmpty(TileRect bounds)
 {
+    if (!bounds.representableDimensions()) return false;
     TileGeometry replacement(bounds.left, bounds.top, bounds.width(), bounds.height(),
                              m_geometry.tileSize());
     if (!m_tiles.empty() || !m_dirty.regions().empty() || m_recordedStroke || !replacement.isValid() || !m_tileSizeValid) return false;
@@ -393,6 +394,7 @@ bool SparseTileStore::expandStorage(std::int64_t width, std::int64_t height)
 
 bool SparseTileStore::expandStorage(TileRect bounds)
 {
+    if (!bounds.representableDimensions()) return false;
     if (!m_tileSizeValid || m_recordedStroke || m_batchDepth || !isValid()) return false;
     if (bounds.left > m_geometry.left() || bounds.top > m_geometry.top()
         || bounds.right < m_geometry.right() || bounds.bottom < m_geometry.bottom())

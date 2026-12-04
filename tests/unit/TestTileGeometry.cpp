@@ -35,6 +35,10 @@ int main()
     CHECK(!TileGeometry(-1, 5).tilesForRect({0, 0, 1, 1}));
     const auto max = std::numeric_limits<std::int64_t>::max();
     const auto min = std::numeric_limits<std::int64_t>::min();
+    const TileRect huge{min,min,max,max};
+    CHECK(huge.width()==max && huge.height()==max && !huge.representableDimensions());
+    const TileRect inverted{max,max,min,min};
+    CHECK(inverted.width()==min && inverted.height()==min && !inverted.representableDimensions());
     TileGeometry large(max, max, 256);
     CHECK((large.clip({min, min, max, max}) == TileRect{0, 0, max, max}));
     auto last = large.address({max - 1, max - 1});

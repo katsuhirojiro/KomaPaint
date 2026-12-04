@@ -117,6 +117,7 @@ bool MaterialTileStore::resizeEmpty(std::int64_t width, std::int64_t height) noe
 
 bool MaterialTileStore::resizeEmpty(TileRect bounds) noexcept
 {
+    if (!bounds.representableDimensions()) return false;
     TileGeometry replacement(bounds.left, bounds.top, bounds.width(), bounds.height(),
                              m_geometry.tileSize());
     if (!m_tiles.empty() || m_compositions.size() > 1 || !m_dirty.regions().empty()
@@ -133,6 +134,7 @@ bool MaterialTileStore::expandStorage(std::int64_t width, std::int64_t height) n
 
 bool MaterialTileStore::expandStorage(TileRect bounds) noexcept
 {
+    if (!bounds.representableDimensions()) return false;
     if (m_beforeChange || m_batchDepth || !m_geometry.isValid()) return false;
     if (bounds.left > m_geometry.left() || bounds.top > m_geometry.top()
         || bounds.right < m_geometry.right() || bounds.bottom < m_geometry.bottom())

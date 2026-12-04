@@ -74,6 +74,10 @@ int main()
     CHECK(signedStore.setPixel({-16, 3}, 0xffffffffU) == R::Changed);
     CHECK(signedStore.pixel({-1, -1}) == 0xff00ff00U);
     CHECK(!signedStore.expandStorage(TileRect{-8, -8, 16, 16}));
+    const auto savedBounds=signedStore.geometry().bounds();
+    const auto min=std::numeric_limits<std::int64_t>::min(), max=std::numeric_limits<std::int64_t>::max();
+    CHECK(!signedStore.expandStorage(TileRect{min,min,max,max}));
+    CHECK(signedStore.geometry().bounds()==savedBounds);
     SparseTileStore a(4, 4, 4), b(4, 4, 4);
     CHECK(a.setPixel({0, 0}, 0xffffffffU) == R::Changed); CHECK(b.pixel({0, 0}) == 0U);
     std::cout << "Sparse tile storage tests passed\n";

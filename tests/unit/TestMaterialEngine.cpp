@@ -1415,6 +1415,15 @@ void materialRotationWrapMatchesUnwrappedRaster()
 
 int main()
 {
+    {
+        MaterialTileStore store(32,32);
+        const auto initial=store.geometry().bounds();
+        const auto min=std::numeric_limits<std::int64_t>::min(), max=std::numeric_limits<std::int64_t>::max();
+        CHECK(!store.expandStorage(TileRect{min,min,max,max}));
+        CHECK(store.geometry().bounds()==initial);
+        CHECK(!store.resizeEmpty(TileRect{min,min,max,max}));
+        CHECK(store.geometry().bounds()==initial);
+    }
     materialRotationWrapMatchesUnwrappedRaster();
     pigmentMixingRetainsCompositionAndIsNotRgbAveraging();
     pigmentConcentrationWaterAndSubstrateChangeOpticalOutput();
