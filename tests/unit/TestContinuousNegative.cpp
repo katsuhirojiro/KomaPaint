@@ -1,8 +1,27 @@
 // Exact negative-coordinate input from TestStrokeFidelity, isolated for MSVC /O2.
 #include "drawing/BrushEngine.h"
 #include <cstdio>
+#include <utility>
 using namespace komapaint;
+// Diagnostic only: does the old arithmetic fail in isolation? This does not
+// prove how the former expression behaved in the original inlined context.
+#if defined(_MSC_VER)
+__declspec(noinline)
+#elif defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static std::int64_t oldChunkIndex(std::int64_t p) {
+    auto q=p/32; if (p%32<0) --q; return q;
+}
 int main() {
+    for (const auto& c : {std::pair<std::int64_t,std::int64_t>{-65,-3}, {-64,-2}, {-63,-2},
+                          {-33,-2}, {-32,-1}, {-31,-1}, {-1,-1}, {0,0}, {32,1}}) {
+        if (oldChunkIndex(c.first)!=c.second) {
+            std::printf("old arithmetic isolated mismatch %lld expected %lld got %lld\n",
+                        (long long)c.first,(long long)c.second,(long long)oldChunkIndex(c.first)); return 8;
+        }
+    }
+    std::puts("old arithmetic isolated values correct; original inlined context remains unresolved");
     BrushDefinition b; b.size=8; b.spacing=.3; b.pressureOpacity=0; b.color=0xff183060;
     SparseTileStore negative(-64,-64,128,128,16,SparseTileStore::DefaultPixelBudget);
     SparseTileStore translated(128,128,32);
