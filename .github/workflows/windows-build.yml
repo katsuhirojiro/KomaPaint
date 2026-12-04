@@ -846,7 +846,7 @@ jobs:
                 $lines=Get-Content $asm.FullName
                 $match=Select-String -Path $asm.FullName -Pattern 'const TilePoint key' | Select-Object -First 1
                 if ($match) {
-                  $start=[Math]::Max(0,$match.LineNumber-6); $end=[Math]::Min($lines.Length-1,$match.LineNumber+100)
+                  $start=[Math]::Max(0,$match.LineNumber-28); $end=[Math]::Min($lines.Length-1,$match.LineNumber+55)
                   $excerpt=($lines[$start..$end] -join ' || ').Replace('%','%25')
                   if ($excerpt.Length -gt 11000) { $excerpt=$excerpt.Substring(0,11000) }
                   Write-Host "::notice title=Historical inlined index assembly::$excerpt"
