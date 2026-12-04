@@ -146,11 +146,11 @@ build until all regression and performance gates pass.
 For a synthetic x86 200-event curved path, seven-run medians (`-O2`, no
 UI or device) before optimization were dab/sweep 1.357/1.023 ms (2 px),
 0.778/2.804 ms (8 px), 1.412/31.631 ms (64 px), 3.201/205.459 ms (200 px).
-After geometry rejection, full-chunk skipping, a row-local chunk cache and
-conservative reuse of the prior endpoint disc, a separate run measured
-1.473/1.072, 1.036/2.310, 1.588/15.259 and 3.503/54.041 ms respectively.
-For 20 and 600 events, the 200 px dab/sweep medians were 0.807/9.771 and
-8.184/151.540 ms. These noisy runs are not device latency. At 200 events, peak
+After geometry rejection, full-chunk skipping, a row-local chunk cache,
+conservative reuse of the prior endpoint disc, and tile-row writes, a separate
+run measured 1.596/1.064, 1.058/2.092, 1.633/12.880 and 3.577/46.247 ms
+respectively. For 20 and 600 events, the 200 px dab/sweep medians were
+0.824/7.738 and 8.244/128.278 ms. These noisy runs are not device latency. At 200 events, peak
 accounted memory was 3,552 KiB swept versus 2,048 KiB dabs (the same 2,048 KiB
 artwork). A local gprof sample of the earlier baseline attributed 66% self time
 to segment evaluation and 9.5% to coverage chunk hash lookup, with millions of
