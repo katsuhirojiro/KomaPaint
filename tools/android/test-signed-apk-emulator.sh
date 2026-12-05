@@ -22,3 +22,16 @@ adb shell dumpsys activity activities > test-apk-activity.txt
 grep -q "$pkg/.*KomaPaintActivity" test-apk-activity.txt
 adb shell ps -A | grep "$pkg" | tee test-apk-process.txt
 printf 'PASS: normal adb install and launch of the signed arm64 APK; pid=%s\n' "$pid" | tee test-apk-install-result.txt
+
+# Qt accepts base64-encoded environment variables in the launch intent only
+# for debuggable builds. Exercise that documented test-only launch path as
+# well as the default launch above; this is not a physical rendering test.
+if grep -q '^application-debuggable' signed-apk-badging.txt; then
+    adb shell am force-stop "$pkg"
+    adb shell am start -W -n "$activity" --es extraenvvars S09NQVBBSU5UX05BVElWRV9EUFJfRlJBTUU9MQ== | tee test-apk-native-dpr-launch.txt
+    grep -q 'Status: ok' test-apk-native-dpr-launch.txt
+    sleep 20
+    pid=$(adb shell pidof "$pkg" | tr -d '\r')
+    test -n "$pid"
+    printf 'PASS: debuggable arm64 APK also launched with Qt native-DPR flag intent; pid=%s\n' "$pid" | tee -a test-apk-install-result.txt
+fi

@@ -41,6 +41,10 @@ on:
         description: Build the gated arm64 release APK after input regression checks
         type: boolean
         default: false
+      android_test_candidate:
+        description: Build a debuggable arm64 physical-test candidate (not a production release)
+        type: boolean
+        default: false
       release_gate_runs:
         description: Comma-separated Android emulator, Windows and macOS passing run IDs
         type: string
@@ -230,6 +234,7 @@ jobs:
             test-apk-install.txt
             test-apk-install-result.txt
             test-apk-launch.txt
+            test-apk-native-dpr-launch.txt
             test-apk-package.txt
             test-apk-emulator-abis.txt
             test-apk-emulator-bridge.txt
@@ -359,7 +364,7 @@ jobs:
           echo "::error title=Qt Android input build::$diagnostics"
 
   macos:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only && !inputs.android_test_sign_only && !inputs.development_tests_only)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.artifact_hash_only && !inputs.android_input_validation_only && !inputs.android_input_emulator_only && !inputs.android_test_sign_only && !inputs.development_tests_only && !inputs.android_test_candidate)
     name: macOS ${{ matrix.arch }} build and packaged smoke
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -474,7 +479,7 @@ jobs:
   android:
     # Allow Windows/macOS verification of partial fixes without publishing an
     # Android APK before the Android input implementation is ready.
-    if: github.event_name == 'workflow_dispatch' && inputs.android_release_apk && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only
+    if: github.event_name == 'workflow_dispatch' && (inputs.android_release_apk || inputs.android_test_candidate) && !inputs.android_test_sign_only && !inputs.artifact_hash_only && !inputs.skip_android_apk && !inputs.android_input_validation_only && !inputs.android_input_emulator_only
     name: Android arm64-v8a build and APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -493,19 +498,40 @@ jobs:
           REPO: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
           GATE_RUNS: ${{ inputs.release_gate_runs }}
+          TEST_CANDIDATE: ${{ inputs.android_test_candidate }}
+          RELEASE_REQUEST: ${{ inputs.android_release_apk }}
         run: |
           IFS=, read -r ANDROID_RUN WINDOWS_RUN MACOS_RUN EXTRA <<< "$GATE_RUNS"
           test -z "$EXTRA"
-          for id in "$ANDROID_RUN" "$WINDOWS_RUN" "$MACOS_RUN"; do
+          # Test-only builds still require exact-commit Android and Windows
+          # gates. Production releases always retain the full macOS gate.
+          gates=("$ANDROID_RUN" "$WINDOWS_RUN")
+          if [[ "$TEST_CANDIDATE" != true || "$RELEASE_REQUEST" == true ]]; then gates+=("$MACOS_RUN"); fi
+          for id in "${gates[@]}"; do
             [[ "$id" =~ ^[0-9]+$ ]]
             test "$(gh api "repos/$REPO/actions/runs/$id" --jq .head_sha)" = "$COMMIT"
             test "$(gh api "repos/$REPO/actions/runs/$id" --jq .conclusion)" = success
           done
           gh api "repos/$REPO/actions/runs/$ANDROID_RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android x86_64 emulator runtime smoke" and .conclusion == "success") | .steps[] | select(.name == "Install patched Qt Android input for emulator verification" and .conclusion == "success") | .name' | grep -q .
           gh api "repos/$REPO/actions/runs/$WINDOWS_RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Windows x64 (MSVC 2022, Qt 6.8.3)" and .conclusion == "success") | .id' | grep -q .
+          if [[ "$TEST_CANDIDATE" != true || "$RELEASE_REQUEST" == true ]]; then
           for arch in x86_64 arm64; do
             gh api "repos/$REPO/actions/runs/$MACOS_RUN/jobs?per_page=100" --jq ".jobs[] | select(.name == \"macOS $arch build and packaged smoke\" and .conclusion == \"success\") | .id" | grep -q .
           done
+          fi
+
+      - name: Enable debug-only Qt launch flags for this test candidate
+        if: inputs.android_test_candidate && !inputs.android_release_apk
+        run: |
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          manifest = Path('packaging/android/AndroidManifest.xml')
+          data = manifest.read_text()
+          needle = '        android:hardwareAccelerated="true"'
+          assert data.count(needle) == 1
+          manifest.write_text(data.replace(needle, needle + '\n        android:debuggable="true"'))
+          PYTEST
+          echo '::notice title=Test APK::Debuggable test candidate; never use as a production release.'
 
       - name: Check Android .koma integration contract
         run: python3 tests/integration/test_android_koma_contract.py
@@ -654,6 +680,9 @@ jobs:
         run: |
           APK=$(find build-android -name '*.apk' -type f | head -1)
           test -n "$APK"
+          if [[ "${{ inputs.android_test_candidate }}" == true && "${{ inputs.android_release_apk }}" != true ]]; then
+            "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt" dump badging "$APK" | grep -q '^application-debuggable'
+          fi
           mapfile -t entries < <(unzip -Z -1 "$APK" | grep -E '^lib/[^/]+/[^/]*qtforandroid[^/]*\.so$')
           mapfile -t plugins < <(find "$QT_ANDROID/plugins/platforms" -name '*qtforandroid*.so' -type f)
           printf 'Packaged plugin entries: %s\nInstalled plugin paths: %s\n' "${entries[*]}" "${plugins[*]}"
