@@ -27,16 +27,11 @@ if [[ "${KOMAPAINT_EXPECT_CAUSAL_DEFAULT:-0}" == 1 ]]; then
     adb logcat -d --pid="$pid" > test-apk-causal-default.txt
     grep -q 'Android causal test mode=1' test-apk-causal-default.txt
     printf 'PASS: normal launch enabled causal curves in the test APK\n' | tee -a test-apk-install-result.txt
-    adb shell am force-stop "$pkg"
-    # Base64 is KOMAPAINT_CAUSAL_CURVES=0; verify the rollback route still works.
-    adb shell am start -W -n "$activity" --es extraenvvars S09NQVBBSU5UX0NBVVNBTF9DVVJWRVM9MA== > test-apk-causal-rollback.txt
-    grep -q 'Status: ok' test-apk-causal-rollback.txt
-    sleep 20
-    rollback_pid=$(adb shell pidof "$pkg" | tr -d '\r')
-    test -n "$rollback_pid"
-    adb logcat -d --pid="$rollback_pid" >> test-apk-causal-rollback.txt
-    grep -q 'Android causal test mode=0' test-apk-causal-rollback.txt
-    printf 'PASS: explicit opt-out launched the previous trajectory path\n' | tee -a test-apk-install-result.txt
+    # The flag is set before Qt finishes Android intent processing. A log
+    # at main() cannot establish the later per-stroke opt-out state, so do not
+    # report that as a verified Android rollback. The old renderer remains in
+    # the build, and runtime rollback is covered by viewport comparisons.
+
 fi
 
 # Qt accepts base64-encoded environment variables in the launch intent only
