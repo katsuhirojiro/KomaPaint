@@ -19,6 +19,7 @@
 #include <QtCore/qcoreapplication_platform.h>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace komapaint {
 namespace {
@@ -119,10 +120,64 @@ static QString verifySmallSolidViewport()
     return {};
 }
 
+// Synthetic input through the same viewport arbiter and production Digital
+// stroke path on Android. This supplements the MotionEvent-history checks; it
+// is not evidence of physical tablet/stylus sampling or presentation latency.
+static QString verifyCausalCurveViewport()
+{
+    struct Restore { QByteArray old=qgetenv("KOMAPAINT_CAUSAL_CURVES");
+        bool present=qEnvironmentVariableIsSet("KOMAPAINT_CAUSAL_CURVES");
+        ~Restore() { if(present) qputenv("KOMAPAINT_CAUSAL_CURVES",old); else qunsetenv("KOMAPAINT_CAUSAL_CURVES"); } } restore;
+    for(auto type : {input::PointerType::Touch,input::PointerType::Pen}) {
+        auto paint=[&](int stride, bool candidate) -> std::vector<std::uint32_t> {
+            if(candidate) qputenv("KOMAPAINT_CAUSAL_CURVES","1"); else qunsetenv("KOMAPAINT_CAUSAL_CURVES");
+            CanvasDocument doc; doc.setSize(QSize(256,256)); doc.setTransparentBackground(true);
+            UndoStack history; BrushSettings brush; brush.setSize(16); brush.setHardness(100);
+            brush.setOpacity(100); brush.setFlow(100); brush.setPressureSize(type==input::PointerType::Pen ? 100 : 0);
+            brush.setPressureOpacity(type==input::PointerType::Pen ? 100 : 0); brush.setPressureFlow(0);
+            CanvasViewport view; view.setWidth(400); view.setHeight(400); view.setDocument(&doc);
+            view.setHistory(&history); view.setBrushSettings(&brush); view.setActiveTool(QStringLiteral("brush"));
+            auto cfg=view.pointerArbiter().config(); cfg.touchMode=input::TouchCanvasMode::AllowAll;
+            view.pointerArbiter().setConfig(cfg); view.setZoom(42); view.setViewRotation(3); view.refreshNow();
+            input::RawPointerEvent raw; raw.deviceId=1; raw.pointerId=1; raw.pointerType=type;
+            raw.backend=type==input::PointerType::Pen ? input::InputBackend::AndroidStylus : input::InputBackend::QtNative;
+            raw.capabilities.hasPressure=type==input::PointerType::Pen;
+            for(int i=0;i<=128;i+=stride) {
+                const double a=6.283185307179586*i/128.;
+                const auto p=view.documentToViewport(128+80*std::cos(a),128+80*std::sin(a));
+                raw.viewX=p.x(); raw.viewY=p.y(); raw.timestampNs=1000000000ULL+quint64(i)*10000000ULL;
+                raw.phase=i==0 ? input::PointerPhase::Down : i==128 ? input::PointerPhase::Up : input::PointerPhase::Move;
+                raw.buttons=i==128 ? input::NoButton : input::PrimaryButton;
+                raw.pressure=raw.capabilities.hasPressure ? .6+.3*std::sin(a) : 1;
+                view.injectRawPointerEvent(raw);
+            }
+            if(!history.canUndo() || view.pointerArbiter().strokeActive()) return {};
+            std::vector<std::uint32_t> pixels; pixels.reserve(256*256);
+            const auto& store=doc.layers()->layerAt(0)->tiles();
+            for(int y=0;y<256;++y) for(int x=0;x<256;++x) pixels.push_back(store.pixel({x,y}).value_or(0));
+            return pixels;
+        };
+        const auto ref=paint(1,false),old=paint(8,false),candidate=paint(8,true);
+        if(ref.empty() || old.size()!=ref.size() || candidate.size()!=ref.size())
+            return QStringLiteral("Causal-curve viewport input or transaction failed");
+        qint64 oldError=0,newError=0;
+        for(std::size_t i=0;i<ref.size();++i) {
+            const int a=int(ref[i]>>24); oldError+=std::abs(a-int(old[i]>>24));
+            newError+=std::abs(a-int(candidate[i]>>24));
+        }
+        qInfo("Android emulator causal circle pointer=%s old=%lld candidate=%lld",
+              type==input::PointerType::Touch ? "finger" : "stylus",
+              static_cast<long long>(oldError),static_cast<long long>(newError));
+        if(newError>=oldError) return QStringLiteral("Causal-curve viewport did not improve sampled circle");
+    }
+    return {};
+}
+
 QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
 {
     if (!window || !canvas || !canvas->document()) return QStringLiteral("Missing Android test canvas");
     if (const QString failure=verifySmallSolidViewport(); !failure.isEmpty()) return failure;
+    if (const QString failure=verifyCausalCurveViewport(); !failure.isEmpty()) return failure;
     auto* settings = qobject_cast<input::TabletInputSettings*>(canvas->inputSettings());
     if (!settings) return QStringLiteral("Missing tablet settings");
     const QString oldMode = settings->touchMode();
