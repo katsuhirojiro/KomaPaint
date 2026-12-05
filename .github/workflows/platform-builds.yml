@@ -257,6 +257,8 @@ jobs:
             if [[ -f "$file" ]]; then
               info=$(tail -20 "$file" | tr '\n' ' ' | cut -c1-3500)
               echo "::notice title=$file::$info"
+              mode=$(grep 'Android causal test mode=' "$file" | tr '\n' ' ' || true)
+              if [[ -n "$mode" ]]; then echo "::notice title=Mode from $file::$mode"; fi
             fi
           done
       - name: Upload emulator diagnostics on failure
