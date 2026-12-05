@@ -1170,6 +1170,10 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
     // engine reads. An inline copy of these formulae used to live here, and two
     // copies of a brush is how a brush stops matching itself.
     BrushDefinition definition = drawing::digitalDefinition(*document, runtime);
+    // Opt-in comparison route; unsupported and native brushes retain the
+    // established trajectory. The default remains the old renderer.
+    definition.reconstructConsistentCurves = !native &&
+        qEnvironmentVariableIntValue("KOMAPAINT_CAUSAL_CURVES") == 1;
     if (useMaskCallback) {
         definition.pixelMask = &evaluatePixelMask;
         definition.pixelMaskContext = &m_strokeMaskContext;

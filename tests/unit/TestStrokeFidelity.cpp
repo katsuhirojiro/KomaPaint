@@ -765,6 +765,70 @@ static void productionSmallSolidCoverage() {
     }
 }
 
+// Compare the same regularly sampled circle against a dense-input reference
+// through the production document adapter. This is synthetic geometry, not
+// evidence about a physical tablet's input sampling or perceptual quality.
+void consistentCurveComparison() {
+    for (int diameter : {2,4,16}) for (int pressureMode : {0,1,2,3}) {
+        brush::LegacyBrush legacy; legacy.size=diameter; legacy.hardness=100; legacy.spacing=15;
+        legacy.pressureSize=pressureMode==1 ? 100 : 0;
+        legacy.pressureOpacity=pressureMode==2 ? 100 : 0;
+        legacy.pressureFlow=pressureMode==3 ? 100 : 0;
+        auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"arc","Arc"));
+        auto paint=[&](int stride,bool candidate) {
+            auto canvas=std::make_unique<SparseTileStore>(256,256);
+            StrokeRuntime runtime; runtime.color=0xff000000;
+            auto def=drawing::digitalDefinition(*doc,runtime);
+            def.reconstructConsistentCurves=candidate;
+            drawing::DocumentStroke stroke(*canvas,doc,def,42,false);
+            auto sample=[&](int i) { const double a=6.283185307179586*i/128.;
+                InputSample p; p.x=128+80*std::cos(a); p.y=128+80*std::sin(a);
+                p.pressure=pressureMode ? .55+.35*std::sin(a) : 1; p.hasPressure=true; return p; };
+            CHECK(stroke.begin(sample(0)));
+            for(int i=stride;i<128;i+=stride) CHECK(stroke.extend(sample(i)));
+            CHECK(stroke.end(sample(128))); return canvas;
+        };
+        auto reference=paint(1,false), old=paint(8,false), candidate=paint(8,true);
+        long long oldError=0,newError=0;
+        for(int y=0;y<256;++y) for(int x=0;x<256;++x) {
+            const int target=int(reference->pixel({x,y}).value_or(0)>>24);
+            oldError+=std::abs(target-int(old->pixel({x,y}).value_or(0)>>24));
+            newError+=std::abs(target-int(candidate->pixel({x,y}).value_or(0)>>24));
+        }
+        std::printf("consistent-circle size=%d pressure=%d old=%lld candidate=%lld\n",diameter,pressureMode,oldError,newError);
+        CHECK(newError<oldError);
+    }
+}
+
+// The candidate must not modify an isolated sharp turn or authored brushes
+// which do not qualify, even when the comparison flag is enabled.
+void consistentCurveFallbacks() {
+    for(int shape : {0,1,2,3}) {
+        brush::LegacyBrush legacy; legacy.size=16; legacy.spacing=15;
+        legacy.pressureOpacity=0; legacy.pressureSize=0; legacy.pressureFlow=0;
+        if(shape==1) legacy.hardness=35;
+        if(shape==2) legacy.opacity=45;
+        if(shape==3) legacy.tipStyle="textured";
+        auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"fallback","Fallback"));
+        auto paint=[&](bool enabled) {
+            auto pixels=std::make_unique<SparseTileStore>(256,256);
+            StrokeRuntime runtime; runtime.color=0xff000000;
+            auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=enabled;
+            drawing::DocumentStroke stroke(*pixels,doc,def,7,false);
+            std::vector<InputSample> path;
+            if(shape==0) path={{20,20},{80,20},{80,80},{140,80},{140,140}};
+            else for(int i=0;i<=16;++i) { const double a=6.283185307179586*i/16;
+                InputSample p; p.x=128+80*std::cos(a);p.y=128+80*std::sin(a);path.push_back(p); }
+            CHECK(stroke.begin(path.front()));
+            for(std::size_t i=1;i+1<path.size();++i) CHECK(stroke.extend(path[i]));
+            CHECK(stroke.end(path.back())); return pixels;
+        };
+        auto before=paint(false),after=paint(true);
+        for(int y=0;y<256;++y) for(int x=0;x<256;++x)
+            CHECK(before->pixel({x,y})==after->pixel({x,y}));
+    }
+}
+
 // Two half-covered opaque colors have identical per-layer pixel values in
 // both configurations, but their subpixel overlap is different. Averaging
 // first and then compositing cannot recover that correlation. This protects
@@ -802,6 +866,8 @@ int main()
     std::setvbuf(stdout,nullptr,_IONBF,0);
     std::puts("fidelity: start continuous comparison");
     integratedPixelsLoseOverlapCorrelation();
+    consistentCurveComparison();
+    consistentCurveFallbacks();
     continuousCoverageComparison();
     productionSmallSolidCoverage();
     smallCoverageOracle();

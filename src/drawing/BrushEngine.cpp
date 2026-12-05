@@ -927,6 +927,11 @@ bool BrushStroke::extend(InputSample p) {
         !m_brush.pixelMask && m_brush.spacingJitter == 0 &&
         m_brush.blend == brush::ComponentBlend::Normal;
     bool curved = false;
+    double observedTurn = 0;
+    if (m_hasInputDirection && std::isfinite(len) && len > 0 && std::isfinite(previousLen) && previousLen > 0) {
+        const double vx=m_inputDx/previousLen, vy=m_inputDy/previousLen, ux=dx/len, uy=dy/len;
+        observedTurn = std::atan2(vx*uy-vy*ux, vx*ux+vy*uy);
+    }
     if (simpleTip && m_hasInputDirection && std::isfinite(len) &&
         len >= 2.0 && len <= 1024.0 && previousLen >= 2.0 &&
         len / previousLen >= 0.4 && len / previousLen <= 2.5) {
@@ -940,12 +945,38 @@ bool BrushStroke::extend(InputSample p) {
             const double blend = std::min(1.0, 1.5 / (0.148148148148148 * len * std::abs(cross)));
             const double tx = ux + (vx - ux) * blend;
             const double ty = uy + (vy - uy) * blend;
+            // Two consecutive turns of comparable magnitude and direction
+            // support a local circular arc. Isolated corners, turn reversals,
+            // irregular gaps and authored complex tips keep the original path.
+            // The curve passes through the real endpoints; these are geometry
+            // interpolation points, not fabricated input events.
+            const double ratio = std::abs(m_previousTurn) > 1e-6
+                ? std::abs(observedTurn / m_previousTurn) : 0;
+            const bool circular = m_brush.reconstructConsistentCurves &&
+                m_brush.hardness == 1 && m_brush.opacity == 1 && m_brush.flow == 1 &&
+                (m_brush.color >> 24) == 255 && m_brush.taperIn == 0 && m_brush.taperOut == 0 &&
+                m_brush.strokeDelay == 0 && m_brush.speed.master == 0 &&
+                observedTurn * m_previousTurn > 0 && ratio >= .65 && ratio <= 1.5;
+            const double halfTurn = observedTurn * .5;
+            const double tangentScale = circular ? halfTurn / std::sin(halfTurn) : 1.0;
+            const double c = std::cos(halfTurn), sn = std::sin(halfTurn);
+            const double t0x = len * tangentScale * (ux*c + uy*sn);
+            const double t0y = len * tangentScale * (uy*c - ux*sn);
+            const double t1x = len * tangentScale * (ux*c - uy*sn);
+            const double t1y = len * tangentScale * (uy*c + ux*sn);
             constexpr double turn = 6.28318530717958647692;
             for (int i = 1; i <= 4; ++i) {
                 const double t = i / 4.0, h = t * (1.0-t) * (1.0-t);
                 InputSample q = p;
-                q.x = from.x + dx*t + len*(tx-ux)*h;
-                q.y = from.y + dy*t + len*(ty-uy)*h;
+                if (circular) {
+                    const double h10=t*(1-t)*(1-t), h11=t*t*(t-1);
+                    const double chord=t*t*(3-2*t);
+                    q.x=from.x+dx*chord+t0x*h10+t1x*h11;
+                    q.y=from.y+dy*chord+t0y*h10+t1y*h11;
+                } else {
+                    q.x = from.x + dx*t + len*(tx-ux)*h;
+                    q.y = from.y + dy*t + len*(ty-uy)*h;
+                }
                 q.pressure = from.pressure + (p.pressure-from.pressure)*t;
                 q.tiltX = from.tiltX + (p.tiltX-from.tiltX)*t;
                 q.tiltY = from.tiltY + (p.tiltY-from.tiltY)*t;
@@ -968,6 +999,7 @@ bool BrushStroke::extend(InputSample p) {
     if (!curved && !extendLine(p)) return false;
     if (std::isfinite(len) && len > 0) {
         m_inputDx = dx; m_inputDy = dy; m_hasInputDirection = true;
+        m_previousTurn = observedTurn;
     }
     return true;
 }
