@@ -186,6 +186,14 @@ jobs:
           for step in 'Install matched patched Qt Android input (arm64-v8a)' 'Record the packaged APK'; do
             gh api "repos/$REPO/actions/runs/$SOURCE_RUN/jobs?per_page=100" --jq ".jobs[] | select(.name == \"Android arm64-v8a build and APK\" and .conclusion == \"success\") | .steps[] | select(.name == \"$step\" and .conclusion == \"success\") | .name" | grep -q .
           done
+      - name: Detect test-candidate default mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh api "repos/$REPO/actions/runs/$SOURCE_RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android arm64-v8a build and APK" and .conclusion == "success") | .steps[] | select(.name == "Verify test-candidate causal default" and .conclusion == "success") | .name' | grep -q .; then
+            echo 'KOMAPAINT_EXPECT_CAUSAL_DEFAULT=1' >> "$GITHUB_ENV"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: KomaPaint-Android-arm64-v8a
@@ -235,6 +243,8 @@ jobs:
             test-apk-install-result.txt
             test-apk-launch.txt
             test-apk-native-dpr-launch.txt
+            test-apk-causal-default.txt
+            test-apk-causal-rollback.txt
             test-apk-package.txt
             test-apk-emulator-abis.txt
             test-apk-emulator-bridge.txt
@@ -612,6 +622,7 @@ jobs:
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
             -DKOMAPAINT_BUILD_TESTS=OFF \
             -DKOMAPAINT_ANDROID_HISTORY_INPUT=ON \
+            -DKOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT=${{ inputs.android_test_candidate && !inputs.android_release_apk && 'ON' || 'OFF' }} \
             -DKOMAPAINT_ANDROID_ABIS=arm64-v8a \
             -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
           status=${PIPESTATUS[0]}
@@ -619,6 +630,10 @@ jobs:
             echo "::error title=Android configure diagnostics::$(tail -40 configure.log | tr '\n' ' ' | cut -c1-3500)"
             exit "$status"
           fi
+
+      - name: Verify test-candidate causal default
+        if: inputs.android_test_candidate && !inputs.android_release_apk
+        run: grep -q '^KOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT:BOOL=ON$' build-android/CMakeCache.txt
 
       - name: Upload Android configure diagnostics on failure
         if: failure()
@@ -801,6 +816,7 @@ jobs:
             -DKOMAPAINT_BUILD_TESTS=OFF \
             -DKOMAPAINT_ANDROID_HISTORY_INPUT=${{ inputs.android_input_emulator_only && 'ON' || 'OFF' }} \
             -DKOMAPAINT_ANDROID_INPUT_SELFTEST=${{ inputs.android_input_emulator_only && 'ON' || 'OFF' }} \
+            -DKOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT=${{ inputs.android_input_emulator_only && 'ON' || 'OFF' }} \
             -DKOMAPAINT_ANDROID_ABIS=x86_64 \
             -DANDROID_NDK="$ANDROID_NDK_ROOT" 2>&1 | tee configure.log
           status=${PIPESTATUS[0]}

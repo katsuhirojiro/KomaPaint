@@ -43,6 +43,9 @@ if(ANDROID)
     if(KOMAPAINT_ANDROID_HISTORY_INPUT)
         target_compile_definitions(komapaint PRIVATE KOMAPAINT_ANDROID_HISTORY_INPUT=1)
     endif()
+    if(KOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT)
+        target_compile_definitions(komapaint PRIVATE KOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT=1)
+    endif()
     # The UI is compiled into the executable through resources/qml.qrc, so
     # androiddeployqt has no QML files to scan unless told where the sources
     # are. Without this the APK ships QtQuick.Controls' libraries but not its

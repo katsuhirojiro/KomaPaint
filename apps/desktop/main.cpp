@@ -150,6 +150,14 @@ int main(int argc, char* argv[])
 
     qInfo("[KomaPaint] main(): entry");
 
+#if defined(Q_OS_ANDROID) && defined(KOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT)
+    // Physical-test APK only: normal launcher enables the candidate. An
+    // explicit 0 still selects the previous path for controlled comparisons.
+    if (!qEnvironmentVariableIsSet("KOMAPAINT_CAUSAL_CURVES"))
+        qputenv("KOMAPAINT_CAUSAL_CURVES", QByteArrayLiteral("1"));
+    qInfo("[KomaPaint] Android causal test mode=%d", qEnvironmentVariableIntValue("KOMAPAINT_CAUSAL_CURVES"));
+#endif
+
     const int headless = runHeadlessIfRequested(argc, argv);
     if (headless != -1) return headless;
 

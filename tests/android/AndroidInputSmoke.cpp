@@ -176,6 +176,10 @@ static QString verifyCausalCurveViewport()
 QString verifyAndroidMotionHistory(QQuickWindow* window, CanvasViewport* canvas)
 {
     if (!window || !canvas || !canvas->document()) return QStringLiteral("Missing Android test canvas");
+#if defined(KOMAPAINT_ANDROID_TEST_CAUSAL_DEFAULT)
+    if (qEnvironmentVariableIntValue("KOMAPAINT_CAUSAL_CURVES") != 1)
+        return QStringLiteral("Android test candidate did not enable causal curves on normal launch");
+#endif
     if (const QString failure=verifySmallSolidViewport(); !failure.isEmpty()) return failure;
     if (const QString failure=verifyCausalCurveViewport(); !failure.isEmpty()) return failure;
     auto* settings = qobject_cast<input::TabletInputSettings*>(canvas->inputSettings());
