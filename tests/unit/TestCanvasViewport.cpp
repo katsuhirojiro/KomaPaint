@@ -490,7 +490,7 @@ void TestCanvasViewport::adaptiveCurveViewportComparison()
             if(hadAdaptive) qputenv("KOMAPAINT_ADAPTIVE_CURVES",adaptive); else qunsetenv("KOMAPAINT_ADAPTIVE_CURVES");
         }
     } env;
-    for(auto type : {input::PointerType::Touch,input::PointerType::Pen}) {
+    for(int sparseStride : {8,16}) for(auto type : {input::PointerType::Touch,input::PointerType::Pen}) {
         auto paint=[&](int stride, bool causal, bool adaptive, QImage& frame, std::vector<quint8>& alpha) {
             qputenv("KOMAPAINT_CAUSAL_CURVES",causal ? "1" : "0");
             qputenv("KOMAPAINT_ADAPTIVE_CURVES",adaptive ? "1" : "0");
@@ -522,8 +522,8 @@ void TestCanvasViewport::adaptiveCurveViewportComparison()
         };
         QImage reference,fixed,adaptive; std::vector<quint8> ref,four,refined;
         QVERIFY(paint(1,false,false,reference,ref));
-        QVERIFY(paint(8,true,false,fixed,four));
-        QVERIFY(paint(8,true,true,adaptive,refined));
+        QVERIFY(paint(sparseStride,true,false,fixed,four));
+        QVERIFY(paint(sparseStride,true,true,adaptive,refined));
         qint64 fixedDoc=0,adaptiveDoc=0,fixedScreen=0,adaptiveScreen=0;
         QCOMPARE(ref.size(),four.size()); QCOMPARE(ref.size(),refined.size());
         for(std::size_t i=0;i<ref.size();++i) {
@@ -537,9 +537,10 @@ void TestCanvasViewport::adaptiveCurveViewportComparison()
             adaptiveScreen+=std::abs(a-qRed(adaptive.pixel(x,y)));
         }
         qInfo() << "MEASURE adaptive_curve_viewport" << (type==input::PointerType::Pen ? "stylus" : "finger")
-                << "fixed_doc" << fixedDoc << "adaptive_doc" << adaptiveDoc
+                << "stride" << sparseStride << "fixed_doc" << fixedDoc << "adaptive_doc" << adaptiveDoc
                 << "fixed_screen" << fixedScreen << "adaptive_screen" << adaptiveScreen;
-        QVERIFY(adaptiveDoc<fixedDoc);
+        if(sparseStride==16) QVERIFY(adaptiveDoc<fixedDoc);
+        else QCOMPARE(adaptiveDoc,fixedDoc);
     }
 }
 
