@@ -404,6 +404,12 @@ PointerSample PointerStrokeArbiter::normalize(const RawPointerEvent& raw,
     out.inProximity = raw.inProximity;
     out.synthesizedMouse = raw.synthesizedMouse;
     out.capabilities = raw.capabilities;
+    out.invalidPressureReading = raw.capabilities.hasPressure && !std::isfinite(raw.pressure);
+    out.invalidTiltReading = raw.capabilities.hasTilt &&
+        (!std::isfinite(raw.tiltX) || !std::isfinite(raw.tiltY));
+    out.invalidRotationReading = raw.capabilities.hasRotation && !std::isfinite(raw.rotationDegrees);
+    out.invalidTangentialPressureReading = raw.capabilities.hasTangentialPressure &&
+        !std::isfinite(raw.tangentialPressure);
 
     out.rawPressure = raw.capabilities.hasPressure && std::isfinite(raw.pressure)
         ? clamp01(raw.pressure)

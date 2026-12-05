@@ -927,10 +927,10 @@ void CanvasViewport::updateCursorState(const input::PointerSample& sample, bool 
     const bool tiltEnabled = !m_inputSettings || m_inputSettings->tiltCursorEnabled();
     const bool nextVisible = visible && hoverEnabled;
     const QPointF nextPos(sample.viewX, sample.viewY);
-    const qreal nextTiltX = tiltEnabled && sample.capabilities.hasTilt ? sample.tiltX : 0.0;
-    const qreal nextTiltY = tiltEnabled && sample.capabilities.hasTilt ? sample.tiltY : 0.0;
-    const qreal nextRot = sample.capabilities.hasRotation ? sample.rotationRadians * (180.0 / kPi) : 0.0;
-    const bool nextHasTilt = tiltEnabled && sample.capabilities.hasTilt;
+    const qreal nextTiltX = tiltEnabled && sample.tiltAvailable() ? sample.tiltX : 0.0;
+    const qreal nextTiltY = tiltEnabled && sample.tiltAvailable() ? sample.tiltY : 0.0;
+    const qreal nextRot = sample.rotationAvailable() ? sample.rotationRadians * (180.0 / kPi) : 0.0;
+    const bool nextHasTilt = tiltEnabled && sample.tiltAvailable();
     const bool nextEraser = sample.eraserActive;
     const bool nextProx = sample.inProximity;
 
@@ -1130,8 +1130,8 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
             const material::BrushInput mInput{
                 sample.pressure,
                 sample.speedNormalized,
-                sample.capabilities.hasTilt ? sample.tiltMagnitude : 0.0,
-                sample.capabilities.hasRotation ? sample.rotationRadians : 0.0
+                sample.tiltAvailable() ? sample.tiltMagnitude : 0.0,
+                sample.rotationAvailable() ? sample.rotationRadians : 0.0
             };
             if (!m_materialStroke->begin({sample.docX, sample.docY, mInput})) {
                 const auto reason = m_materialStroke->failureReason();
@@ -1280,8 +1280,8 @@ void CanvasViewport::endStrokeSample(const input::PointerSample& sample)
     const bool ok = materialStroke
         ? m_materialStroke->end({sample.docX, sample.docY,
             {sample.pressure, sample.speedNormalized,
-             sample.capabilities.hasTilt ? sample.tiltMagnitude : 0.0,
-             sample.capabilities.hasRotation ? sample.rotationRadians : 0.0}})
+             sample.tiltAvailable() ? sample.tiltMagnitude : 0.0,
+             sample.rotationAvailable() ? sample.rotationRadians : 0.0}})
         : m_stroke->end(endSample);
     const auto reason = materialStroke ? m_materialStroke->failureReason() : m_stroke->failureReason();
     const auto tileBytes = materialStroke ? m_strokeLayer->materialTiles().allocatedBytes()

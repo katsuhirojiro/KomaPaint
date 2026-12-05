@@ -20,9 +20,9 @@ public:
     static InputSample brushSample(const input::PointerSample& sample) noexcept {
         return {sample.docX, sample.docY, sample.pressure,
                 sample.tiltX, sample.tiltY, sample.rotationRadians,
-                sample.tangentialPressure, sample.capabilities.hasTilt,
-                sample.capabilities.hasRotation, sample.speedNormalized,
-                sample.capabilities.hasPressure};
+                sample.tangentialPressure, sample.tiltAvailable(),
+                sample.rotationAvailable(), sample.speedNormalized,
+                sample.pressureAvailable()};
     }
 
     CanonicalStrokeSample begin(const input::PointerSample& sample, int strength,

@@ -155,7 +155,22 @@ struct PointerSample {
     bool hovering = false;
     bool inProximity = false;
     bool synthesizedMouse = false;
+    // Device capability is not proof that an individual reading is valid.
+    // These flags distinguish a non-finite reading from a genuine zero while
+    // retaining the unchanged device capabilities for diagnostics. Defaults
+    // preserve manually constructed samples from existing callers.
+    bool invalidPressureReading = false;
+    bool invalidTiltReading = false;
+    bool invalidRotationReading = false;
+    bool invalidTangentialPressureReading = false;
     PointerCapabilities capabilities{};
+
+    bool pressureAvailable() const noexcept { return capabilities.hasPressure && !invalidPressureReading; }
+    bool tiltAvailable() const noexcept { return capabilities.hasTilt && !invalidTiltReading; }
+    bool rotationAvailable() const noexcept { return capabilities.hasRotation && !invalidRotationReading; }
+    bool tangentialPressureAvailable() const noexcept {
+        return capabilities.hasTangentialPressure && !invalidTangentialPressureReading;
+    }
 };
 
 struct PressureCalibration {

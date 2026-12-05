@@ -1,6 +1,7 @@
 #include "canvas/SparseTileStore.h"
 #include "drawing/BrushEngine.h"
 #include "drawing/StrokeStabilizer.h"
+#include "drawing/StrokeInputPipeline.h"
 #include "input/PointerInput.h"
 #include "material/MaterialEngine.h"
 #include "material/MaterialTileStore.h"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 using namespace komapaint;
@@ -164,6 +166,47 @@ void testCapabilityDetectionAndNoFabrication()
     const auto resMouse = arbiter.process(mouse, 10.0, 20.0);
     CHECK(resMouse.decision == ArbiterDecision::Accept);
     CHECK(std::abs(resMouse.sample.pressure - 1.0) < 1e-6);
+}
+
+void testInvalidSensorReadingsKeepDeviceCapability()
+{
+    PointerStrokeArbiter arbiter;
+    auto raw = makePenEvent(PointerPhase::Down, 12.25, 15.75, .6, 100*kMs,
+                            InputBackend::WindowsInk, true, 0, 0, true, 0);
+    raw.capabilities.hasTangentialPressure = true;
+    auto good = arbiter.process(raw, raw.viewX, raw.viewY);
+    CHECK(good.decision == ArbiterDecision::Accept);
+    CHECK(good.sample.pressureAvailable() && good.sample.tiltAvailable());
+    CHECK(good.sample.rotationAvailable() && good.sample.tangentialPressureAvailable());
+    StrokeInputPipeline pipeline;
+    auto first = pipeline.begin(good.sample, 30);
+    CHECK(first.brush.hasPressure && first.brush.hasTilt && first.brush.hasRotation);
+
+    raw.phase = PointerPhase::Move; raw.timestampNs += 8*kMs; raw.viewX += 2;
+    raw.pressure = std::numeric_limits<double>::quiet_NaN();
+    raw.tiltX = std::numeric_limits<double>::infinity();
+    raw.rotationDegrees = std::numeric_limits<double>::quiet_NaN();
+    raw.tangentialPressure = std::numeric_limits<double>::infinity();
+    auto bad = arbiter.process(raw, raw.viewX, raw.viewY);
+    CHECK(bad.decision == ArbiterDecision::Accept && bad.shouldExtendStroke);
+    CHECK(bad.sample.capabilities.hasPressure && bad.sample.capabilities.hasTilt);
+    CHECK(bad.sample.capabilities.hasRotation && bad.sample.capabilities.hasTangentialPressure);
+    CHECK(!bad.sample.pressureAvailable() && !bad.sample.tiltAvailable());
+    CHECK(!bad.sample.rotationAvailable() && !bad.sample.tangentialPressureAvailable());
+    CHECK(std::abs(bad.sample.pressure - .5) < 1e-6);
+    auto filtered = pipeline.move(bad.sample);
+    CHECK(!filtered.brush.hasPressure && !filtered.brush.hasTilt && !filtered.brush.hasRotation);
+    CHECK(std::isfinite(filtered.brush.x) && std::isfinite(filtered.brush.pressure));
+    CHECK(filtered.source.invalidTangentialPressureReading);
+
+    raw.timestampNs += 8*kMs; raw.viewX += 2;
+    raw.pressure=.4; raw.tiltX=0; raw.tiltY=0; raw.rotationDegrees=0; raw.tangentialPressure=0;
+    auto recovered = arbiter.process(raw, raw.viewX, raw.viewY);
+    CHECK(recovered.sample.pressureAvailable() && recovered.sample.tiltAvailable());
+    CHECK(recovered.sample.rotationAvailable() && recovered.sample.tangentialPressureAvailable());
+    auto next = pipeline.move(recovered.sample);
+    CHECK(next.brush.hasPressure && next.brush.hasTilt && next.brush.hasRotation);
+    CHECK(next.brush.tiltX == 0 && next.brush.rotationRadians == 0);
 }
 
 void testPressureCalibrationAndCurves()
@@ -436,6 +479,7 @@ int main()
 {
     testGestureClockAndMouseIsolation();
     testCapabilityDetectionAndNoFabrication();
+    testInvalidSensorReadingsKeepDeviceCapability();
     testSourceTimestampProvenance();
     testPressureCalibrationAndCurves();
     testDuplicateProtocolAndSynthesizedMouseSuppression();
