@@ -834,10 +834,43 @@ void consistentCurveDifficultPaths() {
     }
 }
 
+// Large-loop replay approximates the scale in the reported 5000 x 3300
+// canvas. Dense and sparse modes use identical geometry and brush settings;
+// this is synthetic, not captured physical device input.
+void largeIrregularLoopComparison() {
+    for (int diameter : {2, 16, 64}) for (bool irregular : {false, true}) {
+        brush::LegacyBrush legacy; legacy.size=diameter; legacy.hardness=100; legacy.spacing=15;
+        legacy.pressureSize=0; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+        auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"large-loop","Large loop"));
+        auto point=[](int i) { double a=6.283185307179586*i/512.; InputSample p;
+            p.x=1100+900*std::cos(a); p.y=1100+750*std::sin(a); return p; };
+        auto paint=[&](int mode) {
+            auto canvas=std::make_unique<SparseTileStore>(5000,3300);
+            StrokeRuntime runtime; runtime.color=0xff000000;
+            auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=mode==2;
+            drawing::DocumentStroke stroke(*canvas,doc,def,42,false); CHECK(stroke.begin(point(0)));
+            int i=0,k=0; auto start=std::chrono::steady_clock::now();
+            while(i<512) { i=std::min(512,i+(mode==0 ? 1 : (irregular ? ((k++%2) ? 24 : 8) : 16)));
+                if(i==512) CHECK(stroke.end(point(i))); else CHECK(stroke.extend(point(i))); }
+            auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+            return std::make_pair(std::move(canvas),us);
+        };
+        auto ref=paint(0),old=paint(1),candidate=paint(2); long long oldError=0,newError=0;
+        for(int y=300;y<1900;++y) for(int x=150;x<2050;++x) {
+            const int a=int(ref.first->pixel({x,y}).value_or(0)>>24);
+            oldError+=std::abs(a-int(old.first->pixel({x,y}).value_or(0)>>24));
+            newError+=std::abs(a-int(candidate.first->pixel({x,y}).value_or(0)>>24));
+        }
+        std::printf("large-loop size=%d irregular=%d old=%lld candidate=%lld sparse-us=%lld candidate-us=%lld\n",
+            diameter,int(irregular),oldError,newError,(long long)old.second,(long long)candidate.second);
+        if (diameter >= 16) CHECK(newError < oldError);
+    }
+}
+
 // The candidate must not modify an isolated sharp turn or authored brushes
 // which do not qualify, even when the comparison flag is enabled.
 void consistentCurveFallbacks() {
-    for(int shape : {0,1,2,3}) {
+    for(int shape : {0,1,2,3,4}) {
         brush::LegacyBrush legacy; legacy.size=16; legacy.spacing=15;
         legacy.pressureOpacity=0; legacy.pressureSize=0; legacy.pressureFlow=0;
         if(shape==1) legacy.hardness=35;
@@ -851,6 +884,7 @@ void consistentCurveFallbacks() {
             drawing::DocumentStroke stroke(*pixels,doc,def,7,false);
             std::vector<InputSample> path;
             if(shape==0) path={{20,20},{80,20},{80,80},{140,80},{140,140}};
+            else if(shape==4) path={{10,20},{30,20},{90,20},{90,40},{90,100},{70,100},{10,100}};
             else for(int i=0;i<=16;++i) { const double a=6.283185307179586*i/16;
                 InputSample p; p.x=128+80*std::cos(a);p.y=128+80*std::sin(a);path.push_back(p); }
             CHECK(stroke.begin(path.front()));
@@ -902,6 +936,7 @@ int main()
     integratedPixelsLoseOverlapCorrelation();
     consistentCurveComparison();
     consistentCurveDifficultPaths();
+    largeIrregularLoopComparison();
     consistentCurveFallbacks();
     continuousCoverageComparison();
     productionSmallSolidCoverage();

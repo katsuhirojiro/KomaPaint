@@ -936,7 +936,8 @@ bool BrushStroke::extend(InputSample p) {
     }
     if (simpleTip && m_hasInputDirection && std::isfinite(len) &&
         len >= 2.0 && len <= 1024.0 && previousLen >= 2.0 &&
-        len / previousLen >= 0.4 && len / previousLen <= 2.5) {
+        len / previousLen >= (m_brush.reconstructConsistentCurves ? 0.25 : 0.4) &&
+        len / previousLen <= (m_brush.reconstructConsistentCurves ? 4.0 : 2.5)) {
         const double ux = dx / len, uy = dy / len;
         const double vx = m_inputDx / previousLen, vy = m_inputDy / previousLen;
         const double dot = ux * vx + uy * vy;
@@ -961,7 +962,10 @@ bool BrushStroke::extend(InputSample p) {
                 observedTurn * m_previousTurn > 0 && ratio >= .65 && ratio <= 1.5;
             double t0x=0, t0y=0, t1x=0, t1y=0;
             if (circular) {
-                const double halfTurn = observedTurn * .5;
+                // The turn is measured between chord directions at their
+                // midpoints, not over the current chord. Account for uneven
+                // delivery intervals when estimating that chord's arc angle.
+                const double halfTurn = observedTurn * len / (len + previousLen);
                 // Do not infer a large arc across a sparse ambiguous gap. This
                 // bounds the interpolated deflection, not the artist's size or
                 // input coordinates; in that case the previous path is used.
@@ -974,36 +978,42 @@ bool BrushStroke::extend(InputSample p) {
                     t1x=len*tangentScale*(ux*c-uy*sn); t1y=len*tangentScale*(uy*c+ux*sn);
                 }
             }
-            constexpr double turn = 6.28318530717958647692;
-            for (int i = 1; i <= 4; ++i) {
-                const double t = i / 4.0, h = t * (1.0-t) * (1.0-t);
-                InputSample q = p;
-                if (circular) {
-                    const double h10=t*(1-t)*(1-t), h11=t*t*(t-1);
-                    const double chord=t*t*(3-2*t);
-                    q.x=from.x+dx*chord+t0x*h10+t1x*h11;
-                    q.y=from.y+dy*chord+t0y*h10+t1y*h11;
-                } else {
-                    q.x = from.x + dx*t + len*(tx-ux)*h;
-                    q.y = from.y + dy*t + len*(ty-uy)*h;
+            // Uneven intervals outside the legacy bounds are only reconstructed
+            // when a consistent arc passed all conservative eligibility checks.
+            // Otherwise preserve the old straight segment (including authored
+            // soft/translucent brushes and ambiguous corners).
+            if (circular || (len / previousLen >= 0.4 && len / previousLen <= 2.5)) {
+                constexpr double turn = 6.28318530717958647692;
+                for (int i = 1; i <= 4; ++i) {
+                    const double t = i / 4.0, h = t * (1.0-t) * (1.0-t);
+                    InputSample q = p;
+                    if (circular) {
+                        const double h10=t*(1-t)*(1-t), h11=t*t*(t-1);
+                        const double chord=t*t*(3-2*t);
+                        q.x=from.x+dx*chord+t0x*h10+t1x*h11;
+                        q.y=from.y+dy*chord+t0y*h10+t1y*h11;
+                    } else {
+                        q.x = from.x + dx*t + len*(tx-ux)*h;
+                        q.y = from.y + dy*t + len*(ty-uy)*h;
+                    }
+                    q.pressure = from.pressure + (p.pressure-from.pressure)*t;
+                    q.tiltX = from.tiltX + (p.tiltX-from.tiltX)*t;
+                    q.tiltY = from.tiltY + (p.tiltY-from.tiltY)*t;
+                    q.tangentialPressure = from.tangentialPressure + (p.tangentialPressure-from.tangentialPressure)*t;
+                    q.speed = from.speed + (p.speed-from.speed)*t;
+                    q.hasPressure = from.hasPressure && p.hasPressure;
+                    q.hasTilt = from.hasTilt || p.hasTilt;
+                    q.hasRotation = from.hasRotation || p.hasRotation;
+                    if (from.hasRotation && p.hasRotation && std::isfinite(from.rotationRadians) && std::isfinite(p.rotationRadians)) {
+                        const double a = std::remainder(from.rotationRadians, turn);
+                        const double b = std::remainder(p.rotationRadians, turn);
+                        q.rotationRadians = a + std::remainder(b-a, turn)*t;
+                    } else q.rotationRadians = p.hasRotation ? p.rotationRadians : from.rotationRadians;
+                    if (i == 4) q = p; // retain endpoint capability transitions exactly
+                    if (!extendLine(q)) return false;
                 }
-                q.pressure = from.pressure + (p.pressure-from.pressure)*t;
-                q.tiltX = from.tiltX + (p.tiltX-from.tiltX)*t;
-                q.tiltY = from.tiltY + (p.tiltY-from.tiltY)*t;
-                q.tangentialPressure = from.tangentialPressure + (p.tangentialPressure-from.tangentialPressure)*t;
-                q.speed = from.speed + (p.speed-from.speed)*t;
-                q.hasPressure = from.hasPressure && p.hasPressure;
-                q.hasTilt = from.hasTilt || p.hasTilt;
-                q.hasRotation = from.hasRotation || p.hasRotation;
-                if (from.hasRotation && p.hasRotation && std::isfinite(from.rotationRadians) && std::isfinite(p.rotationRadians)) {
-                    const double a = std::remainder(from.rotationRadians, turn);
-                    const double b = std::remainder(p.rotationRadians, turn);
-                    q.rotationRadians = a + std::remainder(b-a, turn)*t;
-                } else q.rotationRadians = p.hasRotation ? p.rotationRadians : from.rotationRadians;
-                if (i == 4) q = p; // retain endpoint capability transitions exactly
-                if (!extendLine(q)) return false;
+                curved = true;
             }
-            curved = true;
         }
     }
     if (!curved && !extendLine(p)) return false;
