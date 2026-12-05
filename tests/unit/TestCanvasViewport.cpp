@@ -391,12 +391,13 @@ void TestCanvasViewport::causalCurveViewport()
         bool present=qEnvironmentVariableIsSet("KOMAPAINT_CAUSAL_CURVES");
         ~Env() { if(present) qputenv("KOMAPAINT_CAUSAL_CURVES",old); else qunsetenv("KOMAPAINT_CAUSAL_CURVES"); } } env;
     QTemporaryDir temp; QVERIFY(temp.isValid());
-    for(int zoom : {42,100,175,300}) for(auto pointerType : {input::PointerType::Touch,input::PointerType::Pen}) {
+    for(int zoom : {26,42,100,175,300}) for(auto pointerType : {input::PointerType::Touch,input::PointerType::Pen}) {
         auto paint=[&](int stride, bool candidate, QImage& frame, std::vector<std::uint32_t>& pixels) -> bool {
             if(candidate) qputenv("KOMAPAINT_CAUSAL_CURVES","1"); else qunsetenv("KOMAPAINT_CAUSAL_CURVES");
             CanvasDocument doc; doc.setSize(QSize(256,256)); doc.setTransparentBackground(false);
             UndoStack history; CanvasViewport view; view.setWidth(800); view.setHeight(800);
             view.setHistory(&history); view.setDocument(&doc); view.setZoom(zoom);
+            if(zoom==26) view.setViewRotation(11);
             if(zoom==42) view.setViewRotation(3);
             view.refreshNow();
             BrushSettings brush; brush.setSize(16); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
