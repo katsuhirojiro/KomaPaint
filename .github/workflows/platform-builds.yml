@@ -250,6 +250,15 @@ jobs:
             test-apk-emulator-bridge.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Summarize signed test emulator failure
+        if: failure()
+        run: |
+          for file in test-apk-install.txt test-apk-launch.txt test-apk-install-result.txt test-apk-causal-default.txt test-apk-causal-rollback.txt test-apk-crash.log; do
+            if [[ -f "$file" ]]; then
+              info=$(tail -20 "$file" | tr '\n' ' ' | cut -c1-3500)
+              echo "::notice title=$file::$info"
+            fi
+          done
       - name: Upload emulator diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
