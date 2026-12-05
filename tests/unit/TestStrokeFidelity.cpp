@@ -905,6 +905,30 @@ void adaptiveCurveReplayTiming() {
     }
 }
 
+// A regularly turning polygon can look locally like a sampled circle. The
+// small-brush candidate's deviation guard must preserve these real corners.
+void smallPolygonCornerGuard() {
+    brush::LegacyBrush legacy; legacy.size=2; legacy.hardness=100; legacy.spacing=15;
+    legacy.pressureSize=0; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+    auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"polygon","Polygon"));
+    auto paint=[&](bool candidate) {
+        auto out=std::make_unique<SparseTileStore>(512,512); StrokeRuntime runtime;
+        auto def=drawing::digitalDefinition(*doc,runtime);
+        def.reconstructConsistentCurves=candidate; def.adaptiveCurveSubdivision=candidate;
+        drawing::DocumentStroke stroke(*out,doc,def,1,false);
+        auto point=[](int i) { const double a=6.283185307179586*i/12.; InputSample p;
+            p.x=256+120*std::cos(a); p.y=256+120*std::sin(a); return p; };
+        CHECK(stroke.begin(point(0)));
+        for(int i=1;i<12;++i) CHECK(stroke.extend(point(i)));
+        CHECK(stroke.end(point(12))); return out;
+    };
+    auto old=paint(false),candidate=paint(true); int changed=0;
+    for(int y=100;y<412;++y) for(int x=100;x<412;++x)
+        changed += old->pixel({x,y}).value_or(0)!=candidate->pixel({x,y}).value_or(0);
+    std::printf("small-polygon corner pixel changes=%d\n",changed);
+    CHECK(changed==0);
+}
+
 // The candidate must not modify an isolated sharp turn or authored brushes
 // which do not qualify, even when the comparison flag is enabled.
 void consistentCurveFallbacks() {
@@ -977,6 +1001,7 @@ int main()
     consistentCurveDifficultPaths();
     largeIrregularLoopComparison();
     adaptiveCurveReplayTiming();
+    smallPolygonCornerGuard();
     consistentCurveFallbacks();
     continuousCoverageComparison();
     productionSmallSolidCoverage();
