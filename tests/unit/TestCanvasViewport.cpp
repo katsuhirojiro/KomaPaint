@@ -391,7 +391,7 @@ void TestCanvasViewport::causalCurveViewport()
         bool present=qEnvironmentVariableIsSet("KOMAPAINT_CAUSAL_CURVES");
         ~Env() { if(present) qputenv("KOMAPAINT_CAUSAL_CURVES",old); else qunsetenv("KOMAPAINT_CAUSAL_CURVES"); } } env;
     QTemporaryDir temp; QVERIFY(temp.isValid());
-    for(int zoom : {42,100,175,300}) {
+    for(int zoom : {42,100,175,300}) for(auto pointerType : {input::PointerType::Touch,input::PointerType::Pen}) {
         auto paint=[&](int stride, bool candidate, QImage& frame, std::vector<std::uint32_t>& pixels) -> bool {
             if(candidate) qputenv("KOMAPAINT_CAUSAL_CURVES","1"); else qunsetenv("KOMAPAINT_CAUSAL_CURVES");
             CanvasDocument doc; doc.setSize(QSize(256,256)); doc.setTransparentBackground(false);
@@ -400,17 +400,33 @@ void TestCanvasViewport::causalCurveViewport()
             if(zoom==42) view.setViewRotation(3);
             view.refreshNow();
             BrushSettings brush; brush.setSize(16); brush.setHardness(100); brush.setOpacity(100); brush.setFlow(100);
-            brush.setPressureSize(0); brush.setPressureOpacity(0); brush.setPressureFlow(0);
+            brush.setPressureSize(pointerType==input::PointerType::Pen ? 100 : 0);
+            brush.setPressureOpacity(pointerType==input::PointerType::Pen ? 100 : 0);
+            brush.setPressureFlow(0);
+            view.setBrushSettings(&brush); view.setActiveTool(QStringLiteral("brush"));
+            auto config=view.pointerArbiter().config(); config.touchMode=input::TouchCanvasMode::AllowAll;
+            view.pointerArbiter().setConfig(config);
             auto position=[&](int i) { const double angle=6.283185307179586*i/128.;
                 return view.documentToViewport(128+80*std::cos(angle),128+80*std::sin(angle)); };
-            auto p=position(0); if(!view.beginStroke(p.x(),p.y(),1,&brush,Qt::black)) return false;
-            for(int i=stride;i<128;i+=stride) { p=position(i); view.continueStroke(p.x(),p.y(),1); }
-            p=position(128); view.endStroke(p.x(),p.y(),1); view.refreshNow();
+            input::RawPointerEvent raw; raw.deviceId=1; raw.pointerId=1; raw.pointerType=pointerType;
+            raw.backend=pointerType==input::PointerType::Pen ? input::InputBackend::AndroidStylus : input::InputBackend::QtNative;
+            raw.capabilities.hasPressure=pointerType==input::PointerType::Pen;
+            auto send=[&](int i,input::PointerPhase phase) {
+                const auto p=position(i); raw.viewX=p.x(); raw.viewY=p.y(); raw.phase=phase;
+                raw.timestampNs=1000000000ULL+quint64(i)*10000000ULL;
+                raw.pressure=raw.capabilities.hasPressure ? .6+.3*std::sin(6.283185307179586*i/128.) : 1;
+                raw.buttons=phase==input::PointerPhase::Up ? input::NoButton : input::PrimaryButton;
+                view.injectRawPointerEvent(raw);
+            };
+            send(0,input::PointerPhase::Down);
+            if(!view.pointerArbiter().strokeActive()) return false;
+            for(int i=stride;i<128;i+=stride) send(i,input::PointerPhase::Move);
+            send(128,input::PointerPhase::Up); view.refreshNow();
             if(!history.canUndo()) return false;
             auto* layer=doc.layers()->layerAt(0);
             for(int y=0;y<256;++y) for(int x=0;x<256;++x) pixels.push_back(layer->tiles().pixel({x,y}).value_or(0));
             frame=view.frameSnapshot();
-            if(candidate && zoom==42) {
+            if(candidate && zoom==42 && pointerType==input::PointerType::Touch) {
                 history.undo();
                 for(int y=0;y<256;++y) for(int x=0;x<256;++x) if(layer->tiles().pixel({x,y}).value_or(0)!=0) return false;
                 history.redo();
@@ -441,7 +457,8 @@ void TestCanvasViewport::causalCurveViewport()
             const int a=qRed(ref.pixel(x,y));
             oldScreen+=std::abs(a-qRed(old.pixel(x,y))); newScreen+=std::abs(a-qRed(candidate.pixel(x,y)));
         }
-        qInfo() << "MEASURE causal_curve_viewport" << "zoom" << zoom << "old_doc" << oldDoc << "new_doc" << newDoc
+        qInfo() << "MEASURE causal_curve_viewport" << "zoom" << zoom
+                << "input" << (pointerType==input::PointerType::Pen ? "stylus" : "finger") << "old_doc" << oldDoc << "new_doc" << newDoc
                 << "old_screen" << oldScreen << "new_screen" << newScreen;
         QVERIFY(newDoc<oldDoc); QVERIFY(newScreen<oldScreen);
     }

@@ -800,6 +800,40 @@ void consistentCurveComparison() {
     }
 }
 
+// Wider comparison against the same dense sampled trajectories. Jagged or
+// genuinely polygonal input can be ambiguous; record both improvements and
+// regressions rather than assuming curve inference always helps.
+void consistentCurveDifficultPaths() {
+    for(int shape=0;shape<4;++shape) for(bool irregular : {false,true}) {
+        brush::LegacyBrush legacy; legacy.size=16; legacy.hardness=100; legacy.spacing=15;
+        legacy.pressureSize=0; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+        auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"path","Path"));
+        auto point=[&](int i) { double t=i/192.0; InputSample p;
+            if(shape==0) { double a=t*12.566370614359172, r=15+75*t; p.x=128+r*std::cos(a); p.y=128+r*std::sin(a); }
+            if(shape==1) { p.x=20+215*t; p.y=128+55*std::sin(6.283185307179586*t); }
+            if(shape==2) { p.x=20+215*t; p.y=128+55*std::sin(25.132741228718345*t); }
+            if(shape==3) { p.x=20+215*t; p.y=128+60*std::abs(2*std::fmod(t*3,1.0)-1); }
+            return p; };
+        auto paint=[&](int mode) {
+            auto canvas=std::make_unique<SparseTileStore>(256,256);
+            StrokeRuntime runtime; runtime.color=0xff000000;
+            auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=mode==2;
+            drawing::DocumentStroke stroke(*canvas,doc,def,42,false); CHECK(stroke.begin(point(0)));
+            int i=0,k=0;
+            while(i<192) { i=std::min(192,i+(mode==0?1:(irregular ? ((k++%2) ? 11 : 5) : 8)));
+                if(i==192) CHECK(stroke.end(point(i))); else CHECK(stroke.extend(point(i))); }
+            return canvas;
+        };
+        auto ref=paint(0),old=paint(1),now=paint(2); long long oldError=0,newError=0;
+        for(int y=0;y<256;++y) for(int x=0;x<256;++x) {
+            int a=int(ref->pixel({x,y}).value_or(0)>>24);
+            oldError+=std::abs(a-int(old->pixel({x,y}).value_or(0)>>24));
+            newError+=std::abs(a-int(now->pixel({x,y}).value_or(0)>>24));
+        }
+        std::printf("consistent-difficult shape=%d irregular=%d old=%lld candidate=%lld\n",shape,irregular,oldError,newError);
+    }
+}
+
 // The candidate must not modify an isolated sharp turn or authored brushes
 // which do not qualify, even when the comparison flag is enabled.
 void consistentCurveFallbacks() {
@@ -867,6 +901,7 @@ int main()
     std::puts("fidelity: start continuous comparison");
     integratedPixelsLoseOverlapCorrelation();
     consistentCurveComparison();
+    consistentCurveDifficultPaths();
     consistentCurveFallbacks();
     continuousCoverageComparison();
     productionSmallSolidCoverage();
