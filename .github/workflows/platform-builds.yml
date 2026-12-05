@@ -135,6 +135,9 @@ jobs:
             "build/tests/bin/$test" "${args[@]}" 2>&1 | tee targeted-test.log
             test_status=${PIPESTATUS[0]}
             set -e
+            if [ "$test" = test_canvas_viewport ]; then
+              echo "::notice title=Adaptive viewport comparison::$(grep 'MEASURE adaptive_curve_viewport\|FAIL!\|Loc:' targeted-test.log | tr '\n' ' ' | cut -c1-3500)"
+            fi
             if [ "$test_status" -ne 0 ]; then
               echo "::error title=$test failure::$(tail -30 targeted-test.log | tr '\n' ' ' | cut -c1-3500)"
               exit "$test_status"
