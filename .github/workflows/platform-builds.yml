@@ -143,7 +143,7 @@ jobs:
               echo "::notice title=Coverage comparison::$(grep 'same-polyline\|same-trajectory\|production small solid\|horizontal edge opacity\|pressure-size' targeted-test.log | tr '\n' ' ')"
             fi
             if [ "$test" = test_canvas_viewport ]; then
-              echo "::notice title=Small solid software event-to-frame::$(grep 'MEASURE small_solid\|MEASURE causal_curve_viewport' targeted-test.log | tr '\n' ' ')"
+              echo "::notice title=Small solid software event-to-frame::$(grep 'MEASURE small_solid\|MEASURE causal_curve_viewport\|MEASURE causal_curve_cpu' targeted-test.log | tr '\n' ' ')"
             fi
           done
           for scale in 1.25 2; do

@@ -888,6 +888,7 @@ bool BrushStroke::begin(InputSample p) {
     m_started = true;
     m_previous = p;
     m_hasInputDirection = false;
+    m_previousTurn = 0;
     m_remaining = spacingFor(p);
     if (m_brush.spacingJitter > 0.0) {
         m_remaining = std::max(0.25, m_remaining *
@@ -928,7 +929,8 @@ bool BrushStroke::extend(InputSample p) {
         m_brush.blend == brush::ComponentBlend::Normal;
     bool curved = false;
     double observedTurn = 0;
-    if (m_hasInputDirection && std::isfinite(len) && len > 0 && std::isfinite(previousLen) && previousLen > 0) {
+    if (m_brush.reconstructConsistentCurves && simpleTip && m_hasInputDirection &&
+        std::isfinite(len) && len > 0 && std::isfinite(previousLen) && previousLen > 0) {
         const double vx=m_inputDx/previousLen, vy=m_inputDy/previousLen, ux=dx/len, uy=dy/len;
         observedTurn = std::atan2(vx*uy-vy*ux, vx*ux+vy*uy);
     }
@@ -952,18 +954,26 @@ bool BrushStroke::extend(InputSample p) {
             // interpolation points, not fabricated input events.
             const double ratio = std::abs(m_previousTurn) > 1e-6
                 ? std::abs(observedTurn / m_previousTurn) : 0;
-            const bool circular = m_brush.reconstructConsistentCurves &&
+            bool circular = m_brush.reconstructConsistentCurves &&
                 m_brush.hardness == 1 && m_brush.opacity == 1 && m_brush.flow == 1 &&
                 (m_brush.color >> 24) == 255 && m_brush.taperIn == 0 && m_brush.taperOut == 0 &&
                 m_brush.strokeDelay == 0 && m_brush.speed.master == 0 &&
                 observedTurn * m_previousTurn > 0 && ratio >= .65 && ratio <= 1.5;
-            const double halfTurn = observedTurn * .5;
-            const double tangentScale = circular ? halfTurn / std::sin(halfTurn) : 1.0;
-            const double c = std::cos(halfTurn), sn = std::sin(halfTurn);
-            const double t0x = len * tangentScale * (ux*c + uy*sn);
-            const double t0y = len * tangentScale * (uy*c - ux*sn);
-            const double t1x = len * tangentScale * (ux*c - uy*sn);
-            const double t1y = len * tangentScale * (uy*c + ux*sn);
+            double t0x=0, t0y=0, t1x=0, t1y=0;
+            if (circular) {
+                const double halfTurn = observedTurn * .5;
+                // Do not infer a large arc across a sparse ambiguous gap. This
+                // bounds the interpolated deflection, not the artist's size or
+                // input coordinates; in that case the previous path is used.
+                const double deviation=len*std::abs(std::tan(halfTurn*.5))*.5;
+                circular=std::isfinite(deviation) && deviation<=std::max(2.0,m_brush.size);
+                if (circular) {
+                    const double tangentScale = halfTurn / std::sin(halfTurn);
+                    const double c = std::cos(halfTurn), sn = std::sin(halfTurn);
+                    t0x=len*tangentScale*(ux*c+uy*sn); t0y=len*tangentScale*(uy*c-ux*sn);
+                    t1x=len*tangentScale*(ux*c-uy*sn); t1y=len*tangentScale*(uy*c+ux*sn);
+                }
+            }
             constexpr double turn = 6.28318530717958647692;
             for (int i = 1; i <= 4; ++i) {
                 const double t = i / 4.0, h = t * (1.0-t) * (1.0-t);

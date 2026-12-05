@@ -420,10 +420,21 @@ void TestCanvasViewport::causalCurveViewport()
             };
             send(0,input::PointerPhase::Down);
             if(!view.pointerArbiter().strokeActive()) return false;
-            for(int i=stride;i<128;i+=stride) send(i,input::PointerPhase::Move);
+            std::vector<qint64> times;
+            for(int i=stride;i<128;i+=stride) {
+                QElapsedTimer timer; timer.start(); send(i,input::PointerPhase::Move);
+                if(stride==8) { view.refreshNow(); times.push_back(timer.nsecsElapsed()/1000); }
+            }
             send(128,input::PointerPhase::Up); view.refreshNow();
             if(!history.canUndo()) return false;
             auto* layer=doc.layers()->layerAt(0);
+            if(!times.empty()) {
+                std::sort(times.begin(),times.end());
+                qInfo() << "MEASURE causal_curve_cpu" << "zoom" << zoom
+                        << "input" << (pointerType==input::PointerType::Pen ? "stylus" : "finger")
+                        << "candidate" << candidate << "p95_us" << times[(times.size()*95-1)/100]
+                        << "tile_bytes" << layer->tiles().allocatedPixelBytes() << "history_bytes" << history.memoryBytes();
+            }
             for(int y=0;y<256;++y) for(int x=0;x<256;++x) pixels.push_back(layer->tiles().pixel({x,y}).value_or(0));
             frame=view.frameSnapshot();
             if(candidate && zoom==42 && pointerType==input::PointerType::Touch) {
