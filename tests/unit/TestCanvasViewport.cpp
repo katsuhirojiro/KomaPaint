@@ -54,6 +54,7 @@ private slots:
     void smallSolidInputToFrame();
     void smallSolidZoomReference();
     void causalCurveViewport();
+    void adaptiveCurveViewportComparison();
     void previewDisplayScaleClassification();
     void nativeDprFrameReference();
     void dirtyAndLayers();
@@ -473,6 +474,72 @@ void TestCanvasViewport::causalCurveViewport()
                 << "input" << (pointerType==input::PointerType::Pen ? "stylus" : "finger") << "old_doc" << oldDoc << "new_doc" << newDoc
                 << "old_screen" << oldScreen << "new_screen" << newScreen;
         QVERIFY(newDoc<oldDoc); QVERIFY(newScreen<oldScreen);
+    }
+}
+
+// Matched input, brush, document and viewport settings. Synthetic geometry,
+// not evidence about physical Redmi sampling or input-to-display latency.
+void TestCanvasViewport::adaptiveCurveViewportComparison()
+{
+    struct RestoreEnv {
+        QByteArray causal=qgetenv("KOMAPAINT_CAUSAL_CURVES"), adaptive=qgetenv("KOMAPAINT_ADAPTIVE_CURVES");
+        bool hadCausal=qEnvironmentVariableIsSet("KOMAPAINT_CAUSAL_CURVES");
+        bool hadAdaptive=qEnvironmentVariableIsSet("KOMAPAINT_ADAPTIVE_CURVES");
+        ~RestoreEnv() {
+            if(hadCausal) qputenv("KOMAPAINT_CAUSAL_CURVES",causal); else qunsetenv("KOMAPAINT_CAUSAL_CURVES");
+            if(hadAdaptive) qputenv("KOMAPAINT_ADAPTIVE_CURVES",adaptive); else qunsetenv("KOMAPAINT_ADAPTIVE_CURVES");
+        }
+    } env;
+    for(auto type : {input::PointerType::Touch,input::PointerType::Pen}) {
+        auto paint=[&](int stride, bool causal, bool adaptive, QImage& frame, std::vector<quint8>& alpha) {
+            qputenv("KOMAPAINT_CAUSAL_CURVES",causal ? "1" : "0");
+            qputenv("KOMAPAINT_ADAPTIVE_CURVES",adaptive ? "1" : "0");
+            CanvasDocument doc; doc.setSize(QSize(5000,3300)); doc.setTransparentBackground(false);
+            UndoStack history; BrushSettings brush; brush.setSize(16); brush.setHardness(100);
+            brush.setOpacity(100); brush.setFlow(100); brush.setPressureSize(0); brush.setPressureOpacity(0); brush.setPressureFlow(0);
+            CanvasViewport view; view.setWidth(800); view.setHeight(800); view.setDocument(&doc);
+            view.setHistory(&history); view.setBrushSettings(&brush); view.setActiveTool(QStringLiteral("brush"));
+            auto cfg=view.pointerArbiter().config(); cfg.touchMode=input::TouchCanvasMode::AllowAll;
+            view.pointerArbiter().setConfig(cfg); view.setZoom(26); view.setViewRotation(11); view.refreshNow();
+            input::RawPointerEvent raw; raw.deviceId=1; raw.pointerId=1; raw.pointerType=type;
+            raw.backend=type==input::PointerType::Pen ? input::InputBackend::AndroidStylus : input::InputBackend::QtNative;
+            raw.capabilities.hasPressure=type==input::PointerType::Pen; raw.pressure=1;
+            for(int i=0;i<=512;i+=stride) {
+                const double a=6.283185307179586*i/512.;
+                const auto pt=view.documentToViewport(2500+900*std::cos(a),1650+750*std::sin(a));
+                raw.viewX=pt.x(); raw.viewY=pt.y(); raw.timestampNs=1000000000ULL+quint64(i)*1000000ULL;
+                raw.phase=i==0 ? input::PointerPhase::Down : i==512 ? input::PointerPhase::Up : input::PointerPhase::Move;
+                raw.buttons=i==512 ? input::NoButton : input::PrimaryButton;
+                view.injectRawPointerEvent(raw);
+            }
+            if(!history.canUndo() || view.pointerArbiter().strokeActive()) return false;
+            const auto& store=doc.layers()->layerAt(0)->tiles();
+            alpha.reserve(1900*1600);
+            for(int y=850;y<2450;++y) for(int x=1550;x<3450;++x)
+                alpha.push_back(quint8(store.pixel({x,y}).value_or(0)>>24));
+            view.refreshNow(); frame=view.frameSnapshot();
+            return !frame.isNull();
+        };
+        QImage reference,fixed,adaptive; std::vector<quint8> ref,four,refined;
+        QVERIFY(paint(1,false,false,reference,ref));
+        QVERIFY(paint(8,true,false,fixed,four));
+        QVERIFY(paint(8,true,true,adaptive,refined));
+        qint64 fixedDoc=0,adaptiveDoc=0,fixedScreen=0,adaptiveScreen=0;
+        QCOMPARE(ref.size(),four.size()); QCOMPARE(ref.size(),refined.size());
+        for(std::size_t i=0;i<ref.size();++i) {
+            fixedDoc+=std::abs(int(ref[i])-int(four[i]));
+            adaptiveDoc+=std::abs(int(ref[i])-int(refined[i]));
+        }
+        QCOMPARE(reference.size(),fixed.size()); QCOMPARE(reference.size(),adaptive.size());
+        for(int y=0;y<reference.height();++y) for(int x=0;x<reference.width();++x) {
+            const int a=qRed(reference.pixel(x,y));
+            fixedScreen+=std::abs(a-qRed(fixed.pixel(x,y)));
+            adaptiveScreen+=std::abs(a-qRed(adaptive.pixel(x,y)));
+        }
+        qInfo() << "MEASURE adaptive_curve_viewport" << (type==input::PointerType::Pen ? "stylus" : "finger")
+                << "fixed_doc" << fixedDoc << "adaptive_doc" << adaptiveDoc
+                << "fixed_screen" << fixedScreen << "adaptive_screen" << adaptiveScreen;
+        QVERIFY(adaptiveDoc<fixedDoc);
     }
 }
 

@@ -1174,6 +1174,11 @@ bool CanvasViewport::beginStrokeSample(const input::PointerSample& sample, Brush
     // established trajectory. The default remains the old renderer.
     definition.reconstructConsistentCurves = !native &&
         qEnvironmentVariableIntValue("KOMAPAINT_CAUSAL_CURVES") == 1;
+    // The opt-in candidate refines its own arcs; the original trajectory and
+    // the non-candidate brush routes remain available for rollback.
+    definition.adaptiveCurveSubdivision = definition.reconstructConsistentCurves &&
+        (!qEnvironmentVariableIsSet("KOMAPAINT_ADAPTIVE_CURVES") ||
+         qEnvironmentVariableIntValue("KOMAPAINT_ADAPTIVE_CURVES") == 1);
     if (useMaskCallback) {
         definition.pixelMask = &evaluatePixelMask;
         definition.pixelMaskContext = &m_strokeMaskContext;

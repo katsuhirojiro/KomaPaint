@@ -775,11 +775,11 @@ void consistentCurveComparison() {
         legacy.pressureOpacity=pressureMode==2 ? 100 : 0;
         legacy.pressureFlow=pressureMode==3 ? 100 : 0;
         auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"arc","Arc"));
-        auto paint=[&](int stride,bool candidate) {
+        auto paint=[&](int stride,bool candidate,bool adaptive) {
             auto canvas=std::make_unique<SparseTileStore>(256,256);
             StrokeRuntime runtime; runtime.color=0xff000000;
             auto def=drawing::digitalDefinition(*doc,runtime);
-            def.reconstructConsistentCurves=candidate;
+            def.reconstructConsistentCurves=candidate; def.adaptiveCurveSubdivision=adaptive;
             drawing::DocumentStroke stroke(*canvas,doc,def,42,false);
             auto sample=[&](int i) { const double a=6.283185307179586*i/128.;
                 InputSample p; p.x=128+80*std::cos(a); p.y=128+80*std::sin(a);
@@ -788,14 +788,16 @@ void consistentCurveComparison() {
             for(int i=stride;i<128;i+=stride) CHECK(stroke.extend(sample(i)));
             CHECK(stroke.end(sample(128))); return canvas;
         };
-        auto reference=paint(1,false), old=paint(8,false), candidate=paint(8,true);
-        long long oldError=0,newError=0;
+        auto reference=paint(1,false,false), old=paint(8,false,false), candidate=paint(8,true,false), refined=paint(8,true,true);
+        long long oldError=0,newError=0,refinedError=0;
         for(int y=0;y<256;++y) for(int x=0;x<256;++x) {
             const int target=int(reference->pixel({x,y}).value_or(0)>>24);
             oldError+=std::abs(target-int(old->pixel({x,y}).value_or(0)>>24));
             newError+=std::abs(target-int(candidate->pixel({x,y}).value_or(0)>>24));
+            refinedError+=std::abs(target-int(refined->pixel({x,y}).value_or(0)>>24));
         }
         std::printf("consistent-circle size=%d pressure=%d old=%lld candidate=%lld\n",diameter,pressureMode,oldError,newError);
+        std::printf("adaptive-circle size=%d pressure=%d fixed=%lld adaptive=%lld\n",diameter,pressureMode,newError,refinedError);
         CHECK(newError<oldError);
     }
 }
@@ -847,7 +849,7 @@ void largeIrregularLoopComparison() {
         auto paint=[&](int mode) {
             auto canvas=std::make_unique<SparseTileStore>(5000,3300);
             StrokeRuntime runtime; runtime.color=0xff000000;
-            auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=mode==2;
+            auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=mode>=2; def.adaptiveCurveSubdivision=mode==3;
             drawing::DocumentStroke stroke(*canvas,doc,def,42,false); CHECK(stroke.begin(point(0)));
             int i=0,k=0; auto start=std::chrono::steady_clock::now();
             while(i<512) { i=std::min(512,i+(mode==0 ? 1 : (irregular ? ((k++%2) ? 24 : 8) : 16)));
@@ -855,15 +857,51 @@ void largeIrregularLoopComparison() {
             auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
             return std::make_pair(std::move(canvas),us);
         };
-        auto ref=paint(0),old=paint(1),candidate=paint(2); long long oldError=0,newError=0;
+        auto ref=paint(0),old=paint(1),candidate=paint(2),adaptive=paint(3);
+        long long oldError=0,newError=0,adaptiveError=0;
         for(int y=300;y<1900;++y) for(int x=150;x<2050;++x) {
             const int a=int(ref.first->pixel({x,y}).value_or(0)>>24);
             oldError+=std::abs(a-int(old.first->pixel({x,y}).value_or(0)>>24));
             newError+=std::abs(a-int(candidate.first->pixel({x,y}).value_or(0)>>24));
+            adaptiveError+=std::abs(a-int(adaptive.first->pixel({x,y}).value_or(0)>>24));
         }
         std::printf("large-loop size=%d irregular=%d old=%lld candidate=%lld sparse-us=%lld candidate-us=%lld\n",
             diameter,int(irregular),oldError,newError,(long long)old.second,(long long)candidate.second);
-        if (diameter >= 16) CHECK(newError < oldError);
+        std::printf("large-loop-adaptive size=%d irregular=%d fixed=%lld adaptive=%lld fixed-us=%lld adaptive-us=%lld\n",
+            diameter,int(irregular),newError,adaptiveError,(long long)candidate.second,(long long)adaptive.second);
+        if (diameter >= 16) { CHECK(newError < oldError); CHECK(adaptiveError < newError); }
+    }
+}
+
+// Paired CPU-only replay of identical large-loop events. Times exclude input
+// delivery, history, compositing and display; they are not device latency.
+void adaptiveCurveReplayTiming() {
+    brush::LegacyBrush legacy; legacy.size=16; legacy.hardness=100; legacy.spacing=15;
+    legacy.pressureSize=0; legacy.pressureOpacity=0; legacy.pressureFlow=0;
+    auto doc=std::make_shared<const brush::BrushDocument>(brush::BrushDocument::fromLegacy(legacy,"loop-timing","Loop"));
+    std::vector<double> samples[2]; std::size_t tileBytes[2]{};
+    for(int repeat=0;repeat<30;++repeat) for(int step=0;step<2;++step) {
+        const int mode=(repeat+step)%2;
+        SparseTileStore surface(5000,3300); StrokeRuntime runtime; runtime.color=0xff000000;
+        auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=true;
+        def.adaptiveCurveSubdivision=mode; drawing::DocumentStroke stroke(surface,doc,def,42,false);
+        auto point=[](int i) { const double a=6.283185307179586*i/64.; InputSample p;
+            p.x=1100+900*std::cos(a); p.y=1100+750*std::sin(a); return p; };
+        CHECK(stroke.begin(point(0)));
+        for(int i=1;i<=64;++i) {
+            const auto begin=std::chrono::steady_clock::now();
+            const bool ok=i==64 ? stroke.end(point(i)) : stroke.extend(point(i));
+            const auto end=std::chrono::steady_clock::now(); CHECK(ok);
+            samples[mode].push_back(std::chrono::duration<double,std::micro>(end-begin).count());
+        }
+        tileBytes[mode]=surface.allocatedPixelBytes();
+    }
+    for(int mode=0;mode<2;++mode) {
+        std::sort(samples[mode].begin(),samples[mode].end());
+        const auto& v=samples[mode];
+        std::printf("adaptive-replay mode=%s samples=%zu p50_us=%.2f p95_us=%.2f p99_us=%.2f tile_bytes=%zu\n",
+            mode ? "adaptive" : "fixed",v.size(),v[v.size()/2],v[(v.size()*95-1)/100],
+            v[(v.size()*99-1)/100],tileBytes[mode]);
     }
 }
 
@@ -881,6 +919,7 @@ void consistentCurveFallbacks() {
             auto pixels=std::make_unique<SparseTileStore>(256,256);
             StrokeRuntime runtime; runtime.color=0xff000000;
             auto def=drawing::digitalDefinition(*doc,runtime); def.reconstructConsistentCurves=enabled;
+            def.adaptiveCurveSubdivision=enabled;
             drawing::DocumentStroke stroke(*pixels,doc,def,7,false);
             std::vector<InputSample> path;
             if(shape==0) path={{20,20},{80,20},{80,80},{140,80},{140,140}};
@@ -937,6 +976,7 @@ int main()
     consistentCurveComparison();
     consistentCurveDifficultPaths();
     largeIrregularLoopComparison();
+    adaptiveCurveReplayTiming();
     consistentCurveFallbacks();
     continuousCoverageComparison();
     productionSmallSolidCoverage();

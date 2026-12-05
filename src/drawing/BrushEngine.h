@@ -45,6 +45,7 @@ struct BrushDefinition {
     bool antialias = true;        // false = hard one-bit coverage on the tip rim
     bool reconstructCurves = true; // causal, bounded interpolation for eligible round tips
     bool reconstructConsistentCurves = false; // opt-in causal curvature interpolation
+    bool adaptiveCurveSubdivision = false; // bounded refinement of eligible causal arcs
     bool optimizeRotatedRows = true; // internal exact-output row culling; false retains full-row reference
     bool erase = false;           // remove paint from the layer instead of depositing colour
 

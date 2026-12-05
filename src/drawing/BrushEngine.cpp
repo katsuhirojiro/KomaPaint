@@ -984,8 +984,18 @@ bool BrushStroke::extend(InputSample p) {
             // soft/translucent brushes and ambiguous corners).
             if (circular || (len / previousLen >= 0.4 && len / previousLen <= 2.5)) {
                 constexpr double turn = 6.28318530717958647692;
-                for (int i = 1; i <= 4; ++i) {
-                    const double t = i / 4.0, h = t * (1.0-t) * (1.0-t);
+                // More line segments only when a confirmed arc needs them.
+                // The chord sagitta estimates the geometric error; splitting
+                // reduces that error roughly with the square of the count.
+                // Never perform unbounded work or alter the fallback path.
+                int subdivisions = 4;
+                if (circular && m_brush.adaptiveCurveSubdivision) {
+                    const double halfTurn = observedTurn * len / (len + previousLen);
+                    const double sagitta = len * std::abs(std::tan(halfTurn * .5)) * .5;
+                    subdivisions = std::clamp(int(std::ceil(std::sqrt(sagitta / .125))), 4, 16);
+                }
+                for (int i = 1; i <= subdivisions; ++i) {
+                    const double t = double(i) / subdivisions, h = t * (1.0-t) * (1.0-t);
                     InputSample q = p;
                     if (circular) {
                         const double h10=t*(1-t)*(1-t), h11=t*t*(t-1);
@@ -1009,7 +1019,7 @@ bool BrushStroke::extend(InputSample p) {
                         const double b = std::remainder(p.rotationRadians, turn);
                         q.rotationRadians = a + std::remainder(b-a, turn)*t;
                     } else q.rotationRadians = p.hasRotation ? p.rotationRadians : from.rotationRadians;
-                    if (i == 4) q = p; // retain endpoint capability transitions exactly
+                    if (i == subdivisions) q = p; // retain endpoint capability transitions exactly
                     if (!extendLine(q)) return false;
                 }
                 curved = true;
